@@ -1,0 +1,14 @@
+{
+  "workflow": "sample-flow",
+  "goal": {"title": "Nobody says go", "inputs": {"count": 1, "parts": ["a"]}},
+  "events": [
+    {"type": "@advance", "by": "59m"},
+    {"type": "@advance", "by": "1m"}
+  ],
+  "expect_commands": [
+    {"type": "SetTimer", "key": "G-1:wait_go:timer:1"},
+    {"type": "Advance", "key": "G-1:wait_go:goto:1", "to": "end.parked"},
+    {"type": "SetGoalState", "key": "G-1:end.parked:state:1", "state": "parked"}
+  ],
+  "expect_goal": {"state": "parked", "step": "end.parked"}
+}

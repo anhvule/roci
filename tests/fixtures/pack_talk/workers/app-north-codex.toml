@@ -1,0 +1,10 @@
+name = "app-north-codex"
+aliases = ["app-north"]
+backend = "fake"
+host = "codex"
+cwd = "~/projects/app"
+cap = 1
+live = true
+kickoff = "$app-north {ticket} --unattended"
+resume = "$app-north {ticket}"
+cleanup = "$app-north cleanup {ticket}"

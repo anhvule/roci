@@ -1,0 +1,16 @@
+{
+  "workflow": "notify",
+  "goal": {"title": "late notice", "inputs": {"text": "Late."}},
+  "events": [
+    {"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "parked", "reason": "park by you via board"}},
+    {"type": "effect.failed", "body": {"effect": "E-1", "error": "out of date: not sent within 1h of the request (75 min ago)", "attempt": 1, "retryable": false}},
+    {"type": "@advance", "by": "3h"},
+    {"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "open", "reason": "resume by you via board"}}
+  ],
+  "expect_commands": [
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send"},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.dropped"},
+    {"type": "SetGoalState", "key": "G-1:end.dropped:state:1", "state": "dropped"}
+  ],
+  "expect_goal": {"state": "dropped", "step": "end.dropped"}
+}

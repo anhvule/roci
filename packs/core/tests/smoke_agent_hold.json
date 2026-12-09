@@ -1,0 +1,23 @@
+{
+  "workflow": "smoke-agent",
+  "goal": {"title": "smoke-agent", "inputs": {"agent": "codex"}},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "smoke-agent: one turn done; the session stays open"}},
+    {"type": "smoke.release", "goal": "G-1", "body": {}},
+    {"type": "job.leased", "job": "J-2", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-2", "body": {"session": null}},
+    {"type": "job.result", "job": "J-2", "body": {"verdict": "ok", "summary": "Closed the sessions of 1 jobs."}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:run:job:1", "worker": "smoke-agent", "mode": "run"},
+    {"type": "Advance", "key": "G-1:run:goto:1", "to": "hold"},
+    {"type": "SetTimer", "key": "G-1:hold:timer:1", "kind": "wait.after"},
+    {"type": "Advance", "key": "G-1:hold:goto:1", "to": "cleanup"},
+    {"type": "StartJob", "key": "G-1:cleanup:job:1", "worker": "smoke-agent", "mode": "cleanup"},
+    {"type": "Advance", "key": "G-1:cleanup:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done", "space": "roci-g1"}
+}

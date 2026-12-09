@@ -1,0 +1,23 @@
+# One answerer job for one question (CONTRACTS § 9, hop 3). The question router creates this
+# goal as a child of the goal that asked, so the job never mixes into that goal's own workflow.
+# The worker is the asking pack's `answerer`. It reports `roci result --ok --summary "<answer,
+# with its source>"` when it can answer, `--failed` when it cannot; the router takes an `ok`
+# summary as the answer (an `answer` / `source` field wins when a result carries one).
+name = "answer"
+title = "Answer a worker's question"
+description = "One answerer job for one question a worker could not settle. It runs as a child goal, so it never mixes into the goal that asked."
+starts = "By itself, when a question has no settled answer and its tag is not product."
+handles = ["answer"]
+start = "answer"
+# One question, one answer: the answerer's terminal closes when the goal is done.
+close_after = ["answer"]
+
+[step.answer]
+type = "job"
+note = "The pack's answerer worker looks for a sourced answer. If it finds none, the question goes on to the manager agent."
+worker = "@route"
+inputs = { question = "{goal.inputs.question}", text = "{goal.inputs.text}", tried = "{goal.inputs.tried}", options = "{goal.inputs.options}", tags = "{goal.inputs.tags}", asked_in = "{goal.inputs.asked_in}" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.done"
+on.lost = "end.done"

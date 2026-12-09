@@ -1,0 +1,12 @@
+name = "ticket-flow"
+handles = ["ticket"]
+start = "build"
+
+[step.build]
+type = "job"
+worker = "ticket-worker"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.parked"
+on.lost = "end.parked"

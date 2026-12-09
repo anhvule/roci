@@ -1,0 +1,15 @@
+# A harmless worker for live checks of the terminal plumbing (no AI): an hc terminal that runs one
+# shell command, waits 15 seconds and reports `roci result --ok`. It writes nothing anywhere else.
+# Used only by the `smoke` workflow (not an intake kind, so the front door never offers it). Proves
+# that a job terminal lands in its goal's Herdr space, that the space gets a readable name in the
+# window, and that cleanup removes the terminal (roci/README.md § Start, stop, check).
+name = "smoke"
+title = "Smoke test"
+role = "Opens a test terminal to prove sessions start and report."
+icon = "SMK"
+backend = "hc"
+host = "none"
+cap = 2
+live = true
+adapter = "adapters.smoke.Smoke"
+args = ["/bin/sh", "-c", "echo \"smoke $ROCI_JOB: waiting 15 s\"; sleep 15; roci result --ok --summary \"smoke: the terminal ran in its space and reported\""]

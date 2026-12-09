@@ -1,0 +1,21 @@
+# Antigravity CLI (`agy`) as an agent a worker can run on (CONTRACTS § 8, § 11). All data:
+# naming.agent_argv builds the command line from it; runner/hosts.py holds the check strategies
+# it names. Start: `agy <args> -i <prompt>` (or `agy <args>` when idle); no start flag sets a
+# session id, so the id is looked up after the start (`session = "lookup"`); resume:
+# `agy <args> --conversation <id>`.
+name = "agy"
+title = "Antigravity"
+words = ["agy", "antigravity", "gemini"]
+program = "agy"
+base_args = []
+prefix = "/"
+session = "lookup"
+start_session_args = []
+title_args = []
+resume_args = ["--conversation", "{id}"]
+headless_args = ["-p"]
+prompt_flag = "-i"
+login_check = "agy"
+login_fix = "agy"
+model_check = "none"
+model_flag = "--model"

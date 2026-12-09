@@ -1,0 +1,5 @@
+name = "sweeper"
+backend = "fake"
+host = "claude"
+cleanup = "Remove the worktree of {ticket}."
+live = true

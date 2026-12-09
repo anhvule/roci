@@ -1,0 +1,19 @@
+# Claude Code as an agent a worker can run on (CONTRACTS § 8, § 11). All data: naming.agent_argv
+# builds the command line from it; runner/hosts.py holds the check strategies it names.
+# Start: `claude <args> --session-id <uuid> --name <title>`; resume: `claude <args> --resume <uuid>`.
+name = "claude"
+title = "Claude"
+words = ["claude", "anthropic", "opus"]
+program = "claude"
+base_args = []
+prefix = "/"
+session = "assign"                    # Roci gives the session its id at start
+start_session_args = ["--session-id", "{id}"]
+title_args = ["--name", "{title}"]
+resume_args = ["--resume", "{id}"]
+headless_args = ["-p"]
+login_check = "claude"
+login_fix = "claude auth login"
+# Claude Code keeps no local list of the models an account can use (runner/hosts.py).
+model_check = "none"
+model_flag = "--model"

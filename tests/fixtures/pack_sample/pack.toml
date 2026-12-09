@@ -1,0 +1,11 @@
+# A tiny pack other tickets use in their tests: one worker, a 3-step workflow (wait, ask,
+# fanout) and the child workflow its fanout starts.
+name = "sample"
+version = "0.1.0"
+space = { sample = "per_goal", default = "shared" }
+intake = [{ kind = "sample", workflow = "sample-flow", describe = "Split a sample goal into parts" }]
+
+[[effect]]
+kind = "note.send"
+class = "adapters.note.NoteEffect"
+policy = "tap"

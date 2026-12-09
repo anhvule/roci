@@ -1,0 +1,8 @@
+# A pack for the talk tests ("prompt any goal"): one harness on two agents, a build flow whose
+# wait and manager steps must never react to a talk job, and an adopted-goal flow with no job.
+name = "tp"
+version = "0.1.0"
+space = { adopted = "shared", default = "per_goal" }
+intake = [{ kind = "ticket", workflow = "ticket-flow", describe = "Build one ticket" },
+          { kind = "again", workflow = "again-flow", describe = "Build, then build again on the same worker" },
+          { kind = "adopted", workflow = "adopt", describe = "A delivered run another loop started" }]

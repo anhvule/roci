@@ -1,0 +1,14 @@
+{
+  "workflow": "notify",
+  "goal": {"title": "Roci is online", "inputs": {"text": "Roci is online."}},
+  "events": [
+    {"type": "effect.sent", "body": {"effect": "E-1", "result": {"msg_id": 9}, "dry_run": false}}
+  ],
+  "expect_commands": [
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send",
+     "payload": {"kind": "notify", "text": "Roci is online.", "goal": "G-1"}},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done", "space": "roci-core"}
+}

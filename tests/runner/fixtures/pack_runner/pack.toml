@@ -1,0 +1,4 @@
+# Workers for the runner tests. Every worker runs on the in-memory fake backend.
+name = "rtest"
+version = "0.1.0"
+space = { solo = "per_goal", default = "shared" }

@@ -1,0 +1,18 @@
+{
+  "workflow": "daily-brief",
+  "goal": {"title": "daily-brief 2026-01-03"},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.lost", "job": "J-1", "body": {"reason": "lease"}},
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-2"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "failed", "summary": "claude timed out"}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:write:job:1", "worker": "brief"},
+    {"type": "RetryJob", "key": "G-1:write:retry:1:1", "job": "J-1"},
+    {"type": "Advance", "key": "G-1:write:goto:1", "to": "end.parked"},
+    {"type": "SetGoalState", "key": "G-1:end.parked:state:1", "state": "parked"}
+  ],
+  "expect_goal": {"state": "parked", "step": "end.parked"}
+}

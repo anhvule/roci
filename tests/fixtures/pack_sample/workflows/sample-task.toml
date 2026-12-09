@@ -1,0 +1,13 @@
+name = "sample-task"
+handles = ["sample-part"]
+start = "work"
+
+[step.work]
+type = "job"
+worker = "sample-worker"
+inputs = { part = "{goal.inputs.part}" }
+retries = 1
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.dropped"
+on.lost = "end.dropped"

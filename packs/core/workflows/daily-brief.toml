@@ -1,0 +1,43 @@
+# schedule -> one headless brief job -> one telegram.send. A brief with nothing to say comes
+# back `partial` and the goal ends without sending anything. An `ok` brief whose summary is
+# empty or blank is treated the same: `check` never requests the send for it.
+name = "daily-brief"
+title = "Daily brief"
+description = "One morning message: what was decided without you, what finished, what waits on you. A brief with nothing to say sends nothing."
+starts = "A schedule, every morning. Also when you ask for the brief."
+handles = ["brief"]
+start = "write"
+# A reopened goal reaches the manager; it may write the brief again or resend it (a send that
+# failed at a core restart otherwise parks for good).
+manager_may = ["write", "send"]
+
+[step.write]
+type = "job"
+note = "One headless agent writes the brief from the events of the last day."
+worker = "brief"
+inputs = { goal = "{goal.id}" }
+retries = 1
+on.ok = "check"
+on.partial = "end.done"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+# A wait step is the only step type that runs a hook on the way through; its own `timer.set`
+# is the first event after entry, and `brief_gate` advances on it at once. The timer itself is
+# only a backstop.
+[step.check]
+type = "wait"
+note = "Sends only a brief that has something to say."
+moves = { send = "the brief has text", "end.done" = "the brief is empty" }
+for = ["timer.set"]
+do = "brief_gate"
+after = "10m -> end.parked"
+
+[step.send]
+type = "effect"
+note = "Sends the brief to you on Telegram."
+effect = "telegram.send"
+payload = { kind = "brief", text = "{result.write.summary}", goal = "{goal.id}" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.parked"

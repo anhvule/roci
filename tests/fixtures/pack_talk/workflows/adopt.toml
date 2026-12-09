@@ -1,0 +1,9 @@
+name = "adopt"
+handles = ["adopted"]
+start = "review"
+
+[step.review]
+type = "wait"
+for = ["github.pr.merged", "job.result"]
+on."github.pr.merged" = "end.done"
+on."job.result" = "end.dropped"

@@ -1,0 +1,19 @@
+# Codex as an agent a worker can run on (CONTRACTS § 8, § 11). All data: naming.agent_argv
+# builds the command line from it; runner/hosts.py holds the check strategies it names.
+# Start: `codex --no-daemon <args>`; no start flag sets a session id, so the id is looked up after
+# the start (`session = "lookup"`); resume: `codex --no-daemon <args> resume <id>`.
+name = "codex"
+title = "Codex"
+words = ["codex", "gpt", "openai", "chatgpt"]
+program = "codex"
+base_args = ["--no-daemon"]
+prefix = "$"
+session = "lookup"
+start_session_args = []
+title_args = []
+resume_args = ["resume", "{id}"]
+headless_args = ["exec"]
+login_check = "codex"
+login_fix = "codex login"
+model_check = "codex_cache"
+model_flag = "model="

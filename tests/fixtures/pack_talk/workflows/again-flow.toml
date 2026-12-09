@@ -1,0 +1,21 @@
+name = "again-flow"
+handles = ["again"]
+start = "build"
+
+[step.build]
+type = "job"
+worker = "app-north-codex"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "again"
+on.partial = "again"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.again]
+type = "job"
+worker = "@same"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "manager"
+on.lost = "manager"

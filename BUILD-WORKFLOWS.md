@@ -1,0 +1,384 @@
+# Building Workflows on Roci
+
+This guide is for anyone — and any AI coding agent — who clones `roci` and wants to run a personal or team instance and build custom workflows.
+
+Keep all custom configs, packs, prompts, and secrets **outside** this `core/` folder. Never edit `core/` just to add a workflow.
+
+---
+
+## 1. Instance layout
+
+Create a home folder that holds this repo as `core/` next to your instance config and custom packs:
+
+```text
+<home>/
+  core/                      # clone of this repo (do not put secrets or custom packs here)
+  instance/
+    my-roci.toml             # your instance config (ports, state dir, backends, pack paths)
+  packs/
+    my-pack/                 # your own workflows, workers, hooks, adapters, and tests
+      pack.toml
+      workflows/*.toml
+      workers/*.toml
+      hooks.py               # optional: pure Python routing/fanout/event hooks
+      adapters/*.py          # optional: custom triggers, effects, or worker adapters
+      tests/*.json           # offline simulator tests run via `roci test`
+```
+
+Requirements:
+- Python 3.11+ (standard library only, no `pip install` needed).
+- One or more agent CLIs installed and logged in if you run AI workers (`claude`, `codex`, or `agy`), or plain shell commands for agentless workers.
+- A session backend: `headless` (no multiplexer required), `tmux`, or `hc` (Herdr).
+
+---
+
+## 2. Minimal instance config (`instance/my-roci.toml`)
+
+```toml
+machine   = "local"
+state_dir = "~/.my-roci"
+
+[instance]
+name = "myroci"              # 2-12 chars: a-z then a-z 0-9; keeps multiple instances apart
+
+[api]
+host = "127.0.0.1"
+port = 7624
+
+[board]
+name        = "My Roci"
+theme_color = "#151832"
+
+[packs]
+# Paths resolve relative to this config file's directory.
+paths = [
+  "../core/packs/core",
+  "../packs/my-pack",
+]
+
+[runner]
+# Use ["tmux", "headless"] or ["headless"] if you do not use Herdr (`hc`).
+# Default when omitted is ["hc", "headless"].
+backends = ["tmux", "headless"]
+
+[owner]
+actor = "owner"
+name  = "Owner"
+
+[effects]
+# Effects NOT listed here run in dry-run mode (logged, never executed externally).
+live = ["telegram.send"]
+
+# Optional: enable Telegram notifications and interactive approval buttons.
+# Set the bot token via env var ROCI_TELEGRAM_TOKEN (or macOS Keychain service `myroci-telegram`).
+# [telegram]
+# user_id  = 123456789
+# keychain = "myroci-telegram"
+```
+
+### Secrets rule
+Never store tokens or API keys in TOML files or git. `roci.secrets.secret(name)` checks:
+1. macOS Keychain generic password with service `<name>` (`security find-generic-password -s <name> -w`), then
+2. Environment variable (`ROCI_TELEGRAM_TOKEN` for `roci-telegram`; otherwise uppercase with underscores, e.g. `myroci-telegram` -> `MYROCI_TELEGRAM`).
+
+---
+
+## 3. Running Roci (with or without Herdr)
+
+### Option A — Without Herdr (`tmux` or `headless` backend)
+Run the core daemon and the runner in two terminals (or `tmux` windows, `launchd`, or `systemd`):
+
+```sh
+# Terminal 1: core (SQLite event store, workflow engine, HTTP API, web board, Telegram, schedules)
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml \
+  python3 /path/to/<home>/core/bin/roci serve
+
+# Terminal 2: runner (leases ready jobs, launches worker sessions, delivers replies)
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml \
+  python3 /path/to/<home>/core/bin/roci runner
+```
+
+Check health and status:
+```sh
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml python3 /path/to/<home>/core/bin/roci doctor
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml python3 /path/to/<home>/core/bin/roci now
+```
+
+Open the local web board at `http://127.0.0.1:7624/`.
+
+### Option B — With Herdr (`hc`)
+Set `backends = ["hc", "headless"]` (or omit `[runner].backends`) and use the bundled scripts:
+
+```sh
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml /path/to/<home>/core/bin/start.sh
+ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml /path/to/<home>/core/bin/stop.sh
+```
+
+---
+
+## 4. Complete example pack
+
+Existing working examples already live in this repo:
+- `packs/news-digest/` — scheduled headless agent + Telegram delivery (`manager` omitted, default on).
+- `tests/fixtures/pack_sample/` — `wait`, `ask`, `fanout` with dependencies (`blocked_by`), custom `hooks.py`, custom effect adapter, and simulator tests.
+
+Below is a minimal, self-contained example pack (`packs/repo-check/`) that runs a headless agent to review a target repository or URL, asks you if it hits uncertainty, and notifies you when done.
+
+### `packs/repo-check/pack.toml`
+```toml
+name = "repo-check"
+title = "Repo check"
+description = "Run a quick automated check on a repository and report back."
+version = "0.1.0"
+space = "shared"
+
+intake = [
+  { kind = "repo-check", workflow = "repo-check", describe = "Check a repo path or topic and report findings" },
+]
+```
+
+### `packs/repo-check/workers/checker.toml`
+```toml
+name = "checker"
+title = "Repo checker"
+role = "Inspects a repository and writes a short summary."
+backend = "headless"          # headless | tmux | hc | fake
+agents = ["claude", "codex"]  # built-in agents: claude, codex, agy (first is default)
+cap = 1
+live = false                  # flip to true when ready to run real sessions
+
+kickoff = """Inspect {target} and summarize key findings in under 500 characters.
+
+Focus on: {focus}.
+Report back with `roci result --ok --summary "<summary>"`."""
+
+resume = "Finish the check on {target} and report with `roci result`."
+
+# Put `[args]` after top-level keys (TOML attaches following keys to the open table).
+[args]
+claude = ["--permission-mode", "dontAsk", "--allowedTools=Bash(roci result:*),Read,Glob,Grep"]
+codex = ["--sandbox", "read-only"]
+```
+
+### `packs/repo-check/workflows/repo-check.toml`
+```toml
+name = "repo-check"
+title = "Repo check"
+description = "Run a single check job and send a summary."
+handles = ["repo-check"]
+start = "run"
+manager = false               # deterministic flow; omit or set true to allow manager recovery
+
+[step.run]
+type = "job"
+worker = "checker"
+retries = 1
+inputs = { target = "{goal.inputs.target}", focus = "{goal.inputs.focus}" }
+on.ok = "notify"
+on.partial = "notify"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+[step.notify]
+type = "effect"
+effect = "telegram.send"
+payload = { kind = "repo-check", text = "{result.run.summary}", goal = "{goal.id}" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.parked"
+```
+
+### `packs/repo-check/tests/happy.json`
+```json
+{
+  "workflow": "repo-check",
+  "goal": {
+    "title": "Check demo repo",
+    "inputs": {"target": "/tmp/demo", "focus": "tests and lint"}
+  },
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "local", "until": "2026-01-01T00:20:00Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "All 12 tests pass."}},
+    {"type": "effect.sent", "body": {"effect": "E-1", "result": {"ok": true}}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:run:job:1", "worker": "checker"},
+    {"type": "Advance", "key": "G-1:run:goto:1", "to": "notify"},
+    {"type": "RequestEffect", "key": "G-1:notify:effect:1", "kind": "telegram.send"},
+    {"type": "Advance", "key": "G-1:notify:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done"}
+}
+```
+
+Run the pack simulator test (no daemon, no network, no agent tokens spent):
+```sh
+python3 core/bin/roci test packs/repo-check --with core/packs/core
+```
+
+---
+
+## 5. Pack & schema reference
+
+### `pack.toml`
+| Key | Required | Notes |
+|---|---|---|
+| `name` | yes | Unique pack identifier. |
+| `version` | no | String, default `"0"`. |
+| `title`, `description` | no | Display text for board and docs. |
+| `space` | no | `"shared"`, `"per_goal"`, a group name (`a-z 0-9 -`), or a table `{ <kind> = "per_goal", default = "shared" }`. |
+| `space_by_input` | no | Input key name (`a-z 0-9 _`) to group goals sharing that input value. |
+| `intake` | no | List of `{ kind = "...", workflow = "...", describe = "..." }` tables so frontdoor/chat/CLI intake can start your workflows. |
+| `answerer` | no | Optional worker name that attempts to answer worker questions before escalating to the owner. |
+| `[config]` | no | Default pack config values (overridable per instance in `instance/<name>.toml` under `[pack.<name>]`). |
+| `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
+| `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
+| `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto" }`. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
+
+### `workers/<name>.toml`
+| Key | Required | Notes |
+|---|---|---|
+| `name` | yes | Unique worker name. |
+| `backend` | yes | `"headless"`, `"tmux"`, `"hc"`, or `"fake"`. |
+| `agents` | no | List of agent names (default first), e.g. `["claude", "codex", "agy"]`. Built-in agents live in `packs/core/agents/`. Omit (or `host = "none"`) for non-AI scripts. |
+| `args` | no | List of CLI flags (shared) or `[args]` table per agent (`claude = [...]`, `codex = [...]`). |
+| `cap` | no | Max concurrent jobs for this worker (int >= 1, default `1`). Optional `cap_group` shares a cap across workers. |
+| `cwd` | no | Working directory for the session (supports `~`). |
+| `live` | no | Boolean, default `false`. Must be `true` for the runner to execute real jobs. |
+| `kickoff`, `resume`, `cleanup` | no | Prompt templates. Can reference job inputs by name (`{target}`), `{job.*}`, `{goal.*}`, and `{prefix}` (agent command prefix: `/` for Claude/Agy, `$` for Codex). |
+| `adapter` | no | Default `"native"`, or `"adapters.<file>.<Class>"` for custom session observation. |
+| `aliases` | no | Alternate worker names (e.g. `<worker>-<agent>` pins that agent). |
+| `title`, `role`, `team`, `icon` | no | Short labels shown on the board. |
+
+**How native worker sessions talk back to Roci:**
+The runner injects `ROCI_JOB`, `ROCI_URL`, and `ROCI_TOKEN` into every job session and appends reporting instructions to the kickoff prompt. Inside a session, the worker calls:
+- `roci result --ok|--partial|--failed --summary "<text>" [--output name=url] [--file path]`
+- `roci ask --text "<question>" [--tried "<what was tried>"] [--option id:label] [--effect id:"<what happens>"] [--recommended id]`
+- `roci progress "<status line>"`
+- `roci handoff --kind <kind> --inputs '<json>'`
+
+Owner-only commands (`say`, `answer`, `approve`, `pause`, `resume`, `stop`, `retry`, `clean`, `restart`, `set`) are blocked inside job sessions (`ROCI_JOB` set).
+
+### `workflows/<name>.toml`
+Top-level keys:
+- `name` (required), `start` (required step id), `handles` (list of goal `kind` strings this workflow handles).
+- `manager` (bool, default `true`): when `false`, transitions to `manager` are disallowed and `manager_may` is unused.
+- `manager_may`: list of step ids the manager agent is allowed to jump to during recovery.
+- `close_after`: list of step ids whose completion into `end.done` cleans up open sessions.
+- `announce`: `false` or a template string (`{goal.*}` / `{facts.*}`) for start announcements.
+- `peers`: optional hook name in `hooks.py` returning link values to watch on peer goals.
+- `title`, `description`, `starts`: human-readable metadata for the board.
+
+Step types (`[step.<id>]`):
+1. `type = "job"`
+   - Required: `worker` (worker name, `"@route"` to call `hooks.route(view)`, or `"@same"` to repeat the last job's worker), `on = { ok, partial, failed, lost }`.
+   - Optional: `inputs = {}`, `more_inputs = "<hook>"`, `mode = "run" | "cleanup"`, `retries = 0`, `machine`, `kind`, `do = "<hook>"`.
+2. `type = "wait"`
+   - Needs `for = ["<event.type>", ...]` and/or `after = "<n><m|h|d> -> <target>"`.
+   - Optional: `on."<event.type>" = "<target>"`, `do = "<hook>"`.
+3. `type = "ask"`
+   - Required: `text`, `options = [{ id = "...", label = "..." }]` (1 to 6 options), `on.<option_id> = "<target>"`.
+   - Optional: `tags = [...]`, `allow_text = true|false`, `on.text = "<target>"`.
+4. `type = "effect"`
+   - Required: `effect = "<kind>"`, `on = { sent, declined, failed }`.
+   - Optional: `payload = {}`, `resume_on_decline = true|false` (requires `on.declined = "end.parked"`).
+5. `type = "fanout"`
+   - Required: `items = "<hook>"`, `on = { all_done, any_dropped }`.
+   - Optional: `start_all = true|false` (when `false`, children wait for their `blocked_by` siblings before creation).
+6. `type = "manager"`
+   - Optional: `for = [...]`, `do = "<hook>"`, `on.<event>`.
+
+Common step keys: `note`, `enter = ["<effect_kind>:<arg>"]`, `fires`, `moves`.
+
+End targets: `end.done`, `end.parked`, `end.dropped`, or `manager` (when `manager = true`).
+
+Templates in workflow fields (`inputs`, `payload`, `text`, `machine`) support three roots:
+- `{goal.id}`, `{goal.title}`, `{goal.inputs.<key>}`, `{goal.links.<key>}`
+- `{result.<step_id>.summary}`, `{result.<step_id>.verdict}`, `{result.<step_id>.outputs.<key>}`
+- `{facts.<key>}`
+Use `{{` and `}}` for literal braces.
+
+---
+
+## 6. Hooks and adapters (Python)
+
+### `hooks.py` (must be pure)
+Hooks run inside the workflow engine and **must be pure** (no network, no disk I/O, no wall clock, no mutable globals):
+- `route(view) -> str | None`: returns a worker name for `worker = "@route"`.
+- `more_inputs(view) -> dict`: adds computed keys to a job step's `inputs`.
+- `items(view) -> list[dict]`: returns fanout child specs:
+  `{"id": "a", "kind": "child-kind", "title": "...", "inputs": {...}, "links": {...}, "blocked_by": [...]}`.
+- `do(view, event, now) -> list[Command | dict]` (on `wait` steps) or `do(view, job, now) -> list[Command | dict]` (on `job` steps): emits engine commands (`Advance`, `StartJob`, `Ask`, `RequestEffect`, `SetTimer`, etc. from `roci.model`).
+- `peers(view) -> Iterable[str]`: returns link values to watch across sibling goals.
+
+### Trigger adapter (`adapters/<name>.py`)
+```python
+class MyTrigger:
+    def __init__(self, config: dict):
+        self.config = config
+
+    def poll(self, cursor, ctx) -> tuple[list[dict], object]:
+        # Every event must have "type" and a deterministic "key" (deduplicates repeats).
+        events = []
+        return events, cursor
+```
+
+### Effect adapter (`adapters/<name>.py`)
+```python
+class MyEffect:
+    kind = "my.action"
+
+    def describe(self, payload: dict, ctx) -> dict:
+        # Shown to the user on approval cards when policy = "tap".
+        return {"target": payload.get("target", ""), "draft": payload.get("text", "")}
+
+    def send(self, payload: dict, ctx) -> dict:
+        # Only called when policy is satisfied AND "my.action" is in [effects] live.
+        return {"ok": True}
+```
+
+---
+
+## 7. Starting goals and debugging
+
+Once `roci serve` and `roci runner` are running:
+
+- **Via HTTP API** (works for any custom `kind` without needing Telegram):
+  ```sh
+  curl -sS -X POST http://127.0.0.1:7624/v1/goals \
+    -H 'Content-Type: application/json' \
+    -d '{"kind": "repo-check", "title": "Check my app", "inputs": {"target": "/path/to/repo", "focus": "tests"}}'
+  ```
+- **Via CLI chat intake** (requires an `intake` entry in `pack.toml` and an agent configured for frontdoor):
+  ```sh
+  python3 core/bin/roci say "Check /path/to/repo focusing on tests"
+  ```
+- **Via schedule or trigger**: declared in `pack.toml` (`[[schedule]]` or `[[trigger]]`).
+
+Useful inspection commands:
+```sh
+python3 core/bin/roci now
+python3 core/bin/roci goals
+python3 core/bin/roci goal G-1
+python3 core/bin/roci why G-1
+python3 core/bin/roci workers
+python3 core/bin/roci test packs/my-pack --with core/packs/core
+python3 core/bin/roci replay G-1 --config instance/my-roci.toml
+```
+
+---
+
+## 8. Checklist for AI agents building a user's workflow
+
+When a user asks you to set up Roci or build a new workflow:
+
+1. **Clarify the basics**: what triggers the workflow (manual/CLI, schedule, or external poll), what steps run, which agent CLI (`claude`, `codex`, `agy`, or plain shell), which backend (`headless`, `tmux`, or `hc`), and whether any external writes need human approval (`policy = "tap"`).
+2. **Keep `core/` untouched**: create the user's instance config in `<home>/instance/<name>.toml` and pack in `<home>/packs/<pack-name>/`. Never commit secrets or personal tokens.
+3. **Start safe**: set `live = false` on new workers and `policy = "tap"` on write effects until the simulator tests pass and the user confirms live execution.
+4. **Write simulator tests first**: add `<pack>/tests/*.json` covering both the happy path and failure/decline paths, then verify with:
+   ```sh
+   python3 core/bin/roci test <home>/packs/<pack-name> --with <home>/core/packs/core
+   ```
+5. **Verify the instance**: run `ROCI_CONFIG=<home>/instance/<name>.toml python3 core/bin/roci doctor` and confirm `packs` load with zero errors before flipping `live = true`.

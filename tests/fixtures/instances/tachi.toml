@@ -1,0 +1,30 @@
+# Fixture: a second, bare instance beside the work one (the shape of the personal Tachi install).
+machine   = "m5"
+state_dir = "~/.tachi"
+
+[instance]
+name = "tachi"
+
+[api]
+host = "127.0.0.1"
+port = 7625
+
+[board]
+name        = "Tachi"
+theme_color = "#151832"
+icons       = "tachi-icons"
+
+[packs]
+paths = ["../../../packs/core", "../../../packs/news-digest"]
+
+[telegram]
+user_id   = 1000
+keychain  = "tachi-telegram"
+board_url = "https://host.example.ts.net/tachi/"
+
+[effects]
+live = ["telegram.send", "herdr.space", "roci.restart"]
+
+[owner]
+actor = "owner"
+name  = "Owner"

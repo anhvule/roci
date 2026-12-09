@@ -1,0 +1,44 @@
+# roci
+
+A small orchestrator: you say what you want (Telegram, a web board, or the `roci` command); it
+turns that into a **goal**, runs the goal's **workflow** (a TOML step graph from a **pack**),
+starts agent **sessions** in terminals through a **runner**, routes their questions, and writes
+to the outside only as **effects** under a policy. Every fact is an event in one SQLite file.
+
+Python 3.11+, standard library only, no install step.
+
+## Layout
+
+```
+roci/              the package (engine, store, runner, board, telegram, cli)
+bin/roci           the CLI;  bin/start.sh · stop.sh · restart.sh · roci_env.py · name_space.py
+packs/core         built-in: daily brief, notify, smoke
+packs/news-digest  built-in, off by default
+tests/             python3 -m unittest discover -s tests -t .
+BUILD-WORKFLOWS.md guide for setting up an instance and authoring packs/workflows
+```
+
+## An instance
+
+An instance is a home folder that holds this repo as `core/`:
+
+```
+<home>/core/                 this repo
+<home>/instance/<name>.toml  the config: state dir, port, backends, packs, optional Telegram
+<home>/packs/                the instance's own packs (optional)
+<home>/bin/                  wrappers that exec core/bin/*.sh (optional, for Herdr)
+```
+
+- **Without Herdr (`tmux` or `headless`):** set `[runner] backends = ["tmux", "headless"]` (or
+  `["headless"]`) and run `ROCI_CONFIG=<home>/instance/<name>.toml python3 <home>/core/bin/roci serve`
+  and `... roci runner`.
+- **With Herdr (`hc`):** `ROCI_CONFIG=<home>/instance/<name>.toml <home>/core/bin/start.sh`.
+- **Check:** `ROCI_CONFIG=… python3 <home>/core/bin/roci doctor` (add `--live` to check Telegram).
+  `[instance] name` keeps two instances on one machine apart (terminals, labels, spaces, port, state
+  dir, bot).
+
+## Guides
+
+- **Build your own workflows & instance:** `BUILD-WORKFLOWS.md` (schemas, runnable example pack,
+  hooks/adapters, simulator tests, and agent checklist).
+- **Modify the core safely:** `CLAUDE.md` and `README-dev.md`.

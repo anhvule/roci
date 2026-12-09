@@ -1,0 +1,5 @@
+name = "ticket-worker"
+backend = "fake"
+host = "none"
+kickoff = "Build {ticket}."
+live = false

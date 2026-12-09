@@ -1,0 +1,914 @@
+# roci/core — developer notes
+
+The generic, publishable core: package `roci` (Python 3.11+, standard library only) and its
+tests. The first build's frozen contracts stay with the first instance home (`plan/CONTRACTS.md` there); this file says how the code is laid out and how
+the other tickets use it.
+
+## Layout and imports
+
+```
+core/
+  roci/                 the package; `roci/core/` must be on sys.path to import it
+    model.py            Event, the 13 Command classes, GoalView, Workflow, Step, WorkerDef, Pack, shape checks
+    ids.py              G/J/Q/S/E/T ids from `counters`; time helpers (utc_now is the only clock reader)
+    config.py           roci.toml -> Config (parse_config is pure, load_config reads the file)
+    secrets.py          secret(name, env_var=None): Keychain, then env; never logged
+    packs.py            load_pack / load_packs -> Registry; LoadError names file and field
+    store/              Store: events + fold + projections + read queries, rebuild, backup
+    engine/             evaluate (pure), apply, Core.step, templates; engine/sim.py = simulator
+  tests/<area>/         unittest packages: store, engine, packs, base, …
+  tests/fixtures/pack_sample/   the sample pack other tickets test against
+```
+
+There is no install step. Code puts `roci/core/` on `sys.path`:
+
+- Tests: every test package's `__init__.py` inserts `roci/core` into `sys.path` (copy
+  `tests/store/__init__.py` into a new `tests/<area>/__init__.py`). So all of these work:
+  - from the repo root: `python3 -m unittest discover -s roci/core/tests -t roci/core`
+  - from the repo root: `python3 -m unittest discover -s roci/core/tests`
+  - from `roci/`: `python3 -m unittest discover -s core/tests -t core`
+- Inside a test package, share helpers with a relative import (`from ._util import …`); the
+  package is imported as `tests.store` or as `store` depending on `-t`, so never import
+  `tests.` by name.
+- Programs (`core/bin/roci`, the daemon) insert their own `roci/core` path before `import roci`.
+
+## The store (`roci.store.Store`)
+
+`Store.open(path)` (or `":memory:"`) opens SQLite in WAL mode and creates the § 5 tables. One
+object per process; it is safe to share between threads.
+
+Writes — state changes only through events:
+
+- `store.append(event) -> seq` / `store.record(event) -> Event` (the stored event). An event is
+  a `roci.model.Event` or a dict of the § 3 envelope.
+  - A `key` that exists stores nothing and returns the existing event.
+  - `ts` defaults to now. `tick` gets the key `tick:<YYYY-MM-DDTHH:MM>` (once per minute).
+  - New ids are assigned here: `goal.created` → `goal`, `job.created` → `job`,
+    `question.asked` → `question`, and `body.session` / `body.effect` / `body.timer` for
+    `session.started` / `effect.requested` / `timer.set`. `body.space = "@own"` on
+    `goal.created` becomes `roci-g<n>`.
+  - Refs are filled: `goal`/`job` from `job`, `question`, `body.session`, `body.effect`,
+    `body.timer`, `you.tapped.ref` and a `you.said.reply_to` that is a G/J/Q id. So
+    `store.events(goal=…)` finds every event of a goal except outside link events.
+  - The fold runs in the same transaction. A rejected event is stored with
+    `body._rejected = "<reason>"` and changes nothing. `body._goals` lists the other goals an
+    event touched (link facts, the parent of a child goal).
+- `store.tx()` groups several appends into one transaction.
+- Operational tables: `kv_get/kv_set` (keys `fold:*` belong to the fold), `cursor_get/
+  cursor_set/list_cursors`, `insert_command/mark_command/commands/has_command` (the outbox),
+  `store.conn` for `tg_sent` (T5 owns those rows).
+
+Reads (plain dicts, JSON decoded, 0/1 as bool): `get_goal`, `list_goals(state, parent, pack,
+kind)`, `active_goals`, `get_job`, `list_jobs(state, goal, worker, machine, step)`,
+`get_question`, `list_questions(state, goal, job, asked_of)` (rows have `answer` text and
+`option` id), `get_effect`, `effect_by_key`, `list_effects(state, goal, kind)`,
+`list_timers(goal, fired)`, `get_session`, `list_sessions(job, open_only, machine)`,
+`session_for_job`, `inbox(job, unsent_only)`, `events(after, goal, type, job, limit)`,
+`get_event`, `event_by_key`, `last_seq`, `goal_events(goal)`, `touched_goals(event)`,
+`goal_view(goal, events)`, `paused(*scopes)`, `kv_keys(prefix)`, `dump_projections`. `rebuild()` and
+`backup(path)` do what `roci rebuild` / `roci backup` need.
+
+What the fold does beyond the § 4 table:
+
+- `you.tapped` acts directly: `Q-…` answers with the option's label (`answered_by = "you"`,
+  `source` = `via`); `E-…` with option `send|approve|yes` approves, `skip|decline|no`
+  declines, and only via `telegram` or `board`; `G-…` with option `stop` drops the goal.
+  `effect.approved` is also refused unless `via` is `telegram` or `board`.
+- `waiting_you` is derived: an open/waiting_you goal becomes `waiting_you` while it has an
+  open question with `asked_of = you` or an effect in `waiting_tap`, and `open` when not. A
+  parked goal is never re-derived (`waiting_you → parked` is allowed); `parked → open`
+  re-derives it.
+- `job.cleaned` is accepted from `done | failed | lost | cancelled` (there is no `cleaning`
+  state). `goal_view` gives a cleaned job `cleaned_from` (the state before cleanup) so the
+  engine still takes the right outcome.
+- `goal_events(goal)` returns the goal's own events plus every event whose `body._goals` lists
+  it (a child's events touching its parent, link events).
+- `job.leased` on a job the same runner already holds renews `lease_until` (state kept).
+- `job.result` outputs with a `name` and `url` add `links[<name lower case>]` if not set.
+- `linear.ticket.changed` / `github.pr.*` merge their body into `facts[<link name>]` of every
+  active goal whose links hold the ticket id, the PR url or `repo#number`.
+- `core.paused` / `core.resumed {scope}` set `fold:paused:<scope>` (`all` when no scope).
+
+## The engine (`roci.engine`)
+
+- `evaluate(view, wf, hooks, now) -> list[Command]` — pure. Keys are
+  `<goal>:<step>:<what>:<visit>` (`visit` = entries into the step, from 1); the table of
+  `what` values is in `engine/evaluate.py`. Hooks can build keys with `view.key("<what>")`.
+- `apply(store, commands, now, registry) -> applied` — one transaction per new key. `Ask`
+  appends `question.asked` and `question.routed{to: you}`; `AgentTurn` appends nothing and
+  stays `pending` in `commands` until the agent runner marks it; `RequestEffect` takes the
+  policy from the registry (`tap` for an unknown kind). `policy="tap"` always tightens;
+  `policy="auto"` lifts a tap kind only for `github.pr.merge` on a job with `auto_merge` when
+  the goal's pack hook `merge_guard(view, {kind, payload, job}) -> bool` returns `True`
+  (missing, raising or non-`True` = tap).
+- `Core(store, registry).step(now)` — each round: lost leases (> 5 min past due →
+  `job.lost{reason: lease}`), due timers (→ `timer.fired`), then fold batch → evaluate touched
+  goals → apply, until no new events (a timer set already due fires in the same step). A goal
+  whose evaluation raises (open or waiting_you) is parked with the reason `engine error: …` (kv
+  `core:error:<goal>`) and is not evaluated again until reopened; `strict=True`
+  raises instead (the simulator does). Events a goal misses while paused, parked or erroring
+  are held (kv `core:held:<goal>` = last delivered seq) and handed back on its next
+  evaluation; `core.resumed` re-evaluates every goal with held events.
+- `goal_created_event(registry, kind, title, inputs=…, links=…, parent=…, source=…,
+  actor=…)` — how the API, CLI and agents start a goal (workflow, start step, space).
+
+Step behavior worth knowing: a wait step only reacts to events after it was entered; the
+`after` timer is due `after` from the time the step was entered; a fanout item's `id` (default
+its index) names it in `blocked_by`; a goal that is done or dropped cancels its active jobs;
+a job cancelled while its goal still sits at the step takes the `failed` outcome;
+a parked goal does nothing until it is `open` again. A wait step decides by event order: a
+listed event stored before `timer.fired` wins over the timeout, even when both reach the engine
+in one batch. At a `manager` step, a job of the goal that reaches `ok|partial|failed|lost` after
+the step was entered (the manager's `retry_job`) takes the `on.<outcome>` of that job's own
+step (a lost job within its `retries` is retried first); a reopen, or an outcome whose
+transition is missing or is `manager`, emits another `AgentTurn` keyed
+`<goal>:manager:agent:<visit>:<event seq>`. An explicit manager step can also use `for` and
+`do` like a wait step. If its hook advances the goal, the manager turn is skipped.
+
+## Core fix round (2026-11-22 contract changes, § 4, 5, 6, 10, 14, 15)
+
+- `question.withdrawn{reason}`: `open → withdrawn`; not an answer (later taps/answers are
+  rejected); the goal's `waiting_you` is re-derived. `QUESTION_STATES` gains `withdrawn`.
+- `question.asked` with `holds_goal: false` does not count toward `waiting_you`. There is no
+  column for it: the fold writes kv `fold:free:<Q>` (rebuilt with the projections).
+- `github.pr.ready` follows the `github.pr.merge` auto rule (`AUTO_MERGE_KINDS` in `engine/core.py`).
+- `goal.created` may carry `by` (`goal_created_event(..., by="you")`, `CreateGoal.by`); it stays in
+  the event body only, no column and no state effect.
+- Store: `list_goals(since=)`, `list_questions(since=)` (`updated >= since`);
+  `events(..., before=, desc=)`. API: `/v1/health` `cursors[]` (no `value`), `/v1/events`
+  `order=desc|asc` and `before=`, `/v1/goals` and `/v1/questions` `since=`.
+- `roci/scrub.py` is the one scrubber: `scrub(text, extra_values=())`. `runner/scrub.py`
+  (`scrub`, `MASK`), `runtime/ctx.Scrubber` and `telegram/render._scrubbed` are thin wrappers.
+  Base58 80+ runs are masked only when they mix digits and both cases; hex 32+ runs when they
+  hold 4 or more distinct characters (all-digit and all-letter hex are masked), so filler like
+  `"q" * 9000` stays. A pure base58 run of 32 to 44 characters (a public address) stays. In
+  `NAME=value` the secret word must be its own part of the name (`API_KEY`, `db_password`,
+  `apiKey`; not `monkey`), and a bare `key=` stays (dedupe keys). SEED/MNEMONIC names mask a
+  quoted value whole, or an unquoted value with spaces to the end of the line. `_scrubbed` runs
+  the caller's scrub (known values) before the shared patterns.
+- `cli/text.format_goal` shows "(asked of …)" only for open questions; withdrawn ones show their
+  state alone.
+
+## Peers, `more_inputs`, `start_all` (2026-11-22 go-live round)
+
+A goal can wait on other goals and react to their events at once, with nothing about what those
+goals are in the core:
+
+- Workflow key `peers = "<hook>"`: `hook(view) -> [link values]` this goal waits on. `Core._goal`
+  runs it, puts `store.peer_goals(values)` on `view.peers` (goals of any state whose `links` hold
+  one of the values, each row with `jobs`), and runs the hook again with those peers until the
+  values stop growing (`PEER_ROUNDS = 11`, a chain of 10 levels), so a hook can follow a chain one level per round. The
+  values are kept in kv `core:watch:<goal>` (cleared when empty or the goal is final; the next
+  evaluate writes them again, so a lost key heals on the minute tick).
+- `view.watchers`: goals whose watch values hold one of this goal's link values (the reverse).
+- Peer events: in `Core.step`, every event that touches goal X is also handed to each goal that
+  watches a value of X's links, as `view.peer_events` (`view.is_peer(ev)` tells them apart). A
+  wait step calls its `do` hook for peer events whose type is in `for`, but never takes an `on`
+  transition for one. Once a hook returns an `Advance` keyed `goto`, the rest of the batch is not
+  looked at.
+- Workflow hooks may return `WithdrawQuestion` with a question id and a reason. It emits the
+  existing `question.withdrawn` event. The store accepts withdrawal only while the question is open.
+- `view.sessions` (open sessions of the goal's jobs) and `view.workers` (`{name: worker file
+  table}`, so a hook can read a worker flag such as a pack's own `stack = true`).
+- Job step `more_inputs = "<hook>"`: `hook(view) -> dict` merged over the rendered inputs when the
+  job is created (a restart of the step computes it again).
+- Fanout step `start_all = true`: every child is created at once; `blocked_by` is still checked
+  (unknown ids, cycles) and the children's own workflow decides when each really starts.
+- Simulator: an event `{"type": "@goal", "workflow", "title", "inputs", "links"}` starts another goal.
+- Runner: input queued for a `done` run job (a workflow asking a delivered run to act again) is
+  typed into that job's session when it is still open, alive and at rest on this machine
+  (`Runner._tend_finished_inputs`, fed by `session.input.queued` events after a cursor; the
+  clients' `events()` take `after=`). A gone session keeps the input unsent.
+- CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
+- Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
+  goal's decision in `facts[name]` (None removes it); peers read it from the row.
+- Peer rows also carry `sessions` (open sessions of their jobs: id, job, status, turn).
+- `SendInput.only_at = "<step>"` (in the `session.input.queued` body): the runner types it only
+  while the job's goal is at that step, else appends `session.input.withdrawn{job, input_seq,
+  reason}` (the inbox row is closed, never typed).
+- The runner keeps watching the open session of a `done` run job while its goal is active: it
+  still appends `session.status` (a workflow may wait for the run to be at rest) and types queued
+  input. It never types when the session was used after the result: hc's `turn` counts finished
+  agent turns and the first one may count 0 (after a trust dialog) or 1 (a trusted folder), so the
+  base is the turn of the first `idle`/`done` status at or after the result, and "used" = the turn
+  moved past it by more than the inputs Roci typed since (hc says nothing about an attached
+  owner). The input stays queued; the runner logs it once. A re-queued item keeps `only_at`.
+- `view.inbox`: queued input of the goal's jobs, `sent` 0/1 (withdrawn rows count as sent).
+- A failed effect whose payload has `handled_by: "workflow"` calls no manager turn: the
+  workflow's own hook reads the failure.
+
+## Goal inputs, worker aliases, shared caps (round 2, 2026-11-22)
+
+- Event `goal.inputs{set: {name: value | null}}` (owner): merged into a live goal's inputs, null
+  removes a key. Only `model.SETTABLE_INPUTS` may change: `ai` (claude | codex), `mc` (a slug),
+  `stacked` (bool) — `validate_inputs_set`; anything else (allowed paths, auto-merge, ticket, worker,
+  repo, machine) is fixed at creation, so a change cannot widen what a job may do. The fold rejects
+  other keys and values for every caller, and refuses while a job of the goal is `leased`, `running`
+  or `waiting` (reason names the job). API `POST /v1/goals/{id}/inputs {set, via}` (400 naming a
+  refused key or value, 409 while a job runs; the reply carries the new `inputs`), CLI `roci set G-n
+  ai=codex stacked=true mc=slug [name=]` (owner only, refused in a job session; `roci build --ai` takes
+  only claude | codex), front door action `set_inputs{goal, set}` (only `ai` and `stacked`, an open
+  goal, no running job).
+- The engine then re-runs `route` for the newest job of each `@route` step that is `ready`, `failed` or
+  `lost` (a retry reuses the job): command `SetJobWorker{job, worker}` → event `job.worker{worker, was}`
+  (fold: only on those three states), key `<goal>:<job step>:reroute:<job>:<goal.inputs seq>`. A
+  running job keeps its worker; `@same` steps (cleanup) keep the build's worker. When the new
+  inputs route to no worker the job is not moved (not cancelled: that would send the step to the
+  manager) and one `telegram.send` with the same key says so.
+- Worker keys `cap_group` (workers of one group share one cap; the loader refuses a group whose
+  workers declare different caps) and `aliases` (older names that resolve to this worker; unique
+  across workers and aliases). `Registry.worker(name)` resolves an alias, `canonical(name)` returns
+  the real name, `cap_key(name)` the group (else the name). The lease route counts held and taken jobs
+  per cap key and matches a ready job's alias worker to the runner's worker list; `StartJob` records
+  the canonical name. The runner still offers per-worker capacity; the API enforces the group.
+- `roci build … --ai NAME` puts `ai` (lower-cased) in every goal's inputs; the pack decides what it means.
+
+## The simulator (`roci.engine.sim`)
+
+`run_pack_tests(pack_dir, extra_packs=())` runs a pack's `tests/*.json` (format in the
+module docstring); `format_results` prints them. `Simulator(registry)` is the same machine
+for unit tests: `start_goal`, `feed(event)`, `advance(seconds)`, `commands`. `replay(events,
+registry, workflow=None)` re-runs a goal's outside events. No I/O: SQLite in memory, time only
+from events.
+
+## Packs (`roci.packs`)
+
+`load_packs(paths, import_adapters=False) -> Registry`: `workflow(name)`,
+`workflow_for_kind(kind)`, `hooks_for(workflow)`, `worker(name)`, `effect_def(kind)`,
+`effect_policy(kind)`, `intake()`, `load_class(ref, pack)`. Adapter class refs
+`adapters.<file>.<Class>` load from the pack folder; others are importable module paths.
+`telegram.send` and `herdr.space` are built-in effect kinds (auto). `space` in `pack.toml` may
+also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
+`space_by_input = "<key>"` groups every goal carrying that input into `<instance>-s-<slug>`
+(named `"<Display> · <slug>"`).
+
+## The API and the CLI (`roci.api`, `roci.cli`, `bin/roci`) — T2
+
+- `ApiServer(store, registry, results_dir=…, port=7624, machine=…, clock=…, on_append=…,
+  board=…).start()` serves § 15 in a background thread; `serve(store, registry, config, **kw)`
+  does the same from a `Config`. It binds `127.0.0.1` only (any other host raises). `stop()`
+  ends it and every open SSE stream. `on_append()` is called after each event the API appends
+  (the daemon wakes its core loop with it); call `srv.api.notify()` after other writes to wake
+  SSE streams at once (they also poll every 0.5 s).
+- Routes live in `roci/api/app.py` (`Api.handle(Request) -> Response`, no sockets), so a test
+  can call them directly. Errors are `{"error": {"kind", "message"}}`; a refused fold is 409.
+- `POST /v1/runner/lease` returns `{jobs, reclaimed, refused, skipped, lease_s}`; each item of
+  `jobs` is the job row plus `token`, `until`, `reclaimed`, `goal_info`, `worker_def` and
+  `env = {ROCI_JOB, ROCI_TOKEN, ROCI_URL}` (reclaimed jobs come first, with a fresh token).
+- Job tokens (`api/tokens.py`): minted by the lease route, stored as a SHA-256 in
+  kv `api:token:*`, valid for one job attempt. Job-scoped routes need `Authorization: Bearer
+  <token>`; `actor = worker:<worker>`, `source = runner:<machine>` come from the token. A
+  request carrying a token may not use the owner's routes (answer, say, goals, effects, admin…).
+  `POST /v1/events` with a token may append only `job.progress|handoff|waiting|resumed`, for its
+  own job; a result or a question goes through `POST /v1/jobs/{id}/result|ask`, which validate it
+  (anything else is 403).
+- The lease route skips a `live = false` worker (and appends `job.progress "worker not live"`
+  once per attempt), a parked or final goal, a paused scope (`all`, machine, pack, goal,
+  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`.
+- Results: `PUT|GET /v1/jobs/{id}/files/{name}` under `<state>/results/<job>/`; `name` may hold
+  `/` but never `..`, `.`, empty parts, a leading `/` or `~`; 20 MB at most.
+- Owner actions append: goal `stop|park` → `goal.state`; `pause|resume` → `core.paused|resumed
+  {scope: G-n}` (resume also reopens a parked goal); `clean` cancels the goal's own active jobs
+  (not its child goals' jobs; § 15 is silent, the lead decides); job `message` →
+  `session.input.queued` with the text already prefixed `<owner_name> (via Roci): ` (`[owner]
+  name`, default `Owner`; the runner types it as is); question `option` → `you.tapped`, `text` → `question.answered`.
+- The board: `GET` of any non-`/v1/` path goes to `roci.board.handle(api, request)` when that
+  exists (it returns a `Response`, or None for 404); until then `/` is a placeholder page.
+- CLI: `roci.cli.main(argv, env=…, out=…, err=…) -> exit code` (0 done, 1 failed, 2 refused or
+  bad usage). `serve` / `runner` pass all later arguments to `roci.daemon.main(argv)` /
+  `roci.runner.main(argv)` (a `main()` without parameters is called bare). `test`, `replay`,
+  `backup`, `rebuild` need no server (`--db`, `--config`, or `ROCI_CONFIG`; default config
+  `roci/instance/roci.toml`); `rebuild` refuses while the API answers.
+
+## The runner and the backends (T3: `roci.runner`, `roci.backends`)
+
+- Backends (`roci.backends`, `make_backend(name, machine, …)`): `hc`, `tmux`, `headless`, `fake`,
+  all on `SessionBackend` (§ 11) plus `info(ref) -> SessionInfo` (status, turn, `alive`, `agent`
+  — false for a kept shell —, labels, address), `list_info(labels)`, `send_line(ref, argv, env)`
+  (run a program in a kept shell), `preflight() -> [problems]` and `watch(labels, cb)`.
+  `send(ref, text, only_if="idle")` checks and sends in one step (`hc send --if idle`); another
+  status raises `BackendError` kind `status_mismatch`. `group()` returns False when the space is
+  not there yet (the runner names it again every 60 s, ten tries).
+  `FakeBackend` is scriptable for tests: `set_status`, `lose`, `kill_agent`, `finish`, `move`,
+  `fail_next_start`, `resume_fails`, `late_agent` + `report()`, `problems`; it records `calls`.
+- `TmuxBackend` uses exact targets only (`=name`, `=name:`): a plain `-t name` prefix-matches.
+- `HcBackend` follows the ten hc rules: exact `hc run --json --bg --no-parent --no-notify --keep
+  --name … --cwd … --label … -- <argv> <first message>`; first message not sent → read, clear a
+  trust dialog, send once; status only from `hc get --json`; changes from `hc events --label
+  roci=1`; never `--force`; `stop` = `kill` + `rm` and refuses a terminal without `roci.job` or
+  `roci.role`; `group()` names the window's space over ssh (`[app_host] ssh`, `bin`, optional
+  `machine`, `remote_bin`) once the window has made it, and only logs a failure. `hc run` has no env option, so `SessionSpec.env`
+  goes through a 0600 file under `<state>/run/` that a `/bin/sh` wrapper sources and deletes
+  (values never on a command line).
+- Runner (`roci.runner.main(argv)`, `build(config)`, `runner.Runner`): one `tick(now)` = preflight
+  (a fresh one right before every start and every resume, hc rule 9, plus a periodic check every
+  30 s, `PREFLIGHT_S`, so a fixed problem ends a pause quickly; a problem appends
+  `core.paused{scope: runner:<machine>}` and stops leasing, starts and resumes), lease
+  (`client.lease`), heartbeat (every 30 s), tend every held job (status → `session.status` and
+  the adapter's `observe()`, answers → inbox, inbox → one item per `idle`, recovery), the
+  "worker not live" note, sweep. Session names, labels and spaces come from `runner.naming`.
+  The env every session gets: `ROCI_JOB`, `ROCI_URL`, `ROCI_TOKEN` (from the lease).
+- Inbox order: items go in by `seq`. When `hc send --if idle` refuses an item
+  (`status_mismatch`, nothing typed) it is queued again with `order` = the original item's place,
+  and the runner delivers by `(order, seq)`, so it still goes before items queued after it.
+- tmux delivery rule (a backend with `rest_status = False`): queued input is typed while the
+  pane's program runs, when it is the answer to the job's question (`from: answer:<Q>`), or once
+  the worker reported through the CLI (`job.progress | question.asked | job.handoff`, actor
+  `worker:…`) after the item was queued and after the last typed input. Events from the adapter's
+  `observe()` carry source `runner:<machine>:observe` and never count (a CLI report through the
+  API has source `runner:<machine>`, so the runner's plain source cannot tell them apart).
+- `runner/scrub.py` — `scrub(text, known)` masks known secrets (the held job tokens) and
+  token-like strings. Everything the runner copies from outside into an event goes through it:
+  a blocked agent's screen, a one-shot job's output tail, `job.lost` reasons (they may hold
+  `BackendError` text), and every string in an adapter `observe()` event body.
+- `runner.client`: `ApiClient` (the HTTP API, production) and `StoreClient` (direct on a
+  `Store`; tests, or a runner inside the core process; it mints tokens with `roci.api.tokens`).
+  A manager turn is asked with `client.request_manager(...)`; `StoreClient` applies an
+  `AgentTurn` command (key `<goal>:runner:agent:<job>:<attempt>:<reason>`), `ApiClient` posts
+  to `/v1/runner/manager` (proposed, not in § 15 yet). While the API answers 404/405 there, the
+  runner asks a blocking question tagged `recovery` instead, which § 9 routing takes to the
+  manager; any other failure is tried again on the next tick. One job's failure never ends a tick.
+- After a resume the runner waits up to 60 s (`resume_wait_s`) for the agent to show itself before
+  it calls the resume failed. After a runner restart the current turn counts as new (§ 11), so
+  an agent at rest gets its nudge; resumes, block episodes and "continue" tries are recounted
+  from the stored events (`session.resumed`, `blocked` questions, the continue `job.progress` keys),
+  so a restart never hands out more than § 11 allows.
+- `runner.recovery.decide(job, session, Observation, Memory, now, …)` is the pure recovery table;
+  the runner carries out its actions. `runner.native.NativeAdapter` is the `native` worker
+  adapter (template + the `roci result / ask / handoff` paragraph). A worker's adapter class is
+  built with `cls(worker)` (or `cls()`).
+- Answers: an answered question of a held job is queued into the job's inbox as typed text
+  (`<owner> chose <id>: <label>`, `<owner> (via Roci): …`, `Answer (<by>, source <s>): …`; the
+  owner's name is `[owner] name` in the instance config, `Config.owner_name`, default `Owner`) and the waiting
+  job gets `job.resumed`. A question the runner asked for a `blocked` agent (tags `approval`,
+  `blocked`) is never typed: the owner handles the dialog in the terminal.
+- Cleanup jobs (`mode = "cleanup"`): with a cleanup text the runner starts a session for it and,
+  when it reports `ok`, closes the target jobs' sessions and appends `job.cleaned` for them and
+  for itself; with no text it does that at once. Targets: `inputs.jobs`, else every finished
+  run job of the goal.
+- Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
+  Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
+
+## Agent hosts, the watch both ways, a second machine (go-live round 2)
+
+- `HcBackend.preflight()` checks only that the hc core answers (`hc exec -- env`) and that its env
+  has no `CLAUDE_*` / `HERDR_*`; a problem still pauses the whole runner (`runner:<machine>`).
+- `runner.hosts`: per agent host a live worker uses, `HostProbe.login(host)` (`hc exec -- claude auth
+  status --json`, `hc exec -- codex login status`; `None` = unclear, carry on) and
+  `missing_model("codex", m)` (the `model=` / `-m` / `--model` in the args against
+  `~/.codex/models_cache.json`, only when its `client_version` matches `codex --version`; `[runner]
+  codex_models` moves the file). No Claude model check (no local model list; only a paid turn proves
+  it). `probe_for(config)` runs inside the hc core when `hc` is a backend, None for `fake`.
+- `Runner.check_hosts()` runs with every preflight (at most once per tick): a worker is `blocked`
+  while its host is logged out, its pinned model is missing, or its plain `cwd` is not on this
+  machine. A blocked worker is not offered to the lease, its leased job is not started, its lost
+  session is not resumed, and its ready / leased jobs get the progress line `waiting: …`. Each host
+  problem is one episode: `core.paused{scope: runner:<m>:<host>}` (login) or `…:<host>:model`, then
+  `core.resumed` once fixed; an unclear answer (timeout, 15 s) keeps an open episode open and its
+  workers blocked. The Telegram service makes them one problem message, edited to
+  "Resumed.". At `start()` the runner reads the core's open `runner:<m>…` scopes
+  (`client.paused_scopes()`, from `/v1/health`), so a restart in an episode tells nothing new and a
+  stale scope is closed. These scopes pause nothing in the core (no lease reads them).
+- The runner heartbeats every 30 s even with no job held. The API stamps `api:machine:<m>` (and
+  `api:runner:<id>`) in `kv` on every lease and heartbeat.
+- `runner.watch.RunnerWatch` (daemon service `roci.runner.watch`): every 60 s, a machine with a job
+  that needs its runner (held, or ready for a live worker and not paused) whose runner is silent for
+  `[runner] silent_s` (600) gets one `core.paused{scope: runner:<m>:silent}`; heard again, or no job
+  needing it → `core.resumed`. Silence counts from the later of the last call and the watch's start;
+  an open episode closes only when the runner is heard after it began (a core restart never closes it).
+- Space names: the runner names a session's space after its start, in a background thread
+  (`HcBackend.group`: True named, False not there yet — not listed, or a rename answering "no
+  space" —, None any other error, logged): every 2 s up to 20 s, then one log line. A space this
+  runner named is not renamed when a later job joins it.
+- Start grace: a fresh session's memory has `start_since`; for `resume_wait_s` (60 s) "alive, no
+  agent" is a starting agent, not a kept shell, so nothing is resumed into it. A `host = none`
+  worker never reports an agent: its alive terminal is the program running and is never resumed
+  in place (only a gone terminal is).
+- The runner reports `session.status` (changes only) for every open session of a `done` run job,
+  whatever its goal's state, from one `list_info({"roci": "1"})` per backend per pass.
+- Core down: `ApiClient.fail_since` is set on the first call in a row with no answer (connection
+  error, or 5xx from the core or the tailnet proxy) and cleared by any answer below 500.
+  `Runner.watch_core()` (each loop pass) sends one Telegram message itself after `[runner]
+  core_down_s` (600) and one when the core answers again, through `runner.alert.make_tell(config)`:
+  the token from the `[telegram] keychain` item per send, only to `[telegram] user_id`, scrubbed
+  with the token as a known value, silent in `[telegram] quiet` hours. A failed send is tried again
+  after 60 s; a missing token (`NoToken`) and the message itself are logged once per episode.
+- Machines: a job's `machine` comes from its step, else from the goal's `inputs.machine` (set at
+  hand-over: `roci build --machine <m>`; it cannot change later), else none. A goal created with an
+  unknown machine is refused (400): known = the core's `machine` and each `[machines.<m>]`
+  (`config.machine_names`, `Api(machines=…)`); `roci build` checks it before posting and
+  `roci runner --machine` refuses an unknown name or a missing core url (exit 2). A
+  job with no machine belongs to the core's machine (`Api.machine`; `StoreClient(default_machine=…)`;
+  `Runner(default_machine=…)`): a second runner never takes it. `roci runner --machine <m>` uses
+  `for_machine(config, m)`: `[machines.<m>]` gives `url`, `app_host`, `backends`, `state_dir`.
+
+## Telegram (T5: `roci.telegram`)
+
+- `bot.py` — transport only. `Bot(BotAPI(token), user_id)`: `get_me`, `get_updates(offset,
+  timeout)`, `send(text, rows, quiet=, reply_to=) -> msg_id`, `edit`, `answer_callback`.
+  `send`/`edit` take `html=True` (parse_mode HTML; a "can't parse entities" refusal resends once as
+  plain text) and `thread=` (a topic); `set_commands`, `set_menu_board`, `create_topic`,
+  `enable_topics` (never called by the service).
+  `TelegramError(retryable, retry_after, account)` never carries the token; `account` (401, 403,
+  chat not found, bot blocked) means the bot or chat is the problem, not the message. `ConsoleBot` has the same
+  surface (`sent`, `edits`, `answers`, `feed(update)`). `whitelist(update, user_id)`: `from.id`
+  and the private chat id must both be `[telegram] user_id`; `normalize()` runs it first.
+- `html.py` — pure. Telegram HTML: `esc`/`attr` (the one escaping helper), `link` (http/https
+  only), `rich` (plain text: urls → links, ids and `ticks` → `<code>`), `scrub_html` (the scrub per
+  text node, so it cannot cut a tag or entity), `visible`/`to_plain`, `split` (visible UTF-16
+  budget, cut at a newline, tags closed and reopened so each part is valid), `check`.
+- `render.py` — pure. One HTML template per kind returns a `View` (bold title line with one status
+  emoji, ids in `<code>`, a PR · ticket · Board link line, long detail in `<blockquote
+  expandable>`); `Fmt` scrubs then escapes every value and carries `[telegram] board_url`,
+  `ticket_url`, `custom_emoji`. `finish(view, row_id, scrub)` scrubs again per text node, splits at
+  3800 visible units into "Full text i/n" parts, puts the footer and the buttons
+  (`t:<tg_sent id>:<index>`, `style`, copy_text) on the first part. `render_send` lays out a
+  `telegram.send` payload (`title`, `status`, `body`, `items`, `detail`, `links`).
+- `samples.py` — one sample `View` per template (titles say "SAMPLE — not a real goal");
+  `python3 -m roci.telegram.samples --config instance/roci.toml [--send]` from `core/`.
+- `service.py` — `create_service(daemon)` builds `TelegramService`, registers `telegram.send` on
+  the effect worker and adds `wake` to `loop.after_step`. Without `[telegram] user_id` the token
+  is never read; without a token it runs on `ConsoleBot`. Two threads: the long poll (offset in
+  cursor `telegram:updates`) and the sync (events after kv `telegram:cursor`, plus every open
+  question asked of `you` and every `waiting_tap` effect). `tg_sent` rows: `ref`, `kind`
+  (`question|approval|started|result|pr_ready|problem|brief…`, `part:<kind>` for the extra
+  parts), `buttons` (`[{label, option}]`), `tapped` (the label once tapped). kv
+  `telegram:row:<id>` keeps the last digest (edits only on change) and a problem's reason.
+- In: a tap appends `you.tapped{ref, option, via: telegram}` keyed `tg:tap:<row>` (one per
+  message; a second tap only answers "Already chosen"); text appends `you.said` keyed
+  `tg:msg:<message_id>`, with `reply_to` = the replied row's ref. `/now /goals /pause /resume
+  /stop /help` are handled here and append no `you.said`. Events carry `source = telegram`,
+  `actor = [owner] actor`.
+- Out: `started` for a top-level goal created by the owner, via telegram/cli/board, or with
+  non-empty `words` (a front door `CreateGoal` comes back as actor `core`; schedule and child goals
+  have no words), or with `by: "you"` in the body (a triage proposal; the older key check
+  `<Q-n>:start` on an answered owner question stays as a fallback) (Stop button); `result` when such a goal is done; `pr_ready` for a job result
+  with a PR output; `problem` for a goal parked by anyone but the owner and for `core.paused` of a
+  `runner:` scope. Quiet hours `[telegram] quiet` (local to `[schedule] tz`) send silently;
+  outside them only `started` is silent. A sync step that fails is logged once and skipped (the
+  cursor moves on; the open-item sweep still runs), except a retryable or `account` TelegramError:
+  the pass backs off (`retry_after`, 300 s for account errors, else 30 s) and retries. Only an
+  error from the message itself gives a ref up (kv `telegram:gaveup:<kind>:<ref>`).
+- Console rows (kv `telegram:console:<id>`) hold fake msg_ids: the first live sync clears their
+  `msg_id` and sends again what is still current (open questions and approvals via the sweep,
+  `started` for an unfinished goal, `pr_ready` for an unfinished goal's job). A ConsoleBot run
+  never edits a row a live bot sent and keeps its digest; it marks it kv `telegram:stale:<id>`
+  and the next live sync re-renders it. `ConsoleBot.sent/edits/answers` keep the last 200.
+- Limits count UTF-16 units (`render.units`, `render.clip`; a cut never splits a surrogate pair).
+  Parts 2..n queue in kv `telegram:parts:<row>` and go out in order; a failed part waits for the
+  next sync with the ones after it; a part the message itself rejects 3 times is let go.
+- Poll: an update whose handling raises keeps the offset (retried on the next poll; event keys make
+  the replay safe); after 3 failures it is let go with "Not received, please try again".
+  `/pause` and `/resume` upper-case an id scope (`g-3` -> `G-3`).
+- `telegram.send` payload `{text, kind?, goal?, reply_to?}`: `reply_to` is a `you.said` seq; when
+  its key is `tg:msg:<id>` the message is threaded under that Telegram message. An owner's
+  `edited_message` passes the whitelist, normalizes to `{type: edit}` and is ignored (not counted
+  as a drop).
+- Hand-run live check: `tests/telegram/live_getme.py` (getMe only).
+
+## Dev pack outside adapters (T8: `packs/dev/adapters/{linear,github,slack}.py`)
+
+Private pack code, outside `core/`. The table T10 wires into `pack.toml` (class, config keys,
+Keychain item, default policy, payload shapes) is `packs/dev/adapters/REGISTRY.md`.
+
+- Each file loads on its own through the pack loader (no package, no relative import) and imports
+  only `roci` (`EffectError` from `roci.runtime.effects`).
+- Triggers read the goals to watch from `ctx.state.active_goals()` links (ticket ids, PR URLs or
+  `owner/repo#n`) and `list_jobs(goal=)` (`auto_merge` adds PR file names). A failed call raises
+  from `poll`, so `TriggerRunner` records it in `cursors`. After a lost cursor, Slack keys
+  (message timestamps) and GitHub merged/closed keys still hold; Linear ticket keys and GitHub
+  changed keys carry a change count that restarts at 0, so one repeat event can go out for an
+  item that changed since it was first seen (the fold applies it as the same facts), and Linear
+  mentions restart from "now". A goal that newly links a known ticket or PR gets one event keyed
+  with its goal id. `linear.create`, `linear.comment`, `github.pr.comment` and `slack.reply`
+  retry only errors known to come before the request reached the service.
+- Linear: `transport(query, variables) -> data`, default `http_transport(ctx, keychain, env)` over
+  `ctx.http` with the key only in the Authorization header. `fetch_ticket(id, ctx)` for hand-overs
+  (None for an unknown ticket). An unknown id makes Linear answer `data: null` for the whole
+  query, so the transport raises `LinearError.not_found = [aliases]` and the trigger re-asks
+  without them.
+- GitHub: every call is `ctx.run(["gh", …])`; comment bodies go on stdin.
+- Slack: the trigger runs one synchronous `claude -p` (Slack search tool only) and checks the
+  reply field by field; `enabled = false` by default (on in the dev pack since round 2). `slack.reply`
+  posts through one `claude -p` allowed only the connector's send tool and checks its stream-json
+  tool call and the returned permalink (no Slack token; see `adapters/REGISTRY.md`).
+- Effects take an optional `transport` in `__init__` for tests; the loader builds them with `cls()`.
+- Tests: `python3 -m unittest discover -s packs/dev/adapters/tests` (from `roci/`); they patch out
+  `urlopen` and `subprocess`, so nothing reaches the network. Hand-run, read-only live check:
+  `packs/dev/adapters/tests/live_smoke.py <ticket> <owner/repo> <merged PR>`.
+
+## The board (T6: `roci.board`)
+
+- `roci.board.handle(api, request)` is the hook the API calls for every `GET` outside `/v1/`. It
+  serves `/` (= `/index.html`), `/app.js` and `/style.css` from `roci/board/static/` and returns
+  None for anything else (404). `index.html` gets the `[owner] actor` in `<meta name="roci-owner">`
+  so the Decisions view can leave out the owner's own answers.
+- Plain JavaScript, no library, no request to another host, every URL relative (works behind a
+  `tailscale serve` path prefix; a path without a trailing slash is redirected to one). Data only
+  from § 15 routes; writes post with `via: "board"`.
+- Views are hash routes: `#now`, `#goal-<id>`, `#history` (finished goals: 7 days, 30 days or all
+  time, done or dropped, search; reads `v1/goals?state=done,dropped[&since=]`), `#workflows`, `#workflow-<name>`, `#decisions`,
+  `#events`, `#workers`. `document.body.dataset.view` names the rendered view (`now`, `goal:<id>`,
+  `workflow:<name>`, …; `loading` is empty when done); cards carry `data-*` ids (`data-job`,
+  `data-question`, `data-effect`, `data-goal-card`, `data-workflow`, `data-flow`, `data-step`,
+  `data-edge` + `data-labels`, `data-fx` + `data-fx-when`, `data-move`, `data-harness`,
+  `data-worker` + `data-agent`, …).
+- Layout (2026-11-22 redesign): one navy frame (`--chrome`, also the `theme-color` and the
+  manifest colors, so an installed window's title bar matches). Under 900 px: top bar, bottom
+  tabs, the page scrolls. From 900 px: side bar, `#view` scrolls. From 1180 px: `.split` shows the
+  list (`.pane-list`) beside the detail (`.pane-detail`), each scrolling. Status is a pill with a
+  color and a word (`.st.st-<needs|run|ok|bad|warn|mgr|wait|off>`); orange only means "needs you".
+- The Workflows page reads `/v1/workflows` (`workflows`, `packs`, `effects`) and nothing else: the
+  main path is the shortest way to `end.done` (the API sorts `on` keys, so file order is gone),
+  a step's effects are its `enter` list, its own `effect`, and `fires`; `moves` adds the exits
+  only a hook takes. Workers are grouped by `harness`, else `cap_group`, else the name without
+  its agent suffix; no worker, agent or workflow name is in the page's code.
+- The Workers page is the crew: one card per harness (`data-harness`, state in `data-crew`:
+  `work`, `queue`, `out`, `free`, `off`), in sections by the worker file's `team` (else the pack's
+  title). A card reads `title`, `role` and `icon` from the first worker of the harness that has
+  them and falls back to the harness name and its initials. The `icon` letters sit in a tile
+  (`.face`); `data-tint` is `1` to `3` by the named team's place in the alphabet and `0` (gray) for
+  a worker with no `team`, so color means the team and nothing else. Jobs count for a worker by its name
+  or one of its `aliases`, and for one of its agents by the job's `agent` (else the agent an older
+  worker name ends with, else the worker's first agent). An agent counts as logged out only when `health.paused` names it on
+  every runner machine. The model in a card's Details comes from `--model x` or `model=x` in
+  that agent's `args`. Triggers and machines are rows under "Behind the scenes".
+- Dark is the owner's main mode: check dark first. Its tokens keep a card off the page (`--surface`
+  on `--bg`), small labels at 5.5:1 or more (`--ink-3`), and filled buttons on `--btn` (links stay
+  `--accent`); a picked filter tab sits on `--raise`.
+- The goal page's Session block (H26: the owner types to a session in Herdr, not through Roci)
+  says where the session is: Herdr space, terminal name, machine, agent, and `live` (active job,
+  open session), `open` (job finished, terminal still there) or `gone` (`session.closed`), in
+  `data-session-state`. The board never posts `v1/jobs/<id>/message`. No "Reopen session" button
+  yet: the API has no route for it.
+- Live: the page reads `v1/stream` with `fetch` (SSE parsed by hand, resumes with `?after=<seq>`)
+  and re-renders the current view, throttled to 500 ms after the last render finished, with a
+  trailing render; a live re-render never cancels one in flight, it queues one more (an owner
+  action or a reconnect renders at once; `body[data-renders]` counts renders that replaced the
+  view); a re-render keeps typed text (`data-keep`). Event lists page newest first
+  (`order=desc&before=<seq>`): goal timeline 2000, decisions and lost jobs 500, Events view 300.
+  Now's "Done today" asks `v1/goals?…&since=<local midnight>`; Decisions covers the last 30 days
+  (`since=` on finished goals and answered questions). Workers reads trigger health from
+  `v1/health` `cursors[]` (an older core without it, which also predates `order`, falls back to
+  `trigger:*` events among the last 1000, read with `after=last_seq-1000`). `v1/health` every
+  4 s (3.5 s timeout) catches a dead path; `#conn[data-state]` is `live` or `offline`, and it
+  reconnects by itself every 2 s.
+- Tests: `tests/board/`. `test_browser.py` drives a headless Chrome over the DevTools pipe
+  (`tests/board/_cdp.py`, no websocket, no package); it skips when no Chrome is installed or
+  `ROCI_SKIP_BROWSER` is set, and `test_views_data.py` then still checks the data each view reads.
+
+## Agents and message routing (T7: `roci.agents`)
+
+- `create_service(daemon)` (in `roci.agents`) gives the daemon an `AgentService` with two threads:
+  the router (each new `you.said` by § 12, answered target checks and proposals, and every 60 s
+  the manager calls nothing else makes) and the turn thread (front door turns first, then every
+  `pending` `AgentTurn` command: `manager`, `triage`, `brief`). `run_once(now)` does all of it in
+  one thread, for tests. kv: `agents:said` (cursor; a first start begins at the newest event),
+  `agents:fd:<seq>` (a queued front door turn, picked up again after a restart; written in the
+  same transaction that moves `agents:said` past its message, so a restart never runs a
+  second turn for one message), `agents:confirm:<Q>` (what a target check or proposal does on its tap), `agents:turns` (the
+  times of the last hour's turns).
+- `turn.TurnRunner.run(agent, system, prompt, schema, ref=…)` — one `claude -p` call through
+  `HeadlessBackend.run` (prompt on stdin, `--model`, `--effort`, `--max-turns`, `--max-budget-usd`,
+  `--json-schema`, `--permission-mode dontAsk`, `--tools Read,Grep,Glob`, reads allowed under
+  `<state>/results/` only, a deny list). One retry on failure, none after a timeout or a budget or
+  max-turns stop. Every attempt appends `agent.turn
+  {agent, model, ref, cost_usd, latency_ms, attempt, error?}` (key `<ref>:turn:<n>`; a rerun of
+  the same ref continues `n`). The hourly limit counts turns, not attempts (a turn counts once,
+  at its first attempt) and is checked before each attempt; a refused turn, or a retry it stops,
+  returns `TurnResult.limited` with the reason in `error` and appends
+  `agent.turn{skipped: true, error: "rate limit: …"}` once per ref (key `<ref>:limited`). The
+  front door then replies "Limited (<reason>) …" (key `said:<n>:limited:reply`). `[agents]` keys: `model`, `effort`, `max_usd_per_turn`,
+  `turns_per_hour`, plus optional `timeout_s` (300), `max_turns` (30), `claude_bin`, `tools`, `allowed_tools`,
+  `deny_extra`, `cwd` (default the state dir), `setting_sources`, `stall_hours` (24; 0 = off).
+- `turn.build_prompt(context, owner_words)`: the owner's words in `<owner>`, the rest as JSON in
+  `<context>` with `<` escaped; `turn.data(label, text)` marks each outside value
+  `{"untrusted_data": label, "text": …}`. The system prompt is `prompts/<agent>.md` with `{owner}`
+  filled (`[owner] name`), then each loaded pack's own `prompts/<agent>.md` (file names
+  `frontdoor`, `manager`, `triage`, `brief`), then the shared data rules.
+- `check.check(agent, out, State)` (pure) — § 13: the allowed list per agent, at most 10 front
+  door actions, every id checked against state, text scrubbed and cut. Anything else becomes
+  `{"type": "note", "text": <why>}`.
+- `intake.decide(body, Facts)` (pure) / `intake.gather(store, registry, said)` — § 12. `reply_to`
+  may be an id or a `tg_sent` row (`tg:<id>` or the bare row id; its `ref` column is used). A
+  reply to a live job's message queues `SendInput` (text `<owner name> (via Roci): <his words>`,
+  sender `[owner] actor`) with no agent; a reply to a `failed`/`lost` job of an active goal is
+  not retried (only the workflow or the manager starts a new attempt) and goes to the front door
+  with `replied_to{job, job_state, result}`; so does a reply to a `ready` job of a worker with
+  `live = false` (not a target, `replied_to.not_a_target` = why; when the agent sends no reply,
+  "Nothing was sent: <why>." goes back anyway); a finished job gets a reply "Nothing was sent: …".
+  `check.live_job(job, goals, live_workers)` is the one target test (`check_one`, front door
+  context, confirm and withdraw all use it).
+  A reply to a goal whose step waits for `you.said` is left to the workflow. `/commands` from
+  Telegram are T5's (never stored as `you.said`); from the CLI or the board,
+  `intake.run_command` gives `CommandResult{events, reply, show}`: `/pause`, `/resume`, `/stop
+  G-n` append their events, `/now` and `/goals` render with `cli.text`, `/help` and an unknown
+  command (on any channel) reply with the help text. Replies go out as `telegram.send`.
+- Front door (`frontdoor.py`): `new_goal` → `CreateGoal` (words = his message; T5 shows the
+  "Started" message); `send_to_job` → a question "Send to <terminal title>?" (tags `approval`,
+  `route`, options `send` / `skip`, no job, so the job is not held, and `holds_goal: false`, so
+  the goal is not `waiting_you`) and `SendInput` only after `send`, to a job still a target; a
+  check still open when its job stops being a target is closed with `question.withdrawn{reason}`
+  (key `<Q>:withdrawn`; not an answer); `answer_question` → `question.answered` as the owner; `reply` and
+  refusals → `telegram.send` with payload `{kind: "reply", text, reply_to: <you.said seq>}`.
+- Manager (`manager.py`): context = goal (title, inputs, links and facts each wrapped by
+  `data()`), workflow (steps, `manager_may`), jobs, open questions
+  and the last 5 answered `manager` questions (with his answer), failed effects, recent events, `turn.why`. Actions → `RetryJob`, `SendInput` of the worker's
+  resume text (sender `agent:manager`), `AnswerQuestion{by: agent:manager, source}`, `Ask`
+  (tag `manager`), `Advance`, `SetGoalState parked`. Each turn appends `manager.decided{reason,
+  actions, turn}` (key `<turn key>:decided`) before its commands. A goal no longer active →
+  command `skipped`; a paused goal or the hourly limit → stays `pending`. `manager.triggers`
+  adds `AgentTurn`s for an effect that failed for good (not one an `effect` step asked for, whose
+  `on.failed` decides; key `<E>:manager:agent`) and for an `open` goal with no goal or job update
+  for `stall_hours` (not when its live jobs all wait on a worker that is not live; key
+  `<G>:stall:agent:<last update>`), and for his answer to a `manager` question on an active goal
+  (key `<Q>:answered:agent`), so the manager acts on it.
+- Triage (`triage.py`): `AgentTurn{agent: triage, goal}`; subjects from the goal's inputs
+  (`subjects[]`, or `permalink|url|ticket` + `text_excerpt|text`). `silence` → goal `done`;
+  `draft_reply` → `slack.reply` effect, policy `tap`; `propose_goal` → question Start / Skip, and
+  the goal only after `start` (`CreateGoal` key `<Q>:start`, `by: "you"` in `goal.created`). Brief (`brief.py`): `run()` returns `(text, TurnResult)`; an
+  `AgentTurn{agent: brief}` sends the text with `telegram.send`, stays `pending` at the hourly
+  limit and is marked `failed` when the turn failed.
+- Tests: `tests/agents/` with `FakeClaude` (`_util.py`) in place of the headless backend; a test
+  that starts the daemon's own service sets `[agents] claude_bin` to a missing program.
+
+## Dev pack workers, workflows and hooks (T9: `packs/dev/` except T8's adapter files)
+
+Private pack (the owner's own repo and team names live there, never in core). Every worker has `live = false` (D12).
+
+- `pack.toml`: intake `ticket`, `bug`, `feature` (`ticket-auto` is reached only through a
+  feature break-down, whose ticket contracts carry the `## Touches` allowed paths); `answerer = "mc-clarify"`;
+  `space = {feature = "per_goal", default = "shared"}`. Its `[[effect]]` rows point at
+  `adapters.pending.Pending` (describes, never sends) until T10 wires T8's classes from
+  `adapters/REGISTRY.md`.
+- Workflows: `build-ticket` (build → review wait on the PR with `try_auto_merge` → cleanup →
+  done; a closed PR → `cleanup_dropped` → dropped), `build-ticket-auto` (the same with
+  `auto_merge = true` on the build job: templates have no optional value, so the flag cannot
+  come from the goal's inputs), `bug` (mc investigate → `check` gate → `linear.create` tap →
+  fanout), `feature` (discover → spec → ask Approve / Change → breakdown → `check` → one
+  `linear.create` tap → fanout in dependency order), `watch-outside` (kind `outside`, not in
+  intake: triage job → silence | `slack.reply` tap | ask Start / Skip → `CreateGoal`).
+- The build job's inputs are `{ticket, given = <the goal's inputs>}`; adapters read `mc`,
+  `base`, `repo` from `given`.
+- Hooks (`hooks.py`, pure): `route` (explicit `worker` / `repo` input, then team from inputs or
+  `facts.ticket.team`, then the ticket prefix table, then the owner's answer to the manager's
+  goal-level "which repo?" ask; None otherwise, so the engine calls the manager), `ticket_items` (fanout from the newest result `next`, Linear ids from a live
+  `linear.create` result `{created: [{ref, ticket}]}`), `tickets_gate`, `triage_route`,
+  `start_proposed`, `try_auto_merge` and `merge_guard` (one `merge_check`: auto_merge, not a
+  publishing worker, checks green, mergeable, changed paths in `allowed_paths`, no needs-you
+  point except `device` ones: deny by default, so an unknown, misspelled or missing tag refuses,
+  and north's `parse_handoff` also turns a tag outside risk / product / approval / device into an
+  approval point; unknowns wait, and so does a `files_complete: false` in the facts
+  unless this event carries a fresh `files` list (the fold merges PR facts key by key, so an older
+  list can sit beside it); a draft PR that passes every guard gets one
+  `github.pr.ready` first, policy auto (§ 10 runs it on the same rule as the merge); one
+  refusal sends a `telegram.send` problem once and stops the auto-merge for that visit).
+  `start_proposed` passes only `ticket`, `mc`, `repo` from the triage proposal, never its free text.
+- Adapters: `adapters.north.NorthAdapter` (run folder → progress, questions from the ask JSON of
+  the current wait, keyed by that wait's `since` so a rewritten ask stays one question, and from
+  OPEN clarify blocks, `job.waiting` / `job.resumed`, delivery or abort
+  result from `state.yaml` + `reports/handoff.md`; worker keys `run_dir`, `archive_dir`,
+  `done_key`, `done_values`, `abort_values`, `cleaned_values`, `ask_files`, `github_repo`) and
+  `adapters.mc.McAdapter` (kickoff per `<lane>.<phase>` from the worker's `[kickoffs]` plus its
+  `roci_mode` text; task folder `tasks/<goal mc or slug-g<n>>` → progress, asks, the result card
+  or a finished state as the result, ticket contracts written since the job was created as `next` items that are also
+  `linear.create` tickets; `observe = false` for mc-clarify). Results use the key
+  `<job>:result:<attempt>`, the same key as `roci result`, so whichever comes first wins. In the
+  ticket lanes (`bug`, `feature.breakdown`) the kickoff tells the session not to run `roci result`:
+  that result has no `next` and would close the job, so the fold would reject the observer's
+  result that lists the tickets.
+  An ask of kind `problem` (a blocker) is tagged `problem` + `approval`, so it goes straight to
+  the owner. Adapter files are imported by path, so they load `_common.py` by path (no relative import).
+- Merged unlocks and stacks (go-live round): `build-ticket(-auto)` start at `gate` (wait, `do =
+  blockers_gate`, `peers = blocker_links`): blockers = Linear `facts.ticket.blocked_by` + the
+  hand-over's `inputs.blocked_by`; a blocker some ticket goal links counts as merged only when that
+  goal's PR facts say merged (the newest non-dropped goal for that ticket decides), one off the
+  board by Linear (`merged`, else state type completed); canceled waits with one message; a real
+  ticket id never starts without Linear facts (after `LINEAR_WAIT_S`, 10 min, one message). The
+  gate records its stack decision as `facts.stack_parent = {goal, n}` (its own route and worker
+  flag; `n` counts changes, one `SetFact` per evaluation). `build.more_inputs = stack_inputs` gives a stacked start `base`,
+  `parent_ticket`, `parent_pr`, `tip`, `parent_goal`, `stack_note`. `review.do = review_watch`:
+  auto-merge (own events only), `follow_stack` (effect `github.stack.restack`, keyed per parent
+  head sha, `main` after the parent merged, only while the parent's and the child's sessions are
+  at rest (`idle`/`done` or no live session; `working`, `starting`, `blocked`, `error` are busy);
+  conflict or retries spent (4 attempts) → `SendInput` with `only_at`; a non-retryable failure, a
+  failed script, a closed parent, or a session that closed before it got the ask → one stop message) and
+  `stack_ready` (one message from the stack's top; it waits only for a watcher whose
+  `stack_parent` is this goal; a cut walk says "stack truncated"). `merge_check` waits while `base_branch` is
+  unknown and refuses one that is not `main`/`master`; `ticket-auto` children never get `stacked`. Kind `tickets` (workflow `handover`) is one
+  hand-over of several ids; feature / bug fanouts use `start_all`.
+- Claude or Codex (round 2): workers `<harness>-<ai>` (`hooks.HARNESS_AIS`, first AI = the repo
+  default; the default worker aliases the bare harness name; both share `cap_group = <harness>`).
+  `route_parts(view) -> (harness, ai, worker)`: harness from `worker` / `repo` / team / prefix / the
+  manager's answer, AI from `inputs.ai` (`ai_word`: claude/codex and synonyms), else an exact worker
+  name, else the default; an AI the harness lacks → worker None and `gate` says so once
+  (`ai_unsupported`). Hand-overs and break-downs pass `ai` to their children. `gate.do` runs
+  `start_checks` before it advances to `build`: that unsupported AI, then a worker `local_skill`
+  (data-north: `facts.needs_skill = {path, worker, n}`; the pack trigger `adapters.skills.LocalSkillTrigger`
+  answers `goal.fact local_skill {path, ok}` every 60 s; missing → one message with
+  `local_skill_fix`; a goal placed on another machine is not checked). An `ai` that is not a known
+  AI word holds the gate with one message too. The gate also reacts to `goal.fact` and `goal.inputs`.
+- Auto-merge chain report: `ticket_items` gives every `ticket-auto` child `inputs.chain` (the batch's
+  auto tickets), which `blocker_links` adds to the peers. `review_watch` → `chain_report`: when every
+  chain ticket's PR merged, one `telegram.send` keyed `<parent>:chain-report:finished` (per ticket:
+  state, PR, merged or not; then `[device]` needs-you points and `try_it` lines). A refused merge in a
+  chain sends the chain stop report as its refusal message and records `facts.merge_refused`; a
+  dropped chain child (or one whose PR closed unmerged) sends it too, from any sibling at `gate` or
+  `review`. Chain reports are keyed on the parent goal (`<parent>:chain-report:stopped:<ticket>` /
+  `:finished`). `merge_check` refuses `allowed_paths` that are not a list of strings.
+  `NorthAdapter` adds `try_it` (the handoff's "How to try it" lines) to a delivery result.
+- Restack idle stop: `restack_idle` (in `follow_stack`) watches the newest restack ask Roci typed
+  (`facts.restack_idle = {input, head, rest_since, n}`); the run at rest `REBASE_IDLE_S` (15 min) with
+  no new PR head and no open question of its own → one "Stack stopped … did not push the restack".
+  With no head known when the ask was typed there is no baseline: a head seen later counts as the
+  push, and it never stops.
+- Tests: `python3 core/bin/roci test packs/dev` (simulator JSON) and
+  `python3 -m unittest discover -s packs/dev/tests` (hooks, adapters on sanitized sample folders
+  in `tests/fixtures/`, pack checks).
+
+## Integration and ops (T10)
+
+- `roci doctor` lives in `cli/doctor.py`: `run_doctor(cfg, live=, client=, run=, secret=, getme=)`
+  returns a `Report` (one line per check); every outside call is injectable (`run(argv)` for the
+  read-only `hc exec` / `tailscale serve status` calls). `board_route(text, port)` parses
+  `tailscale serve status`. Triggers are checked from `/v1/health` `cursors[]`.
+- Backups: `runtime/backup.py` (`BackupService`, in `daemon.SERVICE_MODULES`): once per local day
+  `Store.vacuum_into(<state>/backups/roci-<date>.db)`, newest 14 kept. `roci backup` writes the
+  day's file now (or `--to <path>`).
+- `notify`: core pack intake kind (workflow `notify`: one `telegram.send` of `inputs.text`, then
+  `end.done`); `roci notify "<text>" [--file path]`. A workflow (or an intake row) with
+  `announce = false` gets no Telegram Started/Result message (`TelegramService._announced`).
+  A notify that cannot go out ends by itself: `on.failed = "end.dropped"` (the reason carries the
+  effect's error), `manager = false`, and payload `max_age = "1h"` (`telegram.send` fails an
+  out-of-date send without retries).
+
+## Announce, `manager = false`, smoke (2026-11-22 round 2)
+
+- Workflow key `announce` (`Workflow.announce`; `roci.engine.announce`, pure): missing = the
+  default "Started G-n: <title>"; `false` = no Started/Result; a text with `{goal.*}` / `{facts.*}`
+  templates (others are a load error) rendered from the goal row, a missing value reading
+  "(unknown)". Telegram's `started` message becomes "G-n: <title>" + the text (Stop kept;
+  "Stopped/Done G-n" once final). The API adds `announce` (rendered) to goal rows of `/v1/now`,
+  `/v1/goals`, `/v1/goals/<id>`; `/v1/workflows` rows carry `announce` and `manager`. The board
+  shows it on the waiting goal card (in place of "waits on …") and on the goal page.
+- Workflow key `manager = false` (`Workflow.manager`): the loader rejects transitions to
+  `manager`, a `manager` step and `manager_may`; `evaluate.goto("manager")` (a reopen at
+  `end.parked`, no worker, an answer with no transition) becomes `end.dropped` with
+  "…; this workflow has no manager". So no manager turn, and no question to the owner, ever.
+- An effect step with `on.declined = "end.parked"` can opt into `resume_on_decline = true`.
+  Resuming a goal parked by that step's declined tap requests a fresh tap with the saved payload,
+  provided the step has never attempted a send. The earlier decline stays in the event history.
+- Effect steps: a `failed` effect's Advance reason is `effect E-n failed: <error>` (the scrubbed
+  error, 200 chars).
+- `telegram.send` payload `max_age` (`"90s"|"5m"|"1h"|"1d"`): a send tried later than that after
+  the effect's `created` raises `EffectError(retryable=False)` ("out of date …").
+- Core pack `smoke` workflow (kinds `smoke` = per_goal space, `smoke-shared` = `roci-core`; not
+  intake) + worker `smoke` (hc, host none, `adapters.smoke.Smoke` so no first message): one shell
+  that sleeps 15 s and runs `roci result --ok`, then a cleanup job that closes its terminal.
+- `bin/start.sh` labels both system terminals `herdr.space=roci herdr.tab=<name>` and runs
+  `bin/name_space.py <config> roci Roci` in the background (`HcBackend.group`; retries for 20 s
+  while the space is missing, stops at once when the window is unreachable).
+- `tests/test_generic.py` fails on install-specific words anywhere under `core/` (word list built
+  from parts). `tests/e2e/` runs the daemon, API, runner (fake backend over HTTP), the dev pack
+  (a temp copy with its triggers removed and two workers live on `fake`) and the ConsoleBot.
+- Ops scripts outside core: `../bin/start.sh`, `../bin/stop.sh` (tested with a fake `hc` in
+  `packs/dev/tests/test_bin.py`); the instance config `../instance/roci.toml`.
+
+## Triage, standing rules, idle sessions (round 2, piece C)
+
+- `runtime/on_event.py` — a pack's `[[on_event]]` rows (format in the module docstring): an event type
+  → `CreateGoal` keyed `on_event:<pack>:<row>:<event seq>` with `links.subject`, or `do = "end"` (for
+  the subject goals the mechanism itself started, never their children or other goals linking the
+  subject: decline waiting effects, withdraw open questions, set them `done`). No goal while an
+  active goal (or an active child of one) links the subject, within `rest_minutes` of the last one
+  ending, or while muted (`mute_hours` after a tap whose option is in `mute_on`, or after an `end`;
+  `bypass_mute` lets a matching body through). One rolling-hour cap counts goals of every row (kv
+  `on_event:rate`; a row starts one only below its `per_hour`); over it, or while its pack is paused,
+  the event waits in kv `on_event:defer` (oldest first, let go after `defer_hours`, told once with a
+  `telegram.send` problem). With `rate_scope = "row"`, both hourly and daily caps count starts
+  by that row. An optional `guard` names a pack hook called with the event, store and effect
+  describer before a goal starts, including a deferred start. `with_rules` puts the standing rules
+  in `inputs.rules`. Templates read `body.*` /
+  `event.*`; a missing value renders "". `decide()` is pure; `OnEvent.run(now)` runs every core round.
+- `runtime/idle.py` — `[[idle_ask]] worker, days, end_kind`: a `done` run job of that worker whose
+  session is open, at rest (`idle`/`done`) and has had no activity for `days` (`idle.last_activity`:
+  result, typed input, a `session.status` whose turn moved or that is not at rest) gets one Ask "End <session>?"
+  (End / Keep, no job, `holds_goal: false`); End starts a goal of `end_kind` with `inputs.jobs = [job]`
+  (its workflow runs a cleanup job), Keep waits another `days`; an End after activity newer than the
+  question closes nothing and the ask comes again `days` later. Checked every 10 min. kv `idle:<job>`.
+  Activity the runner no longer watches (a session of a finished goal used by hand) is not seen: his
+  Keep covers it.
+- `runtime/pack_rows.py` — the daemon service (in `SERVICE_MODULES`) that adds both `run`s to the core
+  loop's `after_step`. A bad row is logged and switches that part off.
+- `agents/rules.py` — standing rules as events: `rule.added{text}` (key `<Q>:rule`, or
+  `rule:seed:<pack>:<hash>` from a pack's `rules_seed` file, its `- ` lines, seeded at agent start),
+  `rule.deleted{rule: <seq>}`; a `rule.added` counts only when seeded or tied to an answered rule
+  question (`rules.confirmed`). Front door action `propose_rule{text}` → Ask "Add this standing rule?"
+  (Add rule / No, no goal) → his Add → `rule.added`. `/rules` (any channel; Telegram's handler calls the
+  same code) lists, `/rules delete <n>` deletes. Front door, manager and triage contexts carry
+  `owner_rules`; `<state_dir>/rules.md` is a readable copy rewritten after each change.
+- Dev pack: `[[on_event]]` rows `slack-new`, `slack-answered`, `linear-mention` → kind `outside`
+  (watch-outside); the triage worker is live with `adapters.triage.TriageAdapter` (seen text inside data
+  tags, his rules outside); `[[idle_ask]] worker = "mc"` with workflow `end-mc-session`.
+
+## Prompt any goal: talk jobs (round 3, part B, core side)
+
+- `roci/talk.py` (pure): `plan(goal, jobs, sessions, registry, worker_of_goal, reason, live_workers) ->
+  Plan{how, text, job, session, agent, agent_title, agent_session, worker, resume, command, cwd,
+  terminal, space, machine}`. Order: final goal → `refuse`; newest active run or talk job → `live` (at
+  rest) / `busy` (working, or not started) / `recover` (gone), a ready job of a non-live worker →
+  `refuse`; newest non-cleanup job whose newest session is open and not gone → `live`; a known agent
+  session id (newest session with one on an agent that resumes by id, else the goal's
+  `inputs.agent_session` with the goal's agent) → `resume`; a worker → `fresh` (its `resume` template
+  filled from the goal's inputs); else `refuse`. `text` is the plain line every caller shows.
+  `pick_agent` is the ONE place that names a session's or goal's agent (session `agent_host`; goal
+  `inputs.agent`, `inputs.ai`, a worker alias suffix `-claude`/`-codex`, the worker's host); swap it for
+  the agent registry. Step 5 refuses when the rendered command still holds an unknown `{name}`; a new
+  talk job's machine is `inputs.machine`, else the newest job's. `rehome_items` (pure) returns
+  `[(item, None | why)]`: unsent owner input queued after the cutover on a run or talk job that ended
+  `done` whose newest session is closed or gone → move; a second hop (`rehomed_from` in its body), a
+  final goal, or a talk job that ended failed/lost → a reason. Cancelled, cleaned, failed and lost run
+  jobs, and jobs that never had a session, are left alone.
+- `engine/talk.py` (store side): `goal_worker` (newest job's, `inputs.worker`, the pack `route` hook),
+  `plan_for`, `message(store, registry, gid, text|None, sender, key, now, reason)` — one transaction:
+  plan, then a `job.created{step = kind = mode = "talk", worker, inputs: goal inputs + {resume, reason},
+  agent?, machine?}` (key `<key>:job`) for `resume` / `fresh`, then `session.input.queued` (key
+  `<key>:queued`) on the planned or new job; a refusal writes nothing; the same key again returns the
+  first call's job and queued event. `rehome` runs at the start of every `Core.step`. Its first run
+  only stores kv `core:rehome:cutover` (the newest seq then; older input is never replayed). Per item:
+  `session.input.withdrawn` (key `inbox:<seq>:rehome`) and `message(…, key rehome:<seq>, extra
+  {rehomed_from: <seq>})`, so it applies once; after a reboot (sessions marked gone) his words still
+  arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
+  `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words.
+- The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
+  `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
+  passes `talk=True` through.
+- Talk jobs are outside the workflow: `Store.goal_view` drops them, their sessions, inbox and events
+  (and `_peer_row` drops them for peers); `Core` drops their peer events and cancels active talk jobs
+  of a goal that is done or dropped (key `<goal>:cancel:<job>`). The fold: `job.created` with mode talk
+  is refused on a done/dropped goal (allowed on parked); talk jobs never block `goal.inputs`.
+  `SETTABLE_INPUTS` gains `agent` (claude | codex) and `agent_session` (8–64 letters, digits, dashes;
+  owner actor only, `OWNER_ONLY_INPUTS`; not settable by the front door).
+- Lease: a talk job is not counted against a cap, not held back by one, and leases on a parked goal;
+  it leases only when the request says `"talk": true` (an older runner would run the worker's kickoff).
+- API: `POST /v1/goals/{id}/message {text, via}` → `{plan, job, sent, seq}` (200 also for a refusal, with
+  `plan.how = refuse`); `POST /v1/goals/{id}/open {via}` → `+ {terminal, space}` (a talk job only when no
+  live session); `GET /v1/goals/{id}/session` → `{plan, session, terminal, space, agent, agent_title,
+  worker}` (no writes); `POST /v1/jobs/{id}/message` on a non-active job goes through the goal's plan.
+  The message response's `sent` marks queue acceptance. Goal detail's `pending_messages` counts
+  owner inputs still queued for active or done jobs, including talk jobs, until the goal is done or dropped.
+  CLI `roci msg <G-n|J-n> "<text>"` prints the plan text (exit 2 on refusal; an active job: `queued for
+  J-n`), `roci open G-n`.
+- Bot (`agents/intake.py`, `service.py`): a reply to a goal (`G-`) or job (`J-`) message of a goal that
+  is not over, that no active job takes → `goal_message` (failed/lost jobs still go to the front door;
+  `Q-`/`E-` replies and replies to a done/dropped goal keep the old routes; a wait step for `you.said`
+  still takes it, and then a talk job is left out of the `G-` live-job lookup); with no reply, `tell G-9 to …`, `ask G-9 …`, `G-9: …` → `goal_message`, `open G-9` → `goal_open`.
+  The reply is the plan text (key `said:<seq>:talk`).
+
+## Prompt any goal: the runner side (round 3, part C)
+
+- Lease with `talk=True`; a held talk job never counts in `_capacity`.
+- `start_job` for `mode = "talk"` (`_start_talk`): never the kickoff, never a harness command typed.
+  `inputs.resume.id` on an agent that resumes by id (`session` assign/lookup) → that agent resumed by
+  id in `inputs.resume.cwd` (else the worker cwd), no first message. Else a fresh agent in the worker
+  cwd (a new id when the agent assigns one), no first message, and `job.progress` "Fresh <Agent>
+  session (no session id found). To reload the run, type: <resume command>". Always the goal's own
+  space `roci-g<n>` (named by the naming loop), tab `<goal> <ticket or short title> <agent>`; the
+  terminal name stays the § 11 form.
+- Delivery (`_tend_talk`): the owner's queued words are typed only at rest, into a terminal carrying
+  this job's `roci.job` label (`_may_type` checks the label for every job now). End: `job.result
+  {verdict: ok, summary: "talk turn delivered"}` once nothing is pending and the agent is at rest on a
+  turn after the last typed input (or was busy since); with nothing typed (keep/open), at rest after
+  the start grace. Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
+  `lost`), no adapter observe; blocked asks as ever. A lost terminal is resumed like a run job's, by
+  id with no first message; a resume that fails (or fails to come back) ends it `lost`.
+- Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
+  `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
+  `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped
+  and `session.closed {reason: "agent exited"}` so the core rehomes them; workflow input is left.
+- `runner/session_ids.py`: after a start or a fresh resume of an agent with `session = "lookup"`
+  (Codex), the threads file (`$CODEX_HOME` or `~/.codex/state_5.sqlite`, read-only, `SessionIds(codex_db=…)`
+  in tests) is matched each tick for 5 minutes; exactly one id no other Roci session holds →
+  `session.agent_session{session, agent_session}` (fold sets `sessions.agent_session`). Run jobs on
+  Codex get it too, so a lost Codex build terminal resumes by id. Pending lookups live in memory: a
+  runner restart within those 5 minutes drops them (the session keeps no id).
+- Restart: talk jobs are reclaimed; nothing is typed until at rest, and a talk job at rest with
+  nothing pending ends `done` only once the start grace passed again.
+- Review round (same day): a talk agent in `error` is left alone (no "continue"); a talk agent that
+  reports no status for 10 minutes ends `lost` with a progress note; a talk start or resume that
+  fails in the backend is tried on the next two ticks first; at most 2 talk starts per runner tick
+  with a heartbeat between; a kept shell is closed only after two readings 15 s apart; the newest
+  session of failed and lost run jobs of goals not over is watched too (so a reboot marks it gone);
+  the space is `talk.own_space`: the goal's work-type space (a goal made before work types gets the
+  pack's current policy), its own `roci-g<n>` only for a `per_goal` kind. Codex lookup for promptless sessions: `backends/CODEX.md`.
+- Core side of that round: the keep pass runs after the workflow rounds of `Core.step`; a goal that
+  becomes final cleans every talk job (`job.cleaned`, active ones cancelled first) so the sweep
+  removes their terminals; a session opened fresh and never used (turn 0, nothing typed:
+  `talk.unused_fresh`, fed `typed` / `fresh_resume` by `engine.talk.gather`) holds no id to resume;
+  a keep refusal tells the owner once (`<keep key>:refused:told`), and `roci open` still retries.
+- Second review: a `gone` reading keeps the session's last turn and `sessions.used` (migration) is
+  sticky once a turn past 0 is seen, so `unused_fresh` never drops a session the owner used; typed
+  input counts per session (`session.input.sent` carries `session`; `engine.talk.typed_sessions`);
+  the promptless lookup's base is the first at-rest turn after the start; the silent check counts any
+  status hc reported (`working` too); a keep plan of live/busy/recover is nothing to do (only a real
+  refusal is recorded and told).

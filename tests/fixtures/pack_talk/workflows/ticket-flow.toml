@@ -1,0 +1,20 @@
+name = "ticket-flow"
+handles = ["ticket"]
+start = "build"
+
+[step.build]
+type = "job"
+worker = "@route"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "review"
+on.partial = "review"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.review]
+type = "wait"
+for = ["job.result", "job.lost", "session.status", "github.pr.merged"]
+on."job.result" = "end.dropped"
+on."job.lost" = "end.dropped"
+on."session.status" = "end.dropped"
+on."github.pr.merged" = "end.done"

@@ -1,0 +1,22 @@
+name = "ticket-flow"
+handles = ["ticket", "solo"]
+start = "build"
+
+[step.build]
+type = "job"
+worker = "agent"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "cleanup"
+on.partial = "manager"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.cleanup]
+type = "job"
+worker = "janitor"
+mode = "cleanup"
+inputs = { ticket = "{goal.inputs.ticket}" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "manager"
+on.lost = "manager"

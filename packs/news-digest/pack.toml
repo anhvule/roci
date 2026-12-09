@@ -1,0 +1,22 @@
+# The generic proof: a schedule, one headless job that reads a list of sources, one message.
+# No tickets, no terminals, no code repo. Installed off: the worker is not live and the
+# schedule is not enabled. To switch it on, set `live = true` in workers/digest-reader.toml and
+# `enabled = true` below (or override the sources in roci.toml under [pack.news-digest]).
+name = "news-digest"
+title = "News digest"
+description = "A small example pack: a schedule, one reader job, one message. Switched off."
+version = "0.1.0"
+space = "shared"
+
+[config]
+sources = [
+  "https://hnrss.org/frontpage",
+  "https://lobste.rs/rss",
+]
+max_items = 8
+
+[[schedule]]
+name = "morning-digest"
+cron = "0 8 * * 1-5"
+goal_kind = "digest"
+enabled = false

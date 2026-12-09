@@ -1,0 +1,39 @@
+# Live check of agent sessions (round 3): one `smoke-agent` turn on the goal's agent (`inputs.agent`:
+# claude, codex or agy), then the goal waits 45 minutes with that session open and idle (kill its terminal
+# to see the keep pass resume it by id; `roci msg G-n "…"` to see words delivered), then cleanup
+# removes the terminals. Not an intake kind: start it by hand with
+# POST /v1/goals {kind: "smoke-agent", inputs: {agent: "codex"}}.
+name = "smoke-agent"
+title = "Agent smoke test"
+description = "A harmless live check of agent sessions: one short turn on a cheap model in a scratch folder, then the session stays open, idle, for 45 minutes, then cleanup removes it."
+starts = "Only by hand (a `smoke-agent` goal)."
+handles = ["smoke-agent"]
+start = "run"
+manager = false
+announce = "Agent smoke test, nothing real: one {goal.inputs.agent} turn in the smoke-agent folder of the state dir, then the session stays open, idle, in the Herdr space {goal.space} for 45 minutes. Stop ends it."
+
+[step.run]
+type = "job"
+note = "One short agent turn (\"Reply with only OK\")."
+worker = "smoke-agent"
+on.ok = "hold"
+on.partial = "hold"
+on.failed = "cleanup"
+on.lost = "cleanup"
+
+[step.hold]
+type = "wait"
+note = "Waits 45 minutes with the session open and idle."
+for = ["smoke.release"]
+on."smoke.release" = "cleanup"
+after = "45m -> cleanup"
+
+[step.cleanup]
+type = "job"
+note = "Removes the terminals. The goal ends done."
+worker = "smoke-agent"
+mode = "cleanup"
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.dropped"
+on.lost = "end.dropped"

@@ -1,0 +1,302 @@
+"""Carrying out a talk plan (`roci.talk`): the store half of "prompt any goal".
+
+- `goal_worker(store, registry, goal, jobs)`: the goal's worker — its newest job's, else
+  `inputs.worker`, else the pack's `route` hook on the goal view; None when unknown.
+- `plan_for(store, registry, gid, reason)`: the plan for a goal now.
+- `message(store, registry, gid, text, …)`: plan and carry out in one transaction: queue the owner's
+  words on the job the plan names, or start a talk job (`resume` / `fresh`) and queue them there.
+  `text=None` (open) starts a talk job only when no live session exists.
+- `rehome(store, registry, now)`: retries owner input on closed or gone finished sessions and
+  saved goal messages stranded behind a sleeping session. Each move withdraws and requeues the
+  input once. A cutover skips input from before the first run. When a move fails, the owner is told.
+- `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
+  session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
+  agent with nothing typed), once per lost terminal.
+"""
+
+from __future__ import annotations
+
+from .. import ids, talk
+from ..model import GOAL_ACTIVE, Event, RequestEffect
+
+CUTOVER = "core:rehome:cutover"
+
+
+def _sorted(rows):
+    return sorted(rows, key=lambda r: ids.id_num(r["id"]) if ids.is_id(r.get("id")) else 0)
+
+
+def gather(store, gid: str) -> tuple:
+    """`(goal, jobs, sessions)` for `talk.plan`: every job of the goal (talk jobs too) and every
+    session of those jobs (closed ones too), in id order."""
+    g = store.get_goal(gid)
+    if g is None:
+        raise KeyError(gid)
+    jobs = store.list_jobs(goal=gid)
+    sessions = _sorted([s for j in jobs for s in store.list_sessions(job=j["id"])])
+    # what `talk.unused_fresh` needs: input typed into the session itself, a fresh recovery of it
+    typed = typed_sessions(store, gid)
+    fresh = {(e.body or {}).get("session") for e in store.events(goal=gid, type="session.resumed")
+             if not e.rejected and (e.body or {}).get("how") == "fresh"}
+    from .. import sleep
+    asleep = sleep.asleep_ids(store.events(goal=gid, type=[sleep.SLEPT, sleep.WOKE]))
+    for s in sessions:
+        s["typed"] = s.get("id") in typed
+        s["fresh_resume"] = s.get("id") in fresh
+        s["asleep"] = s.get("id") in asleep
+    return g, jobs, sessions
+
+
+def typed_sessions(store, gid: str) -> set:
+    """The sessions of a goal that had input typed into them: `session.input.sent` names its
+    session (the runner sets it); an older one without counts for the newest session of its job
+    started before it."""
+    started = {}
+    for e in store.events(goal=gid, type="session.started"):
+        if not e.rejected:
+            started.setdefault(e.job, []).append((e.seq, (e.body or {}).get("session")))
+    out = set()
+    for e in store.events(goal=gid, type="session.input.sent"):
+        if e.rejected:
+            continue
+        sid = (e.body or {}).get("session")
+        if not sid:
+            before = [s for seq, s in started.get(e.job, []) if seq < e.seq]
+            sid = before[-1] if before else None
+        if sid:
+            out.add(sid)
+    return out
+
+
+def live_workers(registry) -> set | None:
+    if registry is None or not getattr(registry, "workers", None):
+        return None
+    live = {n for n, w in registry.workers.items() if getattr(w, "live", False)}
+    return live | {a for a, n in (getattr(registry, "aliases", None) or {}).items() if n in live}
+
+
+def goal_worker(store, registry, goal: dict, jobs: list) -> str | None:
+    canon = getattr(registry, "canonical", None) or (lambda n: n)
+    for j in reversed(jobs):
+        if j.get("worker") and j.get("mode") != "cleanup":
+            return canon(j["worker"])
+    w = (goal.get("inputs") or {}).get("worker")
+    if isinstance(w, str) and w.strip():
+        name = w.strip()
+        if registry is None or registry.worker(name) is not None:
+            return canon(name)
+    if registry is None:
+        return None
+    wf = registry.workflow(goal.get("workflow"))
+    fn = getattr(registry.hooks_for(wf.name), "route", None) if wf is not None else None
+    if not callable(fn):
+        return None
+    try:
+        name = fn(store.goal_view(goal["id"]))
+    except Exception:       # a route hook that cannot decide for this goal: no worker
+        return None
+    return canon(name) if isinstance(name, str) and name and name != "manager" else None
+
+
+def plan_for(store, registry, gid: str, reason: str = "message") -> talk.Plan:
+    g, jobs, sessions = gather(store, gid)
+    return talk.plan(g, jobs, sessions, registry, goal_worker(store, registry, g, jobs), reason=reason,
+                     live_workers=live_workers(registry))
+
+
+def _job_created(p: talk.Plan, goal: dict, registry, key: str, now: str, actor: str, source: str) -> Event:
+    canon = getattr(registry, "canonical", None) or (lambda n: n)
+    body = {"step": talk.TALK, "kind": talk.TALK, "mode": talk.TALK, "worker": canon(p.worker),
+            "inputs": talk.talk_inputs(p, goal), "attempt": 1}
+    if p.agent:
+        body["agent"] = p.agent
+    if p.machine:
+        body["machine"] = p.machine
+    return Event("job.created", body, source=source, actor=actor, goal=goal["id"], key=key, ts=now)
+
+
+def message(store, registry, gid: str, text: str | None, *, sender: str, key: str, now: str,
+            reason: str = "message", actor: str | None = None, source: str = "core",
+            extra: dict | None = None) -> tuple:
+    """Plan and carry out, atomically. Returns `(plan, talk job id or None, queued event or None)`.
+    `text` is queued as given (callers add the `<owner> (via Roci): ` prefix); `extra` goes into the
+    queued body. A refusal changes nothing. The same `key` twice writes nothing the second time and
+    returns the talk job and queued event the first call made."""
+    actor = actor or sender
+    with store.tx():
+        first_job = store.event_by_key(f"{key}:job")
+        first_q = store.event_by_key(f"{key}:queued")
+        if (first_job is not None and not first_job.rejected) or (first_q is not None and not first_q.rejected):
+            p = plan_for(store, registry, gid, reason)
+            return p, (first_job.job if first_job is not None and not first_job.rejected else None), first_q
+        p = plan_for(store, registry, gid, reason)
+        if p.how == "refuse":
+            return p, None, None
+        goal = store.get_goal(gid)
+        job = p.job
+        new = None
+        if p.new_job:
+            ev = store.record(_job_created(p, goal, registry, f"{key}:job", now, actor, source))
+            if ev.rejected:
+                p.how, p.text = "refuse", f"{gid}: {ev.rejected}; nothing was sent."
+                return p, None, None
+            job = new = ev.job
+        queued = None
+        if text is not None and job:
+            queued = store.record(Event("session.input.queued",
+                                        {**(extra or {}), "job": job, "text": text, "from": sender},
+                                        source=source, actor=actor, job=job, key=f"{key}:queued", ts=now))
+        return p, new, queued
+
+
+def rehome(store, registry, now: str, owner_actors=None) -> list:
+    """The rehome pass. Returns `[(input seq, plan or None, why or None)]` for each item handled now.
+
+    The first run stores a cutover (kv `core:rehome:cutover` = the newest event seq then): input
+    queued at or before it is never rehomed, so old unsent words are not replayed after a deploy.
+    A moved item's new body carries `rehomed_from: <its seq>`, and such an item never moves again.
+    An item that cannot move (a second hop, a goal that is over, a talk job that ended failed or
+    lost, a plan that refuses) is withdrawn with the reason and the owner is told once
+    (`telegram.send`, kind problem, keyed by the item), so it is never looked at again."""
+    owners = set(owner_actors or ()) | {getattr(store, "owner_actor", "owner"), "you"}
+    raw = store.kv_get(CUTOVER)
+    if raw is None:
+        store.kv_set(CUTOVER, store.last_seq())
+        return []
+    cutover = int(raw)
+    pending = [i for i in store.inbox(unsent_only=True) if (i.get("seq") or 0) > cutover]
+    if not pending:
+        return []
+    jobs_of = {}
+    for item in pending:
+        j = store.get_job(item["job"])
+        if j is not None:
+            jobs_of.setdefault(j["goal"], []).append(item)
+    out = []
+    for gid in sorted(jobs_of, key=lambda g: ids.id_num(g) if ids.is_id(g) else 0):
+        g, jobs, sessions = gather(store, gid)
+        events = {item["seq"]: store.get_event(item["seq"]) for item in jobs_of[gid]}
+        hopped = {seq for seq, e in events.items() if e and (e.body or {}).get("rehomed_from") is not None}
+        # Older queues carry no routing intent of their own. The command key distinguishes
+        # messages for the goal from instructions that were deliberately sent to a specific job.
+        message_keys = {f"{cmd['key']}:queued" for cmd in store.commands(type="MessageGoal", goal=gid)}
+        directed = {seq for seq, e in events.items() if e and e.key in message_keys}
+        for item, why in talk.rehome_items(g, jobs, sessions, jobs_of[gid], owners, cutover=cutover,
+                                           hopped=hopped, goal_messages=directed):
+            seq = item["seq"]
+            if store.event_by_key(f"inbox:{seq}:rehome") is not None:
+                continue
+            e = events[seq]
+            with store.tx():
+                p = None
+                if why is None:
+                    p = plan_for(store, registry, gid, "message")
+                    if p.how == "refuse":
+                        why = p.text
+                    elif p.job == item["job"]:
+                        continue   # the target became current again before the move
+                if why is not None:
+                    _drop(store, registry, gid, item, why, now)
+                    out.append((seq, p, why))
+                    continue
+                w = store.record(Event("session.input.withdrawn", {
+                    "job": item["job"], "input_seq": seq,
+                    "reason": f"routed to the goal's current session through {p.how} ({p.job or 'a talk job'})"},
+                    source="core", actor="core", job=item["job"], key=f"inbox:{seq}:rehome", ts=now))
+                if w.rejected:
+                    continue
+                extra = {"rehomed_from": seq}
+                if e is not None:
+                    for field in ("only_at", "order"):
+                        if field in (e.body or {}):
+                            extra[field] = e.body[field]
+                text = item["text"] if seq in directed else _unprefixed(item["text"], p)
+                message(store, registry, gid, text, sender=item.get("sender") or "you",
+                        key=f"rehome:{seq}", now=now, actor="core", extra=extra)
+            out.append((seq, p, None))
+    return out
+
+
+def _unprefixed(text: str, p) -> str:
+    """Words that start with the run's own resume command (a workflow's `<resume> — Roci: …`) lose
+    it when a woken session is typed that command first anyway."""
+    cmd = (p.command or "").strip() if p is not None and p.wake else ""
+    t = str(text or "")
+    matched = ""
+    if cmd and t.startswith(cmd):
+        matched = cmd
+    elif cmd and cmd[:1] in ("/", "$") and t[:1] in ("/", "$") and t[1:].startswith(cmd[1:]):
+        matched = t[:len(cmd)]
+    if matched:
+        rest = t[len(matched):].lstrip()
+        rest = rest[1:].lstrip() if rest[:1] in ("—", "-", ":") else rest
+        return rest or t
+    return t
+
+
+def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
+    """Withdraw an item rehome will not move, and tell the owner once."""
+    from .core import apply
+    seq = item["seq"]
+    store.record(Event("session.input.withdrawn", {"job": item["job"], "input_seq": seq,
+                                                   "reason": f"not delivered: {why}"[:500]},
+                       source="core", actor="core", job=item["job"], key=f"inbox:{seq}:rehome", ts=now))
+    words = str(item.get("text") or "")
+    shown = words if len(words) <= 300 else words[:299] + "…"
+    apply(store, [RequestEffect(key=f"inbox:{seq}:rehome:told", goal=gid, kind="telegram.send", payload={
+        "kind": "problem", "goal": gid,
+        "text": f"{gid}: your words were not delivered ({why}). They were: {shown}"})], now, registry)
+
+
+def keep(store, registry, now: str) -> list:
+    """The keep pass: every unfinished goal that has had an agent session (or is an adopted run)
+    and has no live one gets a keep talk job (`reason = "keep"`): the runner resumes the exact agent
+    session by id, idle, in the goal's own space, or opens a fresh agent in the worker's folder with
+    nothing typed. Keyed `<goal>:keep:<newest session id | start>`, so each lost terminal is brought
+    back once; a keep job that ended failed or lost stops the pass for that goal and the owner is
+    told once. Returns `[(goal, plan)]` for each job started or refusal told now."""
+    agents = set((getattr(registry, "agents", None) or {})) or None
+    out = []
+    goals = store.list_goals(state=[*GOAL_ACTIVE, "parked"])
+    for g in goals:
+        gid = g["id"]
+        _, jobs, sessions = gather(store, gid)
+        stopped = talk.keep_stopped(g, jobs)
+        if stopped is not None:
+            key = f"{gid}:keep:stopped:{stopped['id']}"
+            if store.event_by_key(key) is None and not store.has_command(key):
+                from .core import apply
+                apply(store, [RequestEffect(key=key, goal=gid, kind="telegram.send", payload={
+                    "kind": "problem", "goal": gid,
+                    "text": f"{gid}: Roci could not bring its session back ({stopped['id']} ended "
+                            f"{stopped['state']}). Run `roci open {gid}` to try again, or open it yourself."})],
+                      now, registry)
+            continue
+        src = talk.keep_source(g, jobs, sessions, agents)
+        if src is None:
+            continue
+        key = f"{gid}:keep:{src}"
+        # a keep job that was cancelled (by hand, or by a goal action) does not use up its key: the
+        # next one gets `:again<n>` (at most 3 more), so a terminal closed later still comes back
+        for n in range(1, 4):
+            prev = store.event_by_key(f"{key}:job")
+            pj = store.get_job(prev.job) if prev is not None and prev.job else None
+            if pj is None or pj.get("state") != "cancelled":
+                break
+            key = f"{gid}:keep:{src}:again{n}"
+        if store.event_by_key(f"{key}:job") is not None or store.kv_get(f"core:keep:refused:{key}"):
+            continue
+        p, job, _ = message(store, registry, gid, None, sender="core", key=key, now=now, reason="keep",
+                            actor="core")
+        if p.how != "refuse":
+            if job:
+                out.append((gid, p))
+            continue        # live, busy or recover: the session is there or coming back; nothing to do
+        store.kv_set(f"core:keep:refused:{key}", p.text[:500])     # tried once; `roci open` retries
+        from .core import apply
+        apply(store, [RequestEffect(key=f"{key}:refused:told", goal=gid, kind="telegram.send", payload={
+            "kind": "problem", "goal": gid,
+            "text": f"{p.text} Run `roci open {gid}` to try again, or open it yourself."[:1000]})],
+              now, registry)
+        out.append((gid, p))
+    return out

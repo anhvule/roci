@@ -1,0 +1,9 @@
+name = "app-north-claude"
+backend = "fake"
+host = "claude"
+cwd = "~/projects/app"
+cap = 1
+live = true
+kickoff = "/app-north {ticket} --unattended"
+resume = "/app-north {ticket}"
+cleanup = "/app-north cleanup {ticket}"

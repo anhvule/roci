@@ -1,0 +1,25 @@
+{
+  "workflow": "sample-flow",
+  "goal": {"title": "One part gets lost", "inputs": {"count": 1, "parts": ["a"]}},
+  "events": [
+    {"type": "you.said", "body": {"text": "go", "via": "telegram", "reply_to": "G-1"}},
+    {"type": "you.tapped", "body": {"ref": "Q-1", "option": "yes", "via": "telegram"}},
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "@advance", "by": "7m"},
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:08:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-2"}},
+    {"type": "@advance", "by": "7m"}
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-2:work:job:1"},
+    {"type": "RetryJob", "key": "G-2:work:retry:1:1", "job": "J-1"},
+    {"type": "Advance", "key": "G-2:work:goto:1", "to": "end.dropped"},
+    {"type": "SetGoalState", "key": "G-2:end.dropped:state:1", "state": "dropped"},
+    {"type": "Advance", "key": "G-1:split:goto:1", "to": "manager"},
+    {"type": "AgentTurn", "key": "G-1:manager:agent:1", "agent": "manager", "goal": "G-1"}
+  ],
+  "expect_goal": {"state": "open", "step": "manager"},
+  "expect_goals": {"G-2": {"state": "dropped"}}
+}

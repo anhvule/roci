@@ -1,0 +1,18 @@
+# Fixture: a default instance (name roci) with the shape of a real work install.
+machine   = "m5"
+state_dir = "~/.roci"
+
+[api]
+host = "127.0.0.1"
+port = 7624
+
+[packs]
+paths = ["../../../packs/core"]
+
+[telegram]
+user_id  = 1000
+keychain = "roci-telegram"
+
+[owner]
+actor = "owner"
+name  = "Owner"

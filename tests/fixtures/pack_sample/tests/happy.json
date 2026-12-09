@@ -1,0 +1,39 @@
+{
+  "workflow": "sample-flow",
+  "goal": {"title": "Demo", "inputs": {"count": 3, "parts": ["a", "b", "c"]}},
+  "events": [
+    {"type": "you.said", "body": {"text": "go", "via": "cli", "reply_to": "G-1"}},
+    {"type": "you.tapped", "body": {"ref": "Q-1", "option": "yes", "via": "telegram"}},
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:20:00Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "a done"}},
+    {"type": "job.leased", "job": "J-2", "body": {"runner": "r1", "until": "2026-01-01T00:20:00Z"}},
+    {"type": "job.started", "job": "J-2", "body": {"session": "S-2"}},
+    {"type": "job.result", "job": "J-2", "body": {"verdict": "partial", "summary": "b mostly"}},
+    {"type": "job.leased", "job": "J-3", "body": {"runner": "r1", "until": "2026-01-01T00:20:00Z"}},
+    {"type": "job.started", "job": "J-3", "body": {"session": "S-3"}},
+    {"type": "job.result", "job": "J-3", "body": {"verdict": "ok", "summary": "c done"}}
+  ],
+  "expect_commands": [
+    {"type": "SetTimer", "key": "G-1:wait_go:timer:1", "due": "2026-01-01T01:00:00Z"},
+    {"type": "Advance", "key": "G-1:wait_go:goto:1", "to": "confirm"},
+    {"type": "Ask", "key": "G-1:confirm:ask:1", "question": {"text": "Split 'Demo' into 3 parts?", "tags": ["product"]}},
+    {"type": "Advance", "key": "G-1:confirm:goto:1", "to": "split"},
+    {"type": "CreateGoal", "key": "G-1:split:child:a:1", "kind": "sample-part", "parent": "G-1"},
+    {"type": "CreateGoal", "key": "G-1:split:child:b:1", "kind": "sample-part", "parent": "G-1"},
+    {"type": "StartJob", "key": "G-2:work:job:1", "worker": "sample-worker", "inputs": {"part": "a"}},
+    {"type": "StartJob", "key": "G-3:work:job:1", "worker": "sample-worker", "inputs": {"part": "b"}},
+    {"type": "Advance", "key": "G-2:work:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-2:end.done:state:1", "state": "done"},
+    {"type": "Advance", "key": "G-3:work:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-3:end.done:state:1", "state": "done"},
+    {"type": "CreateGoal", "key": "G-1:split:child:c:1", "kind": "sample-part"},
+    {"type": "StartJob", "key": "G-4:work:job:1", "inputs": {"part": "c"}},
+    {"type": "Advance", "key": "G-4:work:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-4:end.done:state:1", "state": "done"},
+    {"type": "Advance", "key": "G-1:split:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done"},
+  "expect_goals": {"G-4": {"state": "done", "space": "roci-g1"}}
+}

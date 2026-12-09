@@ -1,0 +1,5 @@
+# A pack with a `ticket` goal kind, for `roci build` and the not-live lease path.
+name = "ticketpack"
+version = "0.1.0"
+space = "shared"
+intake = [{ kind = "ticket", workflow = "ticket-flow", describe = "Build one ticket" }]

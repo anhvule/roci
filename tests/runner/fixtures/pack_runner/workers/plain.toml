@@ -1,0 +1,6 @@
+name = "plain"
+backend = "fake"
+host = "none"
+args = ["/bin/echo", "hello"]
+kickoff = "x"
+live = true

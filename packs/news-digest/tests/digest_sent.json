@@ -1,0 +1,21 @@
+{
+  "workflow": "news-digest",
+  "goal": {"title": "morning-digest 2026-01-01",
+           "inputs": {"sources": ["https://example.org/feed.xml", "https://example.net/rss"], "max_items": 5}},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "1. A new SQLite release - faster WAL - https://example.org/a"}},
+    {"type": "effect.sent", "body": {"effect": "E-1", "result": {}, "dry_run": true}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:read:job:1", "worker": "digest-reader",
+     "inputs": {"sources": ["https://example.org/feed.xml", "https://example.net/rss"], "max_items": 5}},
+    {"type": "Advance", "key": "G-1:read:goto:1", "to": "send"},
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send",
+     "payload": {"kind": "digest", "text": "1. A new SQLite release - faster WAL - https://example.org/a"}},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done", "space": "roci-news-digest"}
+}

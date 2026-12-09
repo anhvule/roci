@@ -1,0 +1,7 @@
+name = "idle-north"
+backend = "fake"
+host = "claude"
+cwd = "~/projects/idle"
+live = false
+kickoff = "/idle {ticket}"
+resume = "/idle {ticket}"

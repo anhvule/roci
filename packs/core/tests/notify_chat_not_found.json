@@ -1,0 +1,16 @@
+{
+  "workflow": "notify",
+  "goal": {"title": "Roci is online", "inputs": {"text": "Roci is online."}},
+  "events": [
+    {"type": "effect.failed", "body": {"effect": "E-1", "error": "Bad Request: chat not found", "attempt": 1, "retryable": false}},
+    {"type": "@advance", "by": "2h"},
+    {"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "open", "reason": "resume by you via board"}},
+    {"type": "@advance", "by": "1d"}
+  ],
+  "expect_commands": [
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send"},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.dropped", "reason": "effect E-1 failed: Bad Request: chat not found"},
+    {"type": "SetGoalState", "key": "G-1:end.dropped:state:1", "state": "dropped"}
+  ],
+  "expect_goal": {"state": "dropped", "step": "end.dropped"}
+}

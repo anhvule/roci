@@ -1,0 +1,6 @@
+name = "oneshot"
+backend = "headless"
+host = "none"
+args = ["/bin/echo", "finished"]
+kickoff = "brief {ticket}"
+live = true

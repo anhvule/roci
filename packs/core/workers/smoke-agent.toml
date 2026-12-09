@@ -1,0 +1,21 @@
+# A harmless agent worker for live checks of agent sessions (round 3): one short turn ("Reply with
+# only OK") on a cheap model in a scratch folder, then the session stays open, idle, so a live check
+# can kill its terminal, restart the runner and see the keep pass bring the exact session back by id,
+# and `roci msg G-n` deliver words into it. Writes nothing anywhere. Used only by the `smoke-agent`
+# workflow (not an intake kind). The folder must exist: `mkdir -p <state_dir>/smoke-agent`
+# (`~/.roci/smoke-agent` for the default instance; `{state_dir}` is the running instance's own).
+name = "smoke-agent"
+title = "Agent smoke test"
+role = "Runs one harmless agent turn to prove agent sessions stay open and come back."
+icon = "AGT"
+backend = "hc"
+agents = ["claude", "codex", "agy"]
+cwd = "{state_dir}/smoke-agent"
+cap = 2
+live = true
+adapter = "adapters.smoke.SmokeAgent"
+
+[args]
+claude = ["--model", "claude-haiku-5-5"]
+codex = ["-c", "model=gpt-6.2-sol", "-c", "model_reasoning_effort=low", "-c", "check_for_update_on_startup=false"]
+agy = ["--model", "gemini-3.8-flash-low"]

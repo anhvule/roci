@@ -1,0 +1,17 @@
+{
+  "workflow": "daily-brief",
+  "goal": {"title": "daily-brief 2026-01-03"},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "   \n "}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:write:job:1", "worker": "brief"},
+    {"type": "Advance", "key": "G-1:write:goto:1", "to": "check"},
+    {"type": "SetTimer", "key": "G-1:check:timer:1"},
+    {"type": "Advance", "key": "G-1:check:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done"}
+}

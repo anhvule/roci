@@ -1,0 +1,9 @@
+name = "agent"
+backend = "fake"
+host = "claude"
+cap = 2
+args = ["--model", "test-model"]
+kickoff = "Build ticket {ticket}."
+resume = "Continue ticket {ticket}."
+cleanup = "Clean up ticket {ticket}."
+live = true

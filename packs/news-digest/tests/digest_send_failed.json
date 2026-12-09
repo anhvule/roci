@@ -1,0 +1,18 @@
+{
+  "workflow": "news-digest",
+  "goal": {"title": "morning-digest 2026-01-03", "inputs": {"sources": ["https://example.org/feed.xml"], "max_items": 3}},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "one item"}},
+    {"type": "effect.failed", "body": {"effect": "E-1", "error": "telegram down", "attempt": 4, "retryable": true}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:read:job:1"},
+    {"type": "Advance", "key": "G-1:read:goto:1", "to": "send"},
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send"},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.parked"},
+    {"type": "SetGoalState", "key": "G-1:end.parked:state:1", "state": "parked"}
+  ],
+  "expect_goal": {"state": "parked", "step": "end.parked"}
+}

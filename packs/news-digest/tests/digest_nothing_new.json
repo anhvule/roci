@@ -1,0 +1,15 @@
+{
+  "workflow": "news-digest",
+  "goal": {"title": "morning-digest 2026-01-02", "inputs": {"sources": ["https://example.org/feed.xml"], "max_items": 5}},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "partial", "summary": "nothing new"}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:read:job:1", "worker": "digest-reader"},
+    {"type": "Advance", "key": "G-1:read:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done"}
+}

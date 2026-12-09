@@ -1,0 +1,24 @@
+name = "sample-flow"
+handles = ["sample"]
+start = "wait_go"
+manager_may = ["split"]
+
+[step.wait_go]
+type = "wait"
+for = ["you.said"]
+on."you.said" = "confirm"
+after = "1h -> end.parked"
+
+[step.confirm]
+type = "ask"
+text = "Split '{goal.title}' into {goal.inputs.count} parts?"
+tags = ["product"]
+options = [{ id = "yes", label = "Split it" }, { id = "no", label = "Drop it" }]
+on.yes = "split"
+on.no = "end.dropped"
+
+[step.split]
+type = "fanout"
+items = "split_items"
+on.all_done = "end.done"
+on.any_dropped = "manager"

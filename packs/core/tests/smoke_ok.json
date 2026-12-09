@@ -1,0 +1,22 @@
+{
+  "workflow": "smoke",
+  "goal": {"title": "smoke"},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "smoke: the terminal ran in its space and reported"}},
+    {"type": "job.leased", "job": "J-2", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-2", "body": {"session": null}},
+    {"type": "job.result", "job": "J-2", "body": {"verdict": "ok", "summary": "Closed the sessions of 1 jobs."}},
+    {"type": "job.cleaned", "job": "J-1", "body": {}},
+    {"type": "job.cleaned", "job": "J-2", "body": {}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:run:job:1", "worker": "smoke", "mode": "run"},
+    {"type": "Advance", "key": "G-1:run:goto:1", "to": "cleanup"},
+    {"type": "StartJob", "key": "G-1:cleanup:job:1", "worker": "smoke", "mode": "cleanup"},
+    {"type": "Advance", "key": "G-1:cleanup:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done", "space": "roci-g1"}
+}

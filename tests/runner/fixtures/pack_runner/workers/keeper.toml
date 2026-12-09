@@ -1,0 +1,9 @@
+name = "keeper"
+backend = "fake"
+host = "claude"
+cap = 2
+args = ["--model", "test-model"]
+kickoff = "Work on {ticket}."
+resume = "Continue {ticket}."
+live = true
+continue_session = true

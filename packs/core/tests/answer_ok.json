@@ -1,0 +1,15 @@
+{
+  "workflow": "answer",
+  "goal": {"title": "answer Q-1", "inputs": {"worker": "brief", "question": "Q-1", "text": "Retry 3 or 5?", "tried": "", "options": [{"id": "A", "label": "3"}], "tags": [], "asked_in": "G-9"}},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-1", "body": {"session": "S-1"}},
+    {"type": "job.result", "job": "J-1", "body": {"verdict": "ok", "summary": "3", "answer": "3", "source": "DECISIONS D4"}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:answer:job:1", "worker": "brief", "inputs": {"question": "Q-1", "text": "Retry 3 or 5?", "asked_in": "G-9"}},
+    {"type": "Advance", "key": "G-1:answer:goto:1", "to": "end.done"},
+    {"type": "SetGoalState", "key": "G-1:end.done:state:1", "state": "done"}
+  ],
+  "expect_goal": {"state": "done", "step": "end.done"}
+}

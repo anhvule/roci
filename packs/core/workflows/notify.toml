@@ -1,0 +1,29 @@
+# One message to the owner: `roci notify "<text>"` (or POST /v1/goals {kind: "notify", inputs: {text}}).
+# No job, no session: one telegram.send effect, then done.
+#
+# A notify that cannot go out ends by itself and never asks the owner anything later:
+# - `on.failed = "end.dropped"`: a send that fails (after the effect's retries, or at once on an
+#   error like "chat not found") drops the goal with the error as its reason. It never parks, so
+#   there is nothing to reopen.
+# - `manager = false`: nothing in this workflow can reach the manager agent, and through it the
+#   owner; a reopen of a goal parked for any other reason (an engine error) drops it too.
+# - `max_age = "1h"`: a message still unsent an hour after it was requested (the core was down,
+#   effects were paused) is out of date; the send fails without retries and the goal drops.
+# - `announce = false`: the goal is itself one message, so Telegram sends no Started/Result.
+name = "notify"
+title = "Send you one message"
+description = "One Telegram message to you, nothing else. A message that cannot go out within an hour is dropped and never asks you anything."
+starts = "`roci notify \"<text>\"`, from you or from a session."
+handles = ["notify"]
+start = "send"
+manager = false
+announce = false
+
+[step.send]
+type = "effect"
+note = "Sends the text to you on Telegram."
+effect = "telegram.send"
+payload = { kind = "notify", text = "{goal.inputs.text}", goal = "{goal.id}", max_age = "1h" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.dropped"

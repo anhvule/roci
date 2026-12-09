@@ -1,0 +1,41 @@
+# Live check of job terminals (no AI, nothing outside): one `smoke` job (a shell that waits 15 s and
+# reports ok), then a cleanup job that closes its terminal. Not an intake kind: start it by hand with
+# POST /v1/goals {kind: "smoke"} (its own space `roci-g<n>`, the core pack's per_goal kind) or
+# {kind: "smoke-shared"} (the shared space `roci-core`). See roci/README.md § Start, stop, check.
+name = "smoke"
+title = "Smoke test"
+description = "A harmless live check of job terminals: one shell waits 15 seconds and reports ok, then cleanup removes it. No AI, nothing outside."
+starts = "Only by hand (a `smoke` goal)."
+handles = ["smoke", "smoke-shared"]
+start = "run"
+manager = false
+announce = "Smoke test, nothing real: one shell terminal in the Herdr space {goal.space} waits 15 s and reports ok, then cleanup removes the terminal. Stop ends it."
+
+[step.run]
+type = "job"
+note = "One shell terminal waits 15 seconds and reports ok."
+worker = "smoke"
+on.ok = "cleanup"
+on.partial = "cleanup"
+on.failed = "cleanup_failed"
+on.lost = "cleanup_failed"
+
+[step.cleanup]
+type = "job"
+note = "Removes the terminal. The goal ends done."
+worker = "smoke"
+mode = "cleanup"
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.dropped"
+on.lost = "end.dropped"
+
+[step.cleanup_failed]
+type = "job"
+note = "The run failed: removes the terminal. The goal ends dropped."
+worker = "smoke"
+mode = "cleanup"
+on.ok = "end.dropped"
+on.partial = "end.dropped"
+on.failed = "end.dropped"
+on.lost = "end.dropped"

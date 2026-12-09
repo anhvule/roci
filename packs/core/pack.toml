@@ -1,0 +1,18 @@
+# The core pack: what every Roci install gets. The daily brief, `notify` (one message to the
+# owner, used by `roci notify`) and `smoke` (a harmless live check of job terminals, never offered).
+name = "core"
+title = "Core"
+description = "What every Roci install has: the daily brief, one-off messages to you, question answering and a smoke test."
+version = "0.1.0"
+# `smoke` (a live check of job terminals) gets its own Herdr space; everything else shares `roci-core`.
+space = { smoke = "per_goal", smoke-agent = "per_goal", default = "shared" }
+# `notify` sends no Started/Result message: its workflow says `announce = false`.
+intake = [
+  { kind = "brief", workflow = "daily-brief", describe = "Write the brief now: what was decided without you, what finished, what waits on you" },
+  { kind = "notify", workflow = "notify", describe = "Send the owner one Telegram message with the given text (inputs.text); nothing else runs" },
+]
+
+[[schedule]]
+name = "daily-brief"
+cron = "30 8 * * *"
+goal_kind = "brief"

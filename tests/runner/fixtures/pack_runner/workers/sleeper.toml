@@ -1,0 +1,5 @@
+name = "sleeper"
+backend = "fake"
+host = "claude"
+kickoff = "never"
+live = false

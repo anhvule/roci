@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640" width="640" height="640">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0" stop-color="#1D3557"/>
+      <stop offset="1" stop-color="#0B1524"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg)"/>
+  <!-- twin thrust -->
+  <path d="M248 440 L282 590 L316 440 Z" fill="#FF7A1A"/>
+  <path d="M324 440 L358 590 L392 440 Z" fill="#FF7A1A"/>
+  <path d="M266 440 L282 520 L298 440 Z" fill="#FFD166"/>
+  <path d="M342 440 L358 520 L374 440 Z" fill="#FFD166"/>
+  <!-- hull: stubby armored wedge with broad shoulders -->
+  <path d="M320 70 L392 230 L430 300 L540 430 L540 480 L410 456 L320 482 L230 456 L100 480 L100 430 L210 300 L248 230 Z" fill="#F2EDE4"/>
+  <!-- cockpit -->
+  <path d="M320 168 L368 284 L320 262 L272 284 Z" fill="#FF7A1A"/>
+</svg>

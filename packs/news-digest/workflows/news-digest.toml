@@ -1,0 +1,26 @@
+# schedule -> one headless job reading `sources` from the pack config -> one telegram.send.
+name = "news-digest"
+title = "News digest"
+description = "Reads a list of news sources and sends you one short digest. Installed switched off."
+starts = "A schedule on weekday mornings (off today)."
+handles = ["digest"]
+start = "read"
+
+[step.read]
+type = "job"
+note = "One headless agent reads the sources and writes the digest."
+worker = "digest-reader"
+inputs = { sources = "{goal.inputs.sources}", max_items = "{goal.inputs.max_items}" }
+on.ok = "send"
+on.partial = "end.done"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+[step.send]
+type = "effect"
+note = "Sends the digest to you on Telegram."
+effect = "telegram.send"
+payload = { kind = "digest", text = "{result.read.summary}", goal = "{goal.id}" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.parked"

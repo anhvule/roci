@@ -1,0 +1,19 @@
+{
+  "workflow": "smoke",
+  "goal": {"title": "smoke"},
+  "events": [
+    {"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.lost", "job": "J-1", "body": {"reason": "start: hc run failed"}},
+    {"type": "job.leased", "job": "J-2", "body": {"runner": "r1", "until": "2026-01-01T00:01:30Z"}},
+    {"type": "job.started", "job": "J-2", "body": {"session": null}},
+    {"type": "job.result", "job": "J-2", "body": {"verdict": "ok", "summary": "Closed the sessions of 1 jobs."}}
+  ],
+  "expect_commands": [
+    {"type": "StartJob", "key": "G-1:run:job:1", "worker": "smoke"},
+    {"type": "Advance", "key": "G-1:run:goto:1", "to": "cleanup_failed"},
+    {"type": "StartJob", "key": "G-1:cleanup_failed:job:1", "worker": "smoke", "mode": "cleanup"},
+    {"type": "Advance", "key": "G-1:cleanup_failed:goto:1", "to": "end.dropped"},
+    {"type": "SetGoalState", "key": "G-1:end.dropped:state:1", "state": "dropped"}
+  ],
+  "expect_goal": {"state": "dropped", "step": "end.dropped"}
+}

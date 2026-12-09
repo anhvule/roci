@@ -1,0 +1,14 @@
+{
+  "workflow": "notify",
+  "goal": {"title": "end report", "inputs": {"text": "Report."}},
+  "events": [
+    {"type": "effect.failed", "body": {"effect": "E-1", "error": "telegram down", "attempt": 4, "retryable": true}}
+  ],
+  "expect_commands": [
+    {"type": "RequestEffect", "key": "G-1:send:effect:1", "kind": "telegram.send",
+     "payload": {"kind": "notify", "text": "Report.", "goal": "G-1", "max_age": "1h"}},
+    {"type": "Advance", "key": "G-1:send:goto:1", "to": "end.dropped", "reason": "effect E-1 failed: telegram down"},
+    {"type": "SetGoalState", "key": "G-1:end.dropped:state:1", "state": "dropped", "reason": "effect E-1 failed: telegram down"}
+  ],
+  "expect_goal": {"state": "dropped", "step": "end.dropped"}
+}

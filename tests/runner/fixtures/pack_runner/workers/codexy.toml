@@ -1,0 +1,7 @@
+name = "codexy"
+backend = "fake"
+host = "codex"
+args = ["-m", "test"]
+kickoff = "Build {ticket} with codex."
+resume = "Continue {ticket}."
+live = true

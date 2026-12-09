@@ -1,0 +1,9 @@
+# live = true is safe here: the backend is the in-memory fake.
+name = "sample-worker"
+backend = "fake"
+host = "none"
+cap = 2
+kickoff = "Work on part {part}."
+resume = "Continue part {part}."
+cleanup = "Clean up part {part}."
+live = true
