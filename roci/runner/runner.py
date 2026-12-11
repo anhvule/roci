@@ -159,9 +159,10 @@ class Runner:
                  core_down_s: int = CORE_DOWN_S, spawn=None, sleep=time.sleep, mono=time.monotonic,
                  name_wait_s: float = NAME_WAIT_S, name_every_s: float = NAME_EVERY_S,
                  session_ids=None, wake_min_s: float = WAKE_MIN_S, context_reader=None,
-                 usage_reader=None, async_preflight: bool = False):
+                 usage_reader=None, async_preflight: bool = False, awake=None):
         self.client = client
         self.registry = registry
+        self.awake = awake                  # keeps the Mac up during work (awake.py); None = off
         # a store-backed client resolves aliases and job agents with the registry (the API does itself)
         for attr in ("canonical", "job_agent"):
             if callable(getattr(registry, attr, None)) and not hasattr(client, attr):
@@ -478,6 +479,24 @@ class Runner:
                   now=self.now, live_info=self._live_rows)
         except (BackendError, ClientError) as e:
             self.log(f"sweep: {e}")
+        try:
+            self._keep_awake()
+        except ClientError as e:
+            self.log(f"keep awake: {e}")
+
+    def _keep_awake(self) -> None:
+        if self.awake is not None:
+            self.awake.set(any(self._in_progress(self.client.get_job(jid)) for jid in list(self.held)))
+
+    def _in_progress(self, job) -> bool:
+        """Work the machine must stay up for: not a job that waits on an answer, and not one that
+        cannot start while the runner is paused."""
+        state = (job or {}).get("state")
+        if state == "leased":
+            return not self.paused
+        if state == "waiting":
+            return (job.get("waiting_on") or {}).get("on") != "question"
+        return state == "running"
 
     def run_forever(self, stop: threading.Event) -> None:
         self._async_preflight = True
@@ -499,6 +518,8 @@ class Runner:
             if rest > 0 and not stop.is_set():
                 stop.wait(rest)
             self.wake.clear()
+        if self.awake is not None:
+            self.awake.stop()
         for w in self._watches.values():
             if w:
                 w.stop()

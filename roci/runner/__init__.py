@@ -61,6 +61,7 @@ def build(config, *, url: str | None = None, client=None, log=None, home: str | 
     from ..backends import make_backend
     from ..packs import load_packs
     from .alert import make_tell
+    from .awake import Awake
     from .client import ApiClient
     from .hosts import probe_for
     from .runner import Runner
@@ -82,7 +83,8 @@ def build(config, *, url: str | None = None, client=None, log=None, home: str | 
                   hosts=hosts if hosts is not None else probe_for(config),
                   default_machine=home or config.machine,
                   tell=tell if tell is not None else make_tell(config),
-                  core_down_s=int(config.runner.get("core_down_s", 600)))
+                  core_down_s=int(config.runner.get("core_down_s", 600)),
+                  awake=Awake(log=log) if config.runner.get("keep_awake", True) is not False else None)
 
 
 def _start(runner, stop, log, *, once: bool = False) -> bool:

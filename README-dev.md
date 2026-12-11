@@ -386,6 +386,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   in place (only a gone terminal is).
 - The runner reports `session.status` (changes only) for every open session of a `done` run job,
   whatever its goal's state, from one `list_info({"roci": "1"})` per backend per pass.
+- Keep awake (macOS): while a held job is `leased` (runner not paused), `running`, or `waiting` on
+  anything but a question, the runner holds `caffeinate -i -w <its pid>` (`runner/awake.py`) and
+  ends it when none is. Idle sleep only: a closed lid or a chosen Sleep still sleeps. Off with
+  `[runner] keep_awake = false`.
 - Core down: `ApiClient.fail_since` is set on the first call in a row with no answer (connection
   error, or 5xx from the core or the tailnet proxy) and cleared by any answer below 500.
   `Runner.watch_core()` (each loop pass) sends one Telegram message itself after `[runner]

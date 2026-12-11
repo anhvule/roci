@@ -60,6 +60,8 @@ paths = [
 # Use ["tmux", "headless"] or ["headless"] if you do not use Herdr (`hc`).
 # Default when omitted is ["hc", "headless"].
 backends = ["tmux", "headless"]
+# macOS: no idle sleep while a job is in progress. Default true.
+# keep_awake = false
 
 [owner]
 actor = "owner"

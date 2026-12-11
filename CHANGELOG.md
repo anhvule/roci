@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-11 — On macOS the runner now stops idle sleep while a job is in progress (`caffeinate -i`), and lets the Mac sleep when none is, or when jobs wait only on a question. Closing the lid still sleeps. Turn it off with `[runner] keep_awake = false`.
+
 - 2026-12-06 — Added `BUILD-WORKFLOWS.md` and updated `README.md`, `AGENTS.md`, and `CLAUDE.md` so anyone cloning `roci` (and their coding agent) can set up a new instance (with or without Herdr), author custom packs/workflows/hooks/adapters, and run offline simulator tests.
 
 - 2026-12-06 — `Core._close_after()` now cleans sessions when a goal reaches `end.done` from `manager` via a step listed in `close_after` (`model.py`, `engine/evaluate.py`, `engine/core.py`). Before, a retried job finishing `ok` while its goal sat at `manager` recorded `goal.step` with `from = "manager"` (e.g. G-627, G-645), which skipped `close_after` and left its terminal open.
