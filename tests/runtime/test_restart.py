@@ -204,3 +204,39 @@ class TelegramGoalCommandTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoHcTest(unittest.TestCase):
+    """Without hc the service restarts through restart.sh in its own process session."""
+
+    def world(self, check_code):
+        w = World()
+        calls, spawned = [], []
+
+        def run(argv, **kw):
+            if argv[0] == "hc":
+                raise FileNotFoundError("hc")
+            calls.append(argv)
+
+            class R:
+                returncode, stdout, stderr = check_code, "", "no tmux pane"
+            return R()
+        w.svc._run = run
+        w.svc._popen = lambda argv, **kw: spawned.append((argv, kw))
+        restart.want(w.store, now=T0)
+        w.svc.check(T0)
+        w.svc.check(T0)
+        return w, calls, spawned
+
+    def test_runs_restart_sh_detached(self):
+        w, calls, spawned = self.world(0)
+        self.assertEqual(calls[0][-1], "--check")
+        argv, kw = spawned[0]
+        self.assertTrue(argv[-1].endswith(os.path.join("bin", "restart.sh")))
+        self.assertTrue(kw["start_new_session"])
+        self.assertIsNotNone(w.store.kv_get(restart.STARTED_KV))
+
+    def test_no_panes_means_no_restart(self):
+        w, _, spawned = self.world(1)
+        self.assertEqual(spawned, [])
+        self.assertIsNone(w.store.kv_get(restart.STARTED_KV))

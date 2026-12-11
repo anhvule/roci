@@ -390,6 +390,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   anything but a question, the runner holds `caffeinate -i -w <its pid>` (`runner/awake.py`) and
   ends it when none is. Idle sleep only: a closed lid or a chosen Sleep still sleeps. Off with
   `[runner] keep_awake = false`.
+- Restart without `hc`: `bin/restart.sh` (and the restart service, which then starts it in its own
+  process session) respawns the tmux panes whose start command is `... roci serve|runner --config
+  <this file>` (`bin/restart_tmux.py`), core first. A pane that is a shell with the command typed
+  into it, or a start without `--config`, is not found: nothing restarts and the owner is told.
 - Core down: `ApiClient.fail_since` is set on the first call in a row with no answer (connection
   error, or 5xx from the core or the tailnet proxy) and cleared by any answer below 500.
   `Runner.watch_core()` (each loop pass) sends one Telegram message itself after `[runner]

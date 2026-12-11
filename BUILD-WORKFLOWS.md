@@ -100,6 +100,14 @@ ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml \
   python3 /path/to/<home>/core/bin/roci runner
 ```
 
+For `roci restart` to work with `tmux` and no `hc`, make each command the pane's own, with
+`--config`:
+
+```sh
+tmux new-session -d -s my-roci-core   python3 /path/to/<home>/core/bin/roci serve  --config /path/to/<home>/instance/my-roci.toml
+tmux new-session -d -s my-roci-runner python3 /path/to/<home>/core/bin/roci runner --config /path/to/<home>/instance/my-roci.toml
+```
+
 Check health and status:
 ```sh
 ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml python3 /path/to/<home>/core/bin/roci doctor

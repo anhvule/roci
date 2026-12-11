@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-11 — `roci restart` now works without `hc` for an instance run straight in tmux: it respawns the panes started as `roci serve|runner --config <file>` (`bin/restart_tmux.py`). Before, it failed with `No such file or directory: 'hc'`. With `hc` nothing changes.
+
 - 2026-12-11 — On macOS the runner now stops idle sleep while a job is in progress (`caffeinate -i`), and lets the Mac sleep when none is, or when jobs wait only on a question. Closing the lid still sleeps. Turn it off with `[runner] keep_awake = false`.
 
 - 2026-12-06 — Added `BUILD-WORKFLOWS.md` and updated `README.md`, `AGENTS.md`, and `CLAUDE.md` so anyone cloning `roci` (and their coding agent) can set up a new instance (with or without Herdr), author custom packs/workflows/hooks/adapters, and run offline simulator tests.

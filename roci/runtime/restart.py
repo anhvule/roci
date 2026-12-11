@@ -17,7 +17,8 @@ Services may add their own through `restart_blockers()` (the agent service does)
 `RestartService` (a daemon service) restarts when someone asked for it (`roci.restart` effect,
 `POST /v1/restart`, `roci restart`) and the list stays empty for two checks in a row. It records
 what it is about to do, starts `bin/restart.sh` in its own hc terminal `roci-restart` (so it
-survives the stop of `roci-core`), and after the next start sends one note through a `notify`
+survives the stop of `roci-core`; without hc it respawns the tmux panes,
+`bin/restart_tmux.py`), and after the next start sends one note through a `notify`
 goal. A restart that waits longer than `[restart] tell_after_s` tells him once what it waits on.
 
 `[restart]` in roci.toml: `auto` (default true; false = asked restarts wait for `roci restart
@@ -30,6 +31,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import threading
 
 from .. import ids, instance
@@ -129,7 +131,7 @@ class RestartEffect:
 
 class RestartService:
     def __init__(self, store, registry, config, *, clock=ids.utc_now, log: logging.Logger | None = None,
-                 extra=None, run=subprocess.run, check_s: float | None = None):
+                 extra=None, run=subprocess.run, check_s: float | None = None, popen=subprocess.Popen):
         self.store, self.registry, self.config, self.clock = store, registry, config, clock
         self.log = log or logging.getLogger("roci.restart")
         sec = config.section("restart") if config is not None else {}
@@ -140,6 +142,7 @@ class RestartService:
         self.machine = getattr(config, "machine", None)
         self._extra = extra or (lambda: [])
         self._run = run
+        self._popen = popen
         self._safe_streak = 0
         self._last_state_json: str | None = None
         self._stop = threading.Event()
@@ -207,7 +210,11 @@ class RestartService:
             env["ROCI_CONFIG"] = self.config.path
         try:
             term = instance.system_terminal("restart")
-            self._run([self.hc, "rm", term], capture_output=True, text=True, timeout=15)
+            try:
+                self._run([self.hc, "rm", term], capture_output=True, text=True, timeout=15)
+            except FileNotFoundError:
+                self._restart_without_hc(env)
+                return
             argv = [self.hc, "run", "--bg", "--no-parent", "--no-notify", "--rm", "--name", term,
                     "--cwd", ROCI_DIR, "--label", f"roci={instance.label()}", "--label", "roci.role=system",
                     "--label", f"herdr.space={instance.space()}", "--label", f"herdr.tab={term}", "--",
@@ -221,6 +228,18 @@ class RestartService:
             self.store.kv_set(STARTED_KV, None)
             self._notify(f"Roci could not restart itself: {e}. Run core/bin/stop.sh && core/bin/start.sh in {ROCI_DIR}.",
                          key=f"restart:failed:{now}", now=now)
+
+    def _restart_without_hc(self, env: dict) -> None:
+        """No hc: the instance runs straight in tmux (bin/restart_tmux.py). Say now if its panes
+        cannot be found, else run restart.sh in its own process session, which outlives the core."""
+        env = {**os.environ, **env, "HC": self.hc, "ROCI_PYTHON": sys.executable}
+        r = self._run([sys.executable, os.path.join(CORE_DIR, "bin", "restart_tmux.py"), "--check"],
+                      env=env, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "").strip()[:300] or f"exit {r.returncode}")
+        self._popen(["/bin/sh", os.path.join(CORE_DIR, "bin", "restart.sh")], env=env,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
 
     def after_start(self, now: str | None = None) -> None:
         """Once at start: a restart that carried goals (e.g. a self-fix) gets one silent note;
