@@ -186,7 +186,7 @@ class TachiConfigTest(unittest.TestCase):
         self.assertEqual([os.path.basename(p) for p in t.pack_paths], ["core", "news-digest"])
         self.assertEqual(t.section("machines"), {})
         self.assertFalse(t.section("pack"))
-        self.assertFalse([k for k in t.effects_live if k.split(".")[0] in ("linear", "github", "slack")])
+        self.assertFalse([k for k in t.effects_live if k.split(".")[0] in ("linear", "jira", "github", "slack")])
 
     def test_doctor_finds_tachi_apart(self):
         from roci.cli.doctor import Report, _instance

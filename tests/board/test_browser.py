@@ -193,6 +193,30 @@ class BoardInBrowser(_InBrowser):
         self.assertIn("Root cause: missing reserve.", self.text('[data-file-content="findings.md"]'))
         self.no_errors()
 
+    def test_jira_links_effect_results_and_events_are_named(self):
+        url = "https://acme.atlassian.net/browse/ABC-7"
+        gid = self.c.post("/v1/goals", {"kind": "sample", "title": "Jira ticket goal", "via": "cli",
+                                        "links": {"ticket": "ABC-7"}})["goal"]
+        self.append("jira.issue.changed", {"ticket": "ABC-7", "url": url, "state": "In Review",
+                                           "was": "In Progress"}, source="trigger:jira")
+        eid = self.append("effect.requested", {"kind": "jira.create", "policy": "auto"}, goal=gid,
+                          key="board-test:jira-create").body["effect"]
+        self.append("effect.sent", {"effect": eid, "result": {
+            "created": [{"ref": "T1", "ticket": "ABC-8", "url": "https://acme.atlassian.net/browse/ABC-8"}],
+            "comment": "https://acme.atlassian.net/browse/ABC-7?focusedCommentId=10"}}, source="effect:jira.create")
+        self.open("goal-" + gid)
+        # the ticket link keeps its own label and takes its URL from the Jira facts
+        self.assertIn("Ticket ABC-7", self.text("[data-link=ticket]"))
+        self.assertEqual(self.page.eval("document.querySelector('[data-link=ticket] a').getAttribute('href')"), url)
+        self.assertIn("Jira ABC-8", self.text("[data-link=abc-8]"))
+        self.assertIn("Jira comment", self.text("[data-link=comment]"))
+        self.go("events")
+        self.page.eval("document.querySelector('[data-seg=outside]').click(); 1")
+        self.page.wait_for("(document.querySelector('[data-events]') || {}).textContent.includes('Jira issue ABC-7')",
+                           timeout=5)
+        self.assertIn("In Progress → In Review", self.text("[data-events]"))
+        self.no_errors()
+
     def test_each_view_renders_without_a_console_error(self):
         s = self.s
         self.open("now")

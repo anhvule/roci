@@ -51,6 +51,8 @@ class EscapeTest(unittest.TestCase):
         self.assertEqual(H.link("https://h/a?b=1&c=2", "x"), '<a href="https://h/a?b=1&amp;c=2">x</a>')
         self.assertEqual(H.url_label("https://github.com/o/r/pull/12"), "PR #12")
         self.assertEqual(H.url_label("https://linear.app/w/issue/ABC-3/slug"), "ABC-3")
+        self.assertEqual(H.url_label("https://acme.atlassian.net/browse/ABC-4"), "ABC-4")
+        self.assertEqual(H.url_label("https://jira.example.test/browse/ABC-5?focusedCommentId=1"), "ABC-5")
 
     def test_to_plain_keeps_link_targets(self):
         h = 'a <b>b</b> <a href="https://h/x?a=1&amp;b=2">PR #1</a> <a href="https://h/y">https://h/y</a>'

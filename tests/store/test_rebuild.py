@@ -95,8 +95,10 @@ def random_events(rng: random.Random, n: int, known: dict):
                 out.append((None, ev("goal.step", {"to": rng.choice("abc")}, goal=g, ts=ts)))
         else:
             c = rng.random()
-            if c < 0.4:
+            if c < 0.2:
                 out.append((None, ev("linear.ticket.changed", {"ticket": f"T-{rng.randint(1, 4)}", "state": "x"}, ts=ts)))
+            elif c < 0.4:
+                out.append((None, ev("jira.issue.changed", {"ticket": f"T-{rng.randint(1, 4)}", "state": "y"}, ts=ts)))
             elif c < 0.7:
                 out.append((None, ev("github.pr.merged", {"repo": "o/r", "number": 1, "url": f"u{rng.randint(1, 3)}"},
                                      ts=ts)))

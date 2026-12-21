@@ -125,6 +125,29 @@ class FactsAndHealth(unittest.TestCase):
         self.assertEqual([x.type for x in self.s.goal_events(g2)],
                          ["goal.created", "github.pr.changed", "github.pr.merged"])
 
+    def test_jira_updates_goals_linked_by_key_or_url(self):
+        url = "https://acme.atlassian.net/browse/ABC-7"
+        by_key = make_goal(self.s, links={"ticket": "ABC-7"})
+        by_url = make_goal(self.s, links={"issue": url})
+        other = make_goal(self.s, links={"ticket": "ABC-8"})
+        e = self.s.record(ev("jira.issue.changed", {"ticket": "ABC-7", "url": url, "state": "In Review",
+                                                    "was": "In Progress", "state_type": "started",
+                                                    "blocked_by": ["ABC-2"]}))
+        self.assertEqual(e.body["_goals"], [by_key, by_url])
+        self.assertEqual(self.s.get_goal(by_key)["facts"]["ticket"]["state"], "In Review")
+        self.assertEqual(self.s.get_goal(by_key)["facts"]["ticket"]["blocked_by"], ["ABC-2"])
+        self.assertEqual(self.s.get_goal(by_url)["facts"]["issue"]["state_type"], "started")
+        self.assertEqual(self.s.get_goal(other)["facts"], {})
+        # facts merge key by key, as Linear's do
+        self.s.append(ev("jira.issue.changed", {"ticket": "ABC-7", "state": "Done", "state_type": "completed"}))
+        f = self.s.get_goal(by_key)["facts"]["ticket"]
+        self.assertEqual((f["state"], f["was"], f["blocked_by"]), ("Done", "In Progress", ["ABC-2"]))
+
+    def test_jira_event_with_no_key_touches_nothing(self):
+        make_goal(self.s, links={"ticket": "ABC-7"})
+        e = self.s.record(ev("jira.issue.changed", {"state": "Done"}))
+        self.assertFalse(e.body.get("_goals"))
+
     def test_child_change_touches_parent(self):
         p = make_goal(self.s)
         c = make_goal(self.s, parent=p)

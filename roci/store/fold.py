@@ -864,6 +864,12 @@ def _linear_changed(conn, ev):
     return _update_facts(conn, ev, {t} if t else set())
 
 
+def _jira_changed(conn, ev):
+    # a Jira issue is linked by its key (`ABC-12`) or its browse URL
+    b = ev.body
+    return _update_facts(conn, ev, {v for v in (b.get("ticket"), b.get("url")) if isinstance(v, str) and v})
+
+
 def _pr_values(b):
     vals = set()
     if b.get("url"):
@@ -934,7 +940,8 @@ HANDLERS = {
     "effect.declined": _effect_declined, "effect.sent": _effect_sent, "effect.failed": _effect_failed,
     "effect.reconciled": _effect_reconciled,
     "timer.set": _timer_set, "timer.fired": _timer_fired,
-    "linear.ticket.changed": _linear_changed, "github.pr.changed": _pr_changed,
+    "linear.ticket.changed": _linear_changed, "jira.issue.changed": _jira_changed,
+    "github.pr.changed": _pr_changed,
     "github.pr.merged": _pr_merged, "github.pr.closed": _pr_closed,
     "core.paused": _core_paused, "core.resumed": _core_resumed, "core.started": _core_started,
     "runner.online": _runner_online,

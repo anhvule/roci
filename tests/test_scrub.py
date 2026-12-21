@@ -64,6 +64,7 @@ class SharedScrubTest(unittest.TestCase):
                      "ABC-1001 and XYZ-42 are linked to G-12 / J-107 / Q-3",
                      "https://github.com/acme/repo/pull/123",
                      "https://linear.app/acme/issue/ABC-313/fix-the-send-button-on-small-screens",
+                     "https://acme.atlassian.net/browse/ABC-313",
                      "command key=G-20261122:start:job applied",
                      "monkey: https://example.com/path",
                      "to 7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU done",

@@ -349,6 +349,29 @@ class MyEffect:
         return {"ok": True}
 ```
 
+### Ticket tracker events (Linear, Jira)
+A trigger that watches tickets should send the event kinds the core already folds into goal facts:
+`linear.ticket.changed` or `jira.issue.changed`, with `{ticket, url, state, was, state_type, ...}`.
+Every open goal whose `links` hold that ticket key (or, for Jira, its URL) then gets the body merged
+into `facts[<link name>]`, and its `wait` steps see the event. For example, a Jira trigger:
+
+```python
+class JiraTrigger:
+    def __init__(self, config: dict):
+        self.config = config            # e.g. {"site": "https://<site>.atlassian.net", "keychain": "my-jira"}
+
+    def poll(self, cursor, ctx):
+        events = []
+        # ask Jira (REST /rest/api/3/search/jql) for the issues linked by ctx.state.active_goals()
+        # updated since the cursor, then for each issue:
+        #   events.append({"type": "jira.issue.changed", "key": f"jira:{key}:{updated}",
+        #                  "body": {"ticket": key, "url": f"{site}/browse/{key}", "state": status,
+        #                           "was": old_status, "state_type": "started"}})
+        return events, cursor
+```
+
+The token comes from the Keychain or env at run time, never from the pack's files.
+
 ---
 
 ## 7. Starting goals and debugging

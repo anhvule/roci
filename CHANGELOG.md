@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-21 — Jira events: the fold now merges `jira.issue.changed {ticket, url, state, ...}` into the facts of goals linked by the issue key or URL, like `linear.ticket.changed` (`store/fold.py`). The board lists `jira.issue.changed` and `jira.mention` under Outside and names Jira links (`*.atlassian.net`, `/browse/KEY-1`) and Jira tickets and comments created by effects; Telegram labels `/browse/KEY-1` links as `KEY-1`. The core holds no Jira client: a pack's trigger and effects send these events (`README-dev.md`, "Ticket trackers"). Also fixed: the goal page now shows links that effects created (tickets, comments, Slack replies); it used to read them from the wrong level of the stored result.
+
 - 2026-12-11 — `roci restart` now works without `hc` for an instance run straight in tmux: it respawns the panes started as `roci serve|runner --config <file>` (`bin/restart_tmux.py`). Before, it failed with `No such file or directory: 'hc'`. With `hc` nothing changes.
 
 - 2026-12-11 — On macOS the runner now stops idle sleep while a job is in progress (`caffeinate -i`), and lets the Mac sleep when none is, or when jobs wait only on a question. Closing the lid still sleeps. Turn it off with `[runner] keep_awake = false`.

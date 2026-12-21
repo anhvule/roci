@@ -114,7 +114,7 @@ _RICH = re.compile(
     r"|(?P<id>(?<![A-Za-z0-9_/#-])(?:[A-Z][A-Z0-9]{0,9}-\d{1,7})(?![A-Za-z0-9_]))")
 _TRAIL = ".,;:!?)]}'\""
 _PR_NUM = re.compile(r"/pull/(\d+)(?:[/?#]|$)")
-_ISSUE_ID = re.compile(r"/issue/([A-Z][A-Z0-9]{0,9}-\d+)(?:[/?#]|$)")
+_ISSUE_ID = re.compile(r"/(?:issue|browse)/([A-Z][A-Z0-9]{0,9}-\d+)(?:[/?#]|$)")  # Linear /issue/, Jira /browse/
 
 
 def url_label(url: str) -> str:

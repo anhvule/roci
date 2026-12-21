@@ -87,6 +87,9 @@ What the fold does beyond the § 4 table:
 - `job.result` outputs with a `name` and `url` add `links[<name lower case>]` if not set.
 - `linear.ticket.changed` / `github.pr.*` merge their body into `facts[<link name>]` of every
   active goal whose links hold the ticket id, the PR url or `repo#number`.
+- `jira.issue.changed` does the same for every active goal whose links hold the issue key
+  (`body.ticket`, e.g. `ABC-12`) or its browse URL (`body.url`). See "Ticket trackers" below for
+  the body a Jira trigger should send.
 - `core.paused` / `core.resumed {scope}` set `fold:paused:<scope>` (`all` when no scope).
 
 ## The engine (`roci.engine`)
@@ -504,6 +507,28 @@ Keychain item, default policy, payload shapes) is `packs/dev/adapters/REGISTRY.m
 - Tests: `python3 -m unittest discover -s packs/dev/adapters/tests` (from `roci/`); they patch out
   `urlopen` and `subprocess`, so nothing reaches the network. Hand-run, read-only live check:
   `packs/dev/adapters/tests/live_smoke.py <ticket> <owner/repo> <merged PR>`.
+
+## Ticket trackers: Linear and Jira (events the core knows)
+
+A tracker lives in a pack's adapters; the core only folds its events and names them. Both trackers
+use the same body, so hooks that read `facts.<link name>` work with either:
+
+| Field | Meaning |
+| --- | --- |
+| `ticket` | the id or key, `ABC-12` (required to match a goal by key) |
+| `url` | the issue page (Jira: `https://<site>.atlassian.net/browse/ABC-12` or `<base>/browse/ABC-12`) |
+| `state`, `was` | the status name now and before |
+| `state_type` | `unstarted`, `started`, `completed` or `canceled` (Jira: map the status category) |
+| `title`, `team`, `assignee`, `blocked_by` | optional; `team` is the Jira project key, `blocked_by` a list of keys |
+
+- Kinds: `linear.ticket.changed`, `linear.mention`, `jira.issue.changed`, `jira.mention`
+  (`{ticket, url?, text_excerpt}`). Mentions fold to nothing; packs route them with `[[on_event]]`.
+- Effects that create tickets return `{created: [{ref, ticket, url}]}` and a comment
+  `{comment: <url>}`, whatever the tracker; the board names each link by its host (Jira for
+  `*.atlassian.net` or a `/browse/KEY-1` path, else Linear). Telegram labels both
+  `/issue/KEY-1` and `/browse/KEY-1` URLs as `KEY-1`.
+- The core has no Jira client and no Jira config key: the site URL, the account and the API token
+  (Keychain or env) belong to the pack that holds the adapter.
 
 ## The board (T6: `roci.board`)
 

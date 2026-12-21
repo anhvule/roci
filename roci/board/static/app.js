@@ -32,7 +32,7 @@
     "session.input.sent", "question.asked", "question.routed", "question.answered",
     "effect.requested", "effect.approved", "effect.declined", "effect.sent", "effect.failed", "effect.reconciled",
     "manager.decided", "agent.turn", "timer.set", "timer.fired", "schedule.fired", "tick",
-    "linear.ticket.changed", "linear.mention", "github.pr.changed", "github.pr.merged",
+    "linear.ticket.changed", "linear.mention", "jira.issue.changed", "jira.mention", "github.pr.changed", "github.pr.merged",
     "github.pr.closed", "slack.conversation.new", "slack.conversation.answered", "core.started",
     "runner.online", "core.paused", "core.resumed",
   ];
@@ -41,14 +41,14 @@
     ["main", "Main", ["you.said", "you.tapped", "goal.created", "goal.state", "job.started", "job.result",
       "job.lost", "job.retry", "job.cancelled", "job.handoff", "question.asked", "question.answered",
       "effect.requested", "effect.sent", "effect.declined", "effect.failed", "effect.reconciled", "manager.decided",
-      "github.pr.merged", "github.pr.closed", "linear.mention", "slack.conversation.new", "core.started",
+      "github.pr.merged", "github.pr.closed", "linear.mention", "jira.mention", "slack.conversation.new", "core.started",
       "core.paused", "core.resumed"]],
     ["you", "You", ["you.said", "you.tapped"]],
     ["goals", "Goals", ["goal.created", "goal.step", "goal.state"]],
     ["jobs", "Jobs", EVENT_TYPES.filter((t) => t.startsWith("job.") || t.startsWith("session."))],
     ["questions", "Questions", EVENT_TYPES.filter((t) => t.startsWith("question."))],
     ["effects", "Effects", EVENT_TYPES.filter((t) => t.startsWith("effect."))],
-    ["outside", "Outside", EVENT_TYPES.filter((t) => /^(linear|github|slack)\./.test(t))],
+    ["outside", "Outside", EVENT_TYPES.filter((t) => /^(linear|jira|github|slack)\./.test(t))],
     ["agents", "Agents", ["manager.decided", "agent.turn"]],
     ["all", "Everything", []],
   ];
@@ -318,7 +318,7 @@
 
   // Names of things people did not name: `linear.status` -> "Linear status", `cleanup_dropped`
   // -> "Cleanup dropped". Only spelling, never a list of this install's workers or workflows.
-  const SPELL = { github: "GitHub", pr: "PR", linear: "Linear", telegram: "Telegram", slack: "Slack", herdr: "Herdr",
+  const SPELL = { github: "GitHub", pr: "PR", linear: "Linear", jira: "Jira", telegram: "Telegram", slack: "Slack", herdr: "Herdr",
                   mc: "mc", ai: "AI", api: "API", ios: "iOS" };
   const words = (id) => String(id || "").split(/[._-]+/).filter(Boolean).map((w) => SPELL[w] || w);
   const human = (id) => { const w = words(id); return w.length ? [SPELL[w[0]] || cap(w[0])].concat(w.slice(1)).join(" ") : ""; };
@@ -532,7 +532,8 @@
     "you.said": "you send a message", "you.tapped": "you tap a button",
     "github.pr.changed": "the PR changes", "github.pr.merged": "the PR is merged",
     "github.pr.closed": "the PR is closed without a merge", "linear.ticket.changed": "the Linear ticket changes",
-    "linear.mention": "someone mentions you in Linear", "slack.conversation.new": "a new Slack conversation shows up",
+    "linear.mention": "someone mentions you in Linear", "jira.issue.changed": "the Jira issue changes",
+    "jira.mention": "someone mentions you in Jira", "slack.conversation.new": "a new Slack conversation shows up",
     "slack.conversation.answered": "you answer in Slack", "schedule.fired": "a schedule fires",
   };
   const eventWords = (t) => EVENT_WORDS[t] || human(t);
@@ -1653,6 +1654,14 @@
     return Boolean(u && /(^|\.)slack\.com$/i.test(u.hostname) && u.pathname.startsWith("/archives/"));
   }
 
+  // Jira Cloud sites live on <site>.atlassian.net; a self-hosted Jira is known by its /browse/KEY-1 path.
+  function isJiraUrl(url) {
+    const u = parseUrl(url);
+    if (!u) return false;
+    const host = u.hostname.toLowerCase();
+    return host.endsWith(".atlassian.net") || /^\/browse\/[A-Z][A-Z0-9_]+-\d+(?:\/|$)/i.test(u.pathname);
+  }
+
   function linkLabel(key, url, channelName) {
     const k = String(key || "").toLowerCase();
     const u = parseUrl(url);
@@ -1673,6 +1682,11 @@
       const lin = /^\/[^/]+\/issue\/([A-Z][A-Z0-9]+-\d+)/i.exec(path);
       if (lin) return "Linear " + lin[1];
       return k && !["source", "url"].includes(k) ? human(key) : "Linear";
+    }
+    if (isJiraUrl(url)) {
+      const jira = /^\/browse\/([A-Z][A-Z0-9_]+-\d+)/i.exec(path);
+      if (jira) return "Jira " + jira[1].toUpperCase();
+      return k && !["source", "url"].includes(k) ? human(key) : "Jira";
     }
     if (host === "solscan.io") {
       const sol = /^\/tx\/([A-Za-z0-9]+)/i.exec(path);
@@ -1761,17 +1775,20 @@
 
     // 3. Links created by effects (e.g. linear.create tickets, linear.comment, slack.reply)
     for (const e of (d && d.effects) || []) {
-      const res = e && e.result;
+      // the store keeps `{dry_run, result}`; the receipt the effect returned is the inner `result`
+      const outer = e && e.result;
+      const res = outer && typeof outer.result === "object" && outer.result ? outer.result : outer;
       if (!res || typeof res !== "object") continue;
       if (Array.isArray(res.created)) {
         for (const c of res.created) {
           if (c && isUrl(c.url)) {
             const tid = c.ticket || c.ref || "";
-            pushUrl((tid || "ticket").toLowerCase(), c.url, tid ? "Linear " + tid : "Linear ticket");
+            const tracker = isJiraUrl(c.url) ? "Jira" : "Linear";
+            pushUrl((tid || "ticket").toLowerCase(), c.url, tid ? tracker + " " + tid : tracker + " ticket");
           }
         }
       }
-      if (isUrl(res.comment)) pushUrl("comment", res.comment, "Linear comment");
+      if (isUrl(res.comment)) pushUrl("comment", res.comment, (isJiraUrl(res.comment) ? "Jira" : "Linear") + " comment");
       if (isUrl(res.permalink)) pushUrl("slack_reply", res.permalink, "Slack reply");
     }
 
@@ -2927,6 +2944,8 @@
       case "tick": return ["Minute tick", ""];
       case "linear.ticket.changed": return ["Linear ticket " + (b.ticket || "") + " changed", [b.was, b.state].filter(Boolean).join(" → ")];
       case "linear.mention": return ["Mention in Linear " + (b.ticket || ""), clip(b.text_excerpt, 200)];
+      case "jira.issue.changed": return ["Jira issue " + (b.ticket || "") + " changed", [b.was, b.state].filter(Boolean).join(" → ")];
+      case "jira.mention": return ["Mention in Jira " + (b.ticket || ""), clip(b.text_excerpt, 200)];
       case "github.pr.changed": {
         const checks = prCheckWords(b.checks);
         return ["PR changed", [b.state, b.draft ? "draft" : "", checks ? "checks " + checks : ""].filter(Boolean).join(", ")];
@@ -2947,7 +2966,7 @@
   }
 
   const EV_TONE = [[/^you\./, "you"], [/^question\./, "needs"], [/^effect\./, "run"], [/failed|lost|closed$/, "bad"],
-                   [/^manager|^agent/, "mgr"], [/^(linear|github|slack)\./, "out"]];
+                   [/^manager|^agent/, "mgr"], [/^(linear|jira|github|slack)\./, "out"]];
   const evTone = (t) => (EV_TONE.find(([re]) => re.test(t)) || [0, "off"])[1];
 
   function eventItem(ev, opts) {
