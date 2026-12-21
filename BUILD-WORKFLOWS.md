@@ -353,24 +353,29 @@ class MyEffect:
 A trigger that watches tickets should send the event kinds the core already folds into goal facts:
 `linear.ticket.changed` or `jira.issue.changed`, with `{ticket, url, state, was, state_type, ...}`.
 Every open goal whose `links` hold that ticket key (or, for Jira, its URL) then gets the body merged
-into `facts[<link name>]`, and its `wait` steps see the event. For example, a Jira trigger:
+into `facts[<link name>]`, and its `wait` steps see the event.
 
-```python
-class JiraTrigger:
-    def __init__(self, config: dict):
-        self.config = config            # e.g. {"site": "https://<site>.atlassian.net", "keychain": "my-jira"}
+For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch it on:
 
-    def poll(self, cursor, ctx):
-        events = []
-        # ask Jira (REST /rest/api/3/search/jql) for the issues linked by ctx.state.active_goals()
-        # updated since the cursor, then for each issue:
-        #   events.append({"type": "jira.issue.changed", "key": f"jira:{key}:{updated}",
-        #                  "body": {"ticket": key, "url": f"{site}/browse/{key}", "state": status,
-        #                           "was": old_status, "state_type": "started"}})
-        return events, cursor
-```
+1. Create an API token for the Atlassian account Roci should act as, and store it in the Keychain
+   yourself (it asks for the token): `security add-generic-password -s roci-jira -a roci -w`.
+   Without a Keychain, set the env variable `ROCI_JIRA`.
+2. In `instance/<name>.toml`, add the pack to `[packs] paths` and say where Jira is:
 
-The token comes from the Keychain or env at run time, never from the pack's files.
+   ```toml
+   [packs]
+   paths = ["../core/packs/core", "../core/packs/jira", "../packs/my-pack"]
+
+   [pack.jira]
+   site  = "https://<site>.atlassian.net"
+   email = "<account email>"
+   ```
+3. Give goals a link to their issue, `links = {"ticket": "ABC-12"}`: an issue key that is only in
+   `inputs` or in the goal's words is not watched.
+4. In your workflows, use the effects `jira.create` and `jira.comment` (both wait for a tap). They
+   are dry runs until you add them to `[effects] live`.
+
+Payloads, the event body and the other config keys: `README-dev.md`, "The Jira pack".
 
 ---
 

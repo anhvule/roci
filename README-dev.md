@@ -527,8 +527,32 @@ use the same body, so hooks that read `facts.<link name>` work with either:
   `{comment: <url>}`, whatever the tracker; the board names each link by its host (Jira for
   `*.atlassian.net` or a `/browse/KEY-1` path, else Linear). Telegram labels both
   `/issue/KEY-1` and `/browse/KEY-1` URLs as `KEY-1`.
-- The core has no Jira client and no Jira config key: the site URL, the account and the API token
-  (Keychain or env) belong to the pack that holds the adapter.
+- The `roci` package has no tracker client and no tracker config key: the site URL, the account and
+  the API token (Keychain or env) belong to the pack that holds the adapter.
+
+## The Jira pack (`packs/jira`)
+
+Jira Cloud over REST v3, one file: `adapters/jira.py`. An instance opts in by listing the folder in
+`[packs] paths`; its `[pack.jira]` overrides the pack's `[config]` (every key is explained there).
+Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atlassian Documents.
+
+- `JiraTrigger` (60 s): one `issue/bulkfetch` per 100 issues linked by active goals, none when no goal
+  links one. It sends `jira.issue.changed` when the body changed (a comment alone does not) and when
+  a goal newly links an issue. The event key holds the issue, `updated`, a hash of the body, a change
+  count and the goal ids, so a lost cursor repeats nothing for an issue seen once.
+- Besides the shared fields the body has `blockers: [{ticket, state, state_type}]`, so a gate sees a
+  blocker finish without a goal of its own. Every field is always sent: facts merge key by key. A
+  done issue whose status or resolution is in `canceled` is `canceled`, not `completed`.
+- An issue the account cannot see is left out by Jira without an error, so it gives no event. An
+  issue moved to another project is asked for alone and keeps the key the goal links.
+- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?}]}` (or
+  one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text}`
+  -> `{comment: url}`. Text is sent as plain paragraphs, markdown unconverted. A `blocked_by` in a
+  ticket is not turned into a Jira link. A bad payload shows on the card as broken.
+- A write is retried only on 429 or when no connection was made. After a timeout or a 5xx it fails with
+  "check Jira"; when some tickets of one effect were created, the error names them and nothing is
+  sent again.
+- Tests: `tests/jira/` (a fake Jira behind `Ctx`'s opener; no network).
 
 ## The board (T6: `roci.board`)
 

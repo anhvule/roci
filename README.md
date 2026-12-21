@@ -14,6 +14,7 @@ roci/              the package (engine, store, runner, board, telegram, cli)
 bin/roci           the CLI;  bin/start.sh · stop.sh · restart.sh · roci_env.py · name_space.py
 packs/core         built-in: daily brief, notify, smoke
 packs/news-digest  built-in, off by default
+packs/jira         built-in, opt-in: watches linked Jira issues, creates issues and comments
 tests/             python3 -m unittest discover -s tests -t .
 BUILD-WORKFLOWS.md guide for setting up an instance and authoring packs/workflows
 ```

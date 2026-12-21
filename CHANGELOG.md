@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-22 — New opt-in pack `packs/jira` (Jira Cloud): a trigger that sends `jira.issue.changed` for the issues active goals link to, and the effects `jira.create` and `jira.comment` (both `tap`, dry runs until in `[effects] live`). Nothing changes for an instance that does not list it in `[packs] paths`. Setup: `BUILD-WORKFLOWS.md`, "Ticket tracker events". An instance whose own pack already declares one of these effect kinds must not load both.
+
 - 2026-12-21 — Jira events: the fold now merges `jira.issue.changed {ticket, url, state, ...}` into the facts of goals linked by the issue key or URL, like `linear.ticket.changed` (`store/fold.py`). The board lists `jira.issue.changed` and `jira.mention` under Outside and names Jira links (`*.atlassian.net`, `/browse/KEY-1`) and Jira tickets and comments created by effects; Telegram labels `/browse/KEY-1` links as `KEY-1`. The core holds no Jira client: a pack's trigger and effects send these events (`README-dev.md`, "Ticket trackers"). Also fixed: the goal page now shows links that effects created (tickets, comments, Slack replies); it used to read them from the wrong level of the stored result.
 
 - 2026-12-11 — `roci restart` now works without `hc` for an instance run straight in tmux: it respawns the panes started as `roci serve|runner --config <file>` (`bin/restart_tmux.py`). Before, it failed with `No such file or directory: 'hc'`. With `hc` nothing changes.

@@ -1,0 +1,38 @@
+# Jira Cloud: a trigger that watches the issues your goals link to, and two effects other packs'
+# workflows can use (`jira.create`, `jira.comment`). No workflows or workers of its own.
+# Loaded only by an instance that lists this folder in `[packs] paths`. Set `site`, `email` and
+# the token there, under `[pack.jira]` (see README-dev.md, "The Jira pack").
+name = "jira"
+title = "Jira"
+description = "Watches the Jira issues your goals link to, and creates issues and comments when you approve."
+version = "0.1.0"
+
+[config]
+site = ""                     # https://<site>.atlassian.net
+email = ""                    # the Atlassian account the API token belongs to
+keychain = "roci-jira"        # Keychain service of the API token; else env ROCI_JIRA
+api = ""                      # only for a scoped token: https://api.atlassian.com/ex/jira/<cloudId>
+projects = []                 # watch only these project keys; empty = every key-shaped link
+project = ""                  # jira.create: the project of a ticket that names none
+issue_type = "Task"           # jira.create: the type of a ticket that names none
+blocked_by = ["is blocked by"]                                  # link wording that means "blocked"
+canceled = ["Canceled", "Cancelled", "Won't Do", "Won't Fix", "Duplicate", "Declined"]   # status or resolution
+
+[effect_titles]
+"jira.create" = "new Jira issues"
+"jira.comment" = "a Jira comment"
+
+[[trigger]]
+name = "jira"
+class = "adapters.jira.JiraTrigger"
+interval_s = 60
+
+[[effect]]
+kind = "jira.create"
+class = "adapters.jira.JiraCreate"
+policy = "tap"
+
+[[effect]]
+kind = "jira.comment"
+class = "adapters.jira.JiraComment"
+policy = "tap"
