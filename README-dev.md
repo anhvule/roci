@@ -552,7 +552,22 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
 - A write is retried only on 429 or when no connection was made. After a timeout or a 5xx it fails with
   "check Jira"; when some tickets of one effect were created, the error names them and nothing is
   sent again.
-- Tests: `tests/jira/` (a fake Jira behind `Ctx`'s opener; no network).
+- `JiraMentions` (120 s, does nothing until `[pack.jira] mentions = true`): Jira documents no way to
+  search for a mention, so it lists the issues updated since its last good poll (JQL `updated >= -Nm`,
+  within `projects` when set, 10 minutes of overlap for the search index), reads the newest 100
+  comments of each one that changed, and sends `jira.mention {ticket, url, comment, title, author,
+  text_excerpt}` for a comment whose mention nodes hold the account id. That is the token's account
+  (`myself`), or `mention_of`. It starts from the moment it is switched on; your own comments never
+  count. On a busy site set `projects`: over 2000 changed issues in one poll is an error.
+- `jira.mention` → `[[on_event]]` row `mention` → goal kind `jira-mention`: the worker `jira-reader`
+  drafts a reply, `jira.comment` waits for a tap. The goal links the issue, so it gets its facts too.
+- `jira-reader` is one headless Claude turn with only `roci result` and three read tools of the
+  Atlassian MCP server (`https://mcp.atlassian.com/v2/mcp`), given inline with `--strict-mcp-config`.
+  It uses the MCP login of the machine the runner is on, not the API token. Another worker reads
+  Jira the same way: copy its `--mcp-config=…` argument and add the read tools to `--allowedTools`.
+  Keep writes in the effects, where they wait for a tap. Claude only: codex and agy take other flags.
+- Tests: `tests/jira/` (a fake Jira behind `Ctx`'s opener; no network) and `roci test packs/jira
+  --with packs/core`.
 
 ## The board (T6: `roci.board`)
 

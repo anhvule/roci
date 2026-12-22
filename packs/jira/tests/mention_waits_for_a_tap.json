@@ -1,0 +1,68 @@
+{
+  "workflow": "jira-mention",
+  "goal": {
+    "title": "Sam mentioned you in ABC-7",
+    "inputs": {
+      "ticket": "ABC-7",
+      "url": "https://acme.atlassian.net/browse/ABC-7?focusedCommentId=10",
+      "title": "Fix login",
+      "author": "Sam",
+      "text": "@Owner is this in the next release?",
+      "rules": []
+    },
+    "links": {
+      "ticket": "ABC-7",
+      "subject": "jira:ABC-7"
+    }
+  },
+  "events": [
+    {
+      "type": "job.leased",
+      "job": "J-1",
+      "body": {
+        "runner": "r1",
+        "until": "2026-01-01T00:01:30Z"
+      }
+    },
+    {
+      "type": "job.started",
+      "job": "J-1",
+      "body": {
+        "session": "S-1"
+      }
+    },
+    {
+      "type": "job.result",
+      "job": "J-1",
+      "body": {
+        "verdict": "ok",
+        "summary": "Yes, it ships on Friday."
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "key": "G-1:read:job:1",
+      "worker": "jira-reader"
+    },
+    {
+      "type": "Advance",
+      "key": "G-1:read:goto:1",
+      "to": "reply"
+    },
+    {
+      "type": "RequestEffect",
+      "key": "G-1:reply:effect:1",
+      "kind": "jira.comment",
+      "payload": {
+        "ticket": "ABC-7",
+        "text": "Yes, it ships on Friday."
+      }
+    }
+  ],
+  "expect_goal": {
+    "state": "waiting_you",
+    "step": "reply"
+  }
+}

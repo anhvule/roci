@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-22 — `packs/jira` can answer mentions: with `[pack.jira] mentions = true`, a Jira comment that mentions you starts a `jira-mention` goal whose reader (read-only Jira tools through Atlassian's MCP server) drafts a reply, and `jira.comment` waits for your tap. Off by default; needs `claude mcp login atlassian` on the runner's machine (`BUILD-WORKFLOWS.md`, "Ticket tracker events").
+
 - 2026-12-22 — New opt-in pack `packs/jira` (Jira Cloud): a trigger that sends `jira.issue.changed` for the issues active goals link to, and the effects `jira.create` and `jira.comment` (both `tap`, dry runs until in `[effects] live`). Nothing changes for an instance that does not list it in `[packs] paths`. Setup: `BUILD-WORKFLOWS.md`, "Ticket tracker events". An instance whose own pack already declares one of these effect kinds must not load both.
 
 - 2026-12-21 — Jira events: the fold now merges `jira.issue.changed {ticket, url, state, ...}` into the facts of goals linked by the issue key or URL, like `linear.ticket.changed` (`store/fold.py`). The board lists `jira.issue.changed` and `jira.mention` under Outside and names Jira links (`*.atlassian.net`, `/browse/KEY-1`) and Jira tickets and comments created by effects; Telegram labels `/browse/KEY-1` links as `KEY-1`. The core holds no Jira client: a pack's trigger and effects send these events (`README-dev.md`, "Ticket trackers"). Also fixed: the goal page now shows links that effects created (tickets, comments, Slack replies); it used to read them from the wrong level of the stored result.

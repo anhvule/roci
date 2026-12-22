@@ -1,7 +1,8 @@
-"""Jira Cloud over its REST API v3: one trigger, two effects. Config keys: `pack.toml`.
+"""Jira Cloud over its REST API v3: two triggers, two effects. Config keys: `pack.toml`.
 
 `JiraTrigger` asks for the issues that active goals link to (by key or browse URL) and sends
 `jira.issue.changed` when what a goal can see of one changed, or when a goal newly links it.
+`JiraMentions` (off until `mentions = true`) sends `jira.mention` for each comment that mentions you.
 `jira.create` and `jira.comment` send again only after an error known to come before Jira did
 anything: a repeat after a timeout could create the same issue twice.
 """
@@ -9,9 +10,11 @@ anything: a repeat after a timeout could create the same issue twice.
 import base64
 import hashlib
 import json
+import math
 import re
 import socket
 import urllib.error
+from datetime import datetime
 
 from roci.runtime.effects import EffectError
 
@@ -50,8 +53,8 @@ def _why(resp) -> str:
     return "; ".join(parts)[:500] or hint or "no details"
 
 
-def call(ctx, path, body):
-    """One POST to the REST API. Returns the decoded reply; JiraError for an error status."""
+def call(ctx, path, body=None):
+    """One call to the REST API: a POST with a body, else a GET. Returns the decoded reply; JiraError for an error status."""
     cfg = ctx.pack_config
     base = str(cfg.get("api") or "").rstrip("/") or site_of(cfg)
     if not base.startswith("https://"):
@@ -63,7 +66,7 @@ def call(ctx, path, body):
     if not token:
         raise JiraError(f"no API token: add Keychain item {name!r}")
     auth = base64.b64encode(f"{email}:{token}".encode()).decode()
-    resp = ctx.http("POST", f"{base}/rest/api/3/{path}", json=body,
+    resp = ctx.http("GET" if body is None else "POST", f"{base}/rest/api/3/{path}", json=body,
                     headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
     if not resp.ok:
         raise JiraError(f"Jira answered {resp.status}: {_why(resp)}", resp.status)
@@ -166,6 +169,82 @@ class JiraTrigger:
             events.append({"type": "jira.issue.changed", "body": body,
                            "key": f"jira:{key}:{updated}:{fp}:{n}:{'+'.join(goals)}"})
         return events, json.dumps(new, sort_keys=True)
+
+
+# --- mentions -----------------------------------------------------------------------
+
+def read_adf(node) -> tuple:
+    """`(plain text, {mentioned account ids})` of an Atlassian Document. Pure."""
+    if not isinstance(node, dict):
+        return "", set()
+    kind, attrs = node.get("type"), node.get("attrs") or {}
+    if kind == "text":
+        return str(node.get("text") or ""), set()
+    if kind == "mention":
+        return str(attrs.get("text") or "@someone"), {attrs.get("id")}
+    if kind == "hardBreak":
+        return "\n", set()
+    parts = [read_adf(n) for n in node.get("content") or []]
+    ids = set().union(*(i for _, i in parts))
+    return "".join(t for t, _ in parts) + ("\n" if kind in ("paragraph", "heading", "codeBlock") else ""), ids
+
+
+class JiraMentions:
+    """Cursor: `{email, me, floor, since, seen}`. It starts from now, so an old mention starts nothing.
+
+    Jira does not document how to search for a mention, so this lists the issues updated since the
+    last poll and looks for the account id in their newest comments. The comment id is the event
+    key, so the overlap (the search index lags) repeats nothing."""
+
+    name = "jira-mentions"
+    OVERLAP_MIN = 10
+    MAX_PAGES = 20
+
+    def poll(self, cursor, ctx):
+        cfg = ctx.pack_config
+        if cfg.get("mentions") is not True:
+            return [], ""                   # forget the cursor (None would keep it): on again, start from then
+        site, now = site_of(cfg), ctx.now
+        c = json.loads(cursor) if cursor else {"floor": now, "since": now, "seen": {}}
+        if c.get("email") != cfg.get("email") or not c.get("me"):
+            c.update(email=cfg.get("email"), me=(call(ctx, "myself") or {}).get("accountId"))
+        me = cfg.get("mention_of") or c["me"]
+        if not me:
+            raise JiraError("Jira did not say which account the token belongs to")
+        events, seen, floor = [], {}, datetime.fromisoformat(c["floor"])
+        for issue in self._updated(ctx, cfg, c["since"], now):
+            key, f = issue["key"], issue.get("fields") or {}
+            seen[key] = f.get("updated")
+            if c["seen"].get(key) == seen[key]:
+                continue
+            page = call(ctx, f"issue/{key}/comment?orderBy=-created&maxResults=100") or {}
+            for m in page.get("comments") or []:
+                text, ids = read_adf(m.get("body"))
+                author = m.get("author") or {}
+                if me not in ids or author.get("accountId") == me or datetime.fromisoformat(m["created"]) < floor:
+                    continue
+                events.append({"type": "jira.mention", "key": f"jira:mention:{m['id']}", "body": {
+                    "ticket": key, "url": f"{site}/browse/{key}?focusedCommentId={m['id']}", "comment": m["id"],
+                    "title": f.get("summary"), "author": author.get("displayName") or "Someone",
+                    "text_excerpt": text.strip()[:2000]}})
+        return events, json.dumps({**c, "since": now, "seen": seen}, sort_keys=True)
+
+    def _updated(self, ctx, cfg, since, now) -> list:
+        gone = (datetime.fromisoformat(now) - datetime.fromisoformat(since)).total_seconds()
+        jql = f"updated >= -{math.ceil(max(gone, 0) / 60) + self.OVERLAP_MIN}m"
+        projects = cfg.get("projects") or []
+        if projects:
+            if not all(PROJECT.fullmatch(str(p)) for p in projects):
+                raise JiraError("`projects` in [pack.jira] must be Jira project keys")
+            jql += " AND project in (" + ", ".join(f'"{p}"' for p in projects) + ")"
+        body, out = {"jql": jql + " ORDER BY updated ASC", "fields": ["summary", "updated"], "maxResults": 100}, []
+        for _ in range(self.MAX_PAGES):
+            reply = call(ctx, "search/jql", body) or {}
+            out += reply.get("issues") or []
+            if not reply.get("nextPageToken"):
+                return out
+            body = {**body, "nextPageToken": reply["nextPageToken"]}
+        raise JiraError(f"more than {len(out)} issues changed since the last poll: set `projects` in [pack.jira]")
 
 
 # --- effects ------------------------------------------------------------------------

@@ -190,7 +190,8 @@ class TriggerTest(JiraCase):
         self.goal(ticket="ABC-1")
         self.jira.issues["ABC-1"] = issue("ABC-1")
         self.poll()
-        self.store.cursor_set("trigger:jira:jira", None)
+        self.store.cursor_set("trigger:jira:jira", "")
+        self.assertEqual(self.cursor()["value"], "")
         self.assertEqual(self.poll(), [])
 
     def test_unknown_issue_is_skipped_and_a_hidden_one_is_compared_on_return(self):

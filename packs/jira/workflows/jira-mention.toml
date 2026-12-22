@@ -1,0 +1,27 @@
+# jira.mention -> one read-only headless job drafts a reply -> jira.comment, which waits for a tap.
+name = "jira-mention"
+title = "Jira mention"
+description = "Someone mentioned you in a Jira comment: drafts a reply and asks you before posting it."
+starts = "A Jira comment that mentions you (off until `mentions = true`)."
+handles = ["jira-mention"]
+start = "read"
+manager = false
+
+[step.read]
+type = "job"
+note = "Reads the issue, without being able to change it, and drafts a reply."
+worker = "jira-reader"
+inputs = { ticket = "{goal.inputs.ticket}", url = "{goal.inputs.url}", author = "{goal.inputs.author}", text = "{goal.inputs.text}", rules = "{goal.inputs.rules}" }
+on.ok = "reply"
+on.partial = "end.done"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+[step.reply]
+type = "effect"
+note = "Posts the reply on the issue once you approve it."
+effect = "jira.comment"
+payload = { ticket = "{goal.inputs.ticket}", text = "{result.read.summary}" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.parked"

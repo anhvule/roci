@@ -375,6 +375,19 @@ For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch
 4. In your workflows, use the effects `jira.create` and `jira.comment` (both wait for a tap). They
    are dry runs until you add them to `[effects] live`.
 
+To have mentions answered too, set `mentions = true` under `[pack.jira]`: a comment that mentions you
+starts a goal that drafts a reply and asks you before posting it (posting needs `jira.comment` in
+`[effects] live`). The draft is written by a Claude session that reads Jira through Atlassian's MCP
+server. Sign in once on the runner's machine (it opens a browser):
+
+```sh
+claude mcp add --scope user --transport http atlassian https://mcp.atlassian.com/v2/mcp
+claude mcp login atlassian
+```
+
+The first command also offers that server to your own Claude sessions. If the login ends, the goal is
+parked with the reason and nothing is posted.
+
 Payloads, the event body and the other config keys: `README-dev.md`, "The Jira pack".
 
 ---

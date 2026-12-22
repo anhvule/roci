@@ -1,11 +1,13 @@
 # Jira Cloud: a trigger that watches the issues your goals link to, and two effects other packs'
-# workflows can use (`jira.create`, `jira.comment`). No workflows or workers of its own.
+# workflows can use (`jira.create`, `jira.comment`). With `mentions = true`, a comment that mentions
+# you starts a goal: a reader with read-only Jira tools drafts a reply, which waits for your tap.
 # Loaded only by an instance that lists this folder in `[packs] paths`. Set `site`, `email` and
 # the token there, under `[pack.jira]` (see README-dev.md, "The Jira pack").
 name = "jira"
 title = "Jira"
-description = "Watches the Jira issues your goals link to, and creates issues and comments when you approve."
-version = "0.1.0"
+description = "Watches the Jira issues your goals link to, drafts replies to mentions, and creates issues and comments when you approve."
+version = "0.2.0"
+space = "shared"
 
 [config]
 site = ""                     # https://<site>.atlassian.net
@@ -18,6 +20,9 @@ issue_type = "Task"           # jira.create: the type of a ticket that names non
 blocked_by = ["is blocked by"]                                  # link wording that means "blocked"
 canceled = ["Canceled", "Cancelled", "Won't Do", "Won't Fix", "Duplicate", "Declined"]   # status or resolution
 
+mentions = false              # true: a comment that mentions you starts a goal that drafts a reply
+mention_of = ""               # the account id to look for, when the token belongs to a bot; empty = its owner
+
 [effect_titles]
 "jira.create" = "new Jira issues"
 "jira.comment" = "a Jira comment"
@@ -26,6 +31,23 @@ canceled = ["Canceled", "Cancelled", "Won't Do", "Won't Fix", "Duplicate", "Decl
 name = "jira"
 class = "adapters.jira.JiraTrigger"
 interval_s = 60
+
+[[trigger]]
+name = "jira-mentions"
+class = "adapters.jira.JiraMentions"
+interval_s = 120
+
+[[on_event]]
+name = "mention"
+type = "jira.mention"
+goal_kind = "jira-mention"
+title = "{body.author} mentioned you in {body.ticket}"
+subject = "jira:{body.ticket}"
+links = { ticket = "{body.ticket}" }
+inputs = { ticket = "{body.ticket}", url = "{body.url}", title = "{body.title}", author = "{body.author}", text = "{body.text_excerpt}" }
+blocked_by = "own"            # a build goal on the same issue does not hold a mention back
+while_open = "defer"
+with_rules = true
 
 [[effect]]
 kind = "jira.create"
