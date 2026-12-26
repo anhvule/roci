@@ -8,7 +8,7 @@ Diagnose before changing the test. If the board briefly treats cached data as li
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The pull request states the cause of the failure and how it was confirmed
 - [ ] If the board showed cached data as live, the board is fixed and a test covers it
