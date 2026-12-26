@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The tmux tests skip without it.
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
+      # The runner image ships Chrome. The browser tests skip when they find none, so a missing
+      # Chrome must fail here instead of passing with those tests skipped.
+      - name: Check that the browser tests will find Chrome
+        run: |
+          python3 -c "from tests.board._cdp import find_chrome; import sys; sys.exit(None if find_chrome() else 'no Chrome found: the board browser tests would skip')"
+          google-chrome --version
+
+      - name: Run the test suite
+        run: python3 -m unittest discover -s tests -t .
