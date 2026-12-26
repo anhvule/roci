@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] A push to a branch shows a check that is green when the suite passes and red when it fails
-- [ ] The suite runs on both Python 3.11 and Python 3.13
-- [ ] The board's browser tests report as run, not skipped
-- [ ] Nothing is added that the package imports at run time; the runtime stays standard library only
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] A push to a branch shows a check that is green when the suite passes and red when it fails
+- [x] The suite runs on both Python 3.11 and Python 3.13
+- [x] The board's browser tests report as run, not skipped
+- [x] Nothing is added that the package imports at run time; the runtime stays standard library only
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
