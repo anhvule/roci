@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A push to a branch shows a check that is green when the suite passes and red when it fails
 - [ ] The suite runs on both Python 3.11 and Python 3.13
