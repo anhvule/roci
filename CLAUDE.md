@@ -53,3 +53,17 @@ and those steps done for every home in the same session.
 - Never restart an instance unless the owner asks; each restarts itself at an idle moment
   (`roci restart`).
 - Secrets never enter this repo: tokens come from the Keychain or env at run time.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as markdown files under `.scratch/<feature>/` in this repo. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles, recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
