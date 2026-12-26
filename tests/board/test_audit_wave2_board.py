@@ -166,12 +166,14 @@ class AuditWave2Board(_InBrowser):
         self.assertIn(jid, screen_text)
 
         # Clicking Send y posts to /v1/jobs/{id}/keys and shows brief inline feedback.
-        self.page.eval(f"document.querySelector({json.dumps(qcard + ' [data-send-key=\"y\"]')}).click(); 1")
+        send_y = json.dumps(qcard + ' [data-send-key="y"]')
+        self.page.eval(f"document.querySelector({send_y}).click(); 1")
         self.page.wait_for(
             f"document.querySelector({json.dumps(qcard + ' [data-key-fb]')}).textContent.includes('Sent y')",
             timeout=5,
         )
-        self.page.eval(f"document.querySelector({json.dumps(qcard + ' [data-send-key=\"esc\"]')}).click(); 1")
+        send_esc = json.dumps(qcard + ' [data-send-key="esc"]')
+        self.page.eval(f"document.querySelector({send_esc}).click(); 1")
         self.page.wait_for(
             f"document.querySelector({json.dumps(qcard + ' [data-key-fb]')}).textContent.includes('Sent Esc')",
             timeout=5,
