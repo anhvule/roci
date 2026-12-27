@@ -8,7 +8,7 @@ Sleeping sessions already have their own runner test file. It should pass withou
 
 **Blocked by:** 08 (Lease logic moved out of the API class)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Sleep handling lives in its own class in the runner package, held by the runner
 - [ ] The existing sleeping-session runner tests pass unchanged
