@@ -8,7 +8,8 @@
   final-goal heal pass (clears stale paused/held keys, withdraws open questions and cancels leftover
   active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
-  jobs and their events never reach `evaluate`.
+  jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
+  messages may not have arrived (`engine.talk.tell_unsure`).
   No threads; the runtime loop (T4) calls `step` on a wake-up or every 30 s.
 - `goal_created_event(...)` builds a `goal.created` event the way the engine would (workflow,
   start step, space); the API, the CLI and agents use it to start goals.
@@ -327,6 +328,18 @@ class Core:
             self.store.kv_set("core:error:rehome", f"{type(e).__name__}: {e}"[:1000])
             return []
 
+    def tell_unsure(self, events, now: str) -> list:
+        """The owner hears of each message a talk job could not confirm (`engine.talk.tell_unsure`).
+        Never stops the step."""
+        try:
+            return talk_apply.tell_unsure(self.store, self.registry, events, now)
+        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
+            if self.strict:
+                raise
+            _log.exception("telling the owner about unsure input failed")
+            self.store.kv_set("core:error:unsure", f"{type(e).__name__}: {e}"[:1000])
+            return []
+
     def keep(self, now: str) -> list:
         """Every unfinished goal keeps its agent session open (`engine.talk.keep`). Never stops
         the step."""
@@ -386,6 +399,7 @@ class Core:
                 if not events:
                     break
                 rep.events += len(events)
+                self.tell_unsure(events, now)
                 per_goal: dict = {}
                 for ev in events:
                     for g in self.store.touched_goals(ev):

@@ -38,7 +38,7 @@ from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import SessionSleeper
 from .sweep import sweep
-from .talking import TalkJobs
+from .talking import TalkJobs, unsure_inputs
 
 BLOCKED_SCREEN_MAX = 1500
 WAKE_MIN_S = 2.0            # at most one terminal-change tick per this many seconds
@@ -269,7 +269,8 @@ class Runner:
             lost=lambda *a, **kw: self._lost(*a, **kw), delivered=lambda jid: self._talk_delivered(jid),
             pending=lambda job: self._pending(job), may_type=lambda *a: self._may_type(*a),
             type_input=lambda *a: self._type_input(*a), session_usage=lambda *a: self._session_usage(*a),
-            workdir_ok=lambda s: self._workdir_ok(s), do=lambda *a: self._do(*a))
+            workdir_ok=lambda s: self._workdir_ok(s), do=lambda *a: self._do(*a),
+            unsure=lambda job: self._talk_unsure(job))
         self.now = clock()
 
     # --- plumbing ----------------------------------------------------------------
@@ -2619,6 +2620,10 @@ class Runner:
     def _watching_stop(self, jid: str) -> None:
         self._finished.discard(jid)
         self._finished_inbox.discard(jid)
+
+    def _talk_unsure(self, job) -> tuple:
+        """What of a talk job's words may not have arrived (`talking.unsure_inputs`)."""
+        return unsure_inputs(self.client.events(goal=job["goal"], all_pages=True), job["id"])
 
     def _talk_delivered(self, jid: str) -> None:
         """A talk job that ended: no longer held, its session watched like any finished job's."""

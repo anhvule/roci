@@ -9,6 +9,7 @@ and resuming the terminal and typing into it stay with the runner.
 from __future__ import annotations
 
 import os
+import re
 
 from .. import ids
 from ..backends.base import BackendError
@@ -18,6 +19,7 @@ TALK_DELIVERED = "talk turn delivered"
 TALK_SILENT_S = 600             # a talk agent that reports no status this long is lost
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
+_NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
 
 
 def _hc_reported(info) -> bool:
@@ -30,18 +32,66 @@ def _hc_reported(info) -> bool:
     return bool(st.get("state") if isinstance(st, dict) else st)
 
 
+def unsure_inputs(events, jid: str) -> tuple:
+    """`(unsure, typed, since)` of talk job `jid`, from its goal's events in order: the seqs of the
+    inputs that may not have reached the agent (typing them failed, the `:unsure` note), how many
+    inputs were typed or tried, and when the last one failed while it is the last one, else None.
+
+    An unsure input counts as arrived once the agent is seen busy or on a later turn. That says
+    something about it only while nothing else could be the cause: no input typed before it is still
+    unanswered, none was typed after it, and its terminal was not started again. Read from the stored
+    events, so a runner restart loses nothing. Pure."""
+    mine = [e for e in events if e.get("job") == jid and not (e.get("body") or {}).get("_rejected")]
+    noted: dict = {"unsure": {}, "again": {}}
+    for e in mine:
+        m = _NOTED.fullmatch(str(e.get("key") or ""))
+        if m:
+            noted[m[2]][int(m[1])] = e.get("ts")
+    unsure, typed = [], 0
+    last, alone = None, False       # the last input while it is unsure; whether a sign is about it
+    waits, turn = False, 0          # an input is not answered yet; the turn it was typed on
+    for e in mine:
+        t, b = e.get("type"), e.get("body") or {}
+        if t == "session.input.sent":
+            seq = b.get("input_seq")
+            if seq in noted["again"]:
+                continue            # refused by the status check: queued again under a new seq
+            typed += 1
+            last, alone = (seq, not waits) if seq in noted["unsure"] else (None, False)
+            if last is not None:
+                unsure.append(seq)
+            waits, turn = True, int(b.get("turn") or 0)
+        elif t in ("session.started", "session.resumed"):
+            waits, alone = False, False
+        elif t == "session.status" and waits:
+            if b.get("status") in ("working", "blocked") or \
+                    (b.get("status") != "gone" and int(b.get("turn") or 0) > turn):
+                waits = False
+                if last is not None and alone:
+                    unsure.remove(last)
+                    last = None
+    return unsure, typed, noted["unsure"][last] if last is not None else None
+
+
+def _unsure_text(n: int, typed: int) -> str:
+    if typed == 1:
+        return "The message may not have reached the agent; it was not typed again"
+    return f"{n} of {typed} messages may not have reached the agent; not typed again"
+
+
 class TalkJobs:
     """The talk jobs of one machine.
 
     Every argument is a function that asks the runner when it is called. The first eight return what
     the runner has at that moment (`mem` and `usage_reported` are its own dict and set, which this class
     writes to); the others call the runner's method of the same name, which its other code uses too
-    (`delivered` is `Runner._talk_delivered`)."""
+    (`delivered` is `Runner._talk_delivered`, `unsure` is `Runner._talk_unsure`; without it no input
+    counts as unsure)."""
 
     def __init__(self, *, now, mem, usage_reported, max_resumes, error_wait_s, resume_wait_s,
                  talk_error_wait_s, one_shot_backends, emit, log, adapter, agent_def, heartbeat,
                  start_session, lost, delivered, pending, may_type, type_input, session_usage,
-                 workdir_ok, do):
+                 workdir_ok, do, unsure=None):
         self._now, self._mem, self._get_usage_reported = now, mem, usage_reported
         self._max_resumes, self._error_wait_s = max_resumes, error_wait_s
         self._resume_wait_s, self._talk_error_wait_s = resume_wait_s, talk_error_wait_s
@@ -51,9 +101,11 @@ class TalkJobs:
         self._lost, self._delivered, self._pending = lost, delivered, pending
         self._may_type, self._type_input, self._session_usage = may_type, type_input, session_usage
         self._workdir_ok, self._do = workdir_ok, do
+        self._unsure = unsure or (lambda job: ([], 0, None))
         self._talk_starts = 0               # talk starts this tick (TALK_STARTS_PER_TICK at most)
         self._talk_tick: str | None = None
         self._talk_fails: dict = {}         # (job, start | resume) -> failed tries (BackendError)
+        self._type_fails: dict = {}         # job -> the first tick after its last failed typing (None: next)
 
     @property
     def now(self) -> str:
@@ -205,11 +257,37 @@ class TalkJobs:
             return info.turn > mem.input_turn or mem.busy_seen
         return grace
 
+    def _end(self, job, s) -> bool:
+        """End a talk job that is over: `ok`, or `partial` with `unsure_inputs` when typing some of its
+        words failed and nothing showed that they arrived. False until the start grace has passed since
+        such a failure: the agent may still show that it got them. The wait counts from the first tick
+        after the failed typing, because that call itself can take longer than the grace."""
+        jid, att = job["id"], int(job.get("attempt") or 1)
+        unsure, typed, since = self._unsure(job)
+        if since and ids.seconds_between(self.now, self._type_fails.get(jid) or since) < self.resume_wait_s:
+            return False
+        self._type_fails.pop(jid, None)
+        rbody = {"verdict": "ok", "summary": TALK_DELIVERED}
+        if unsure:
+            rbody = {"verdict": "partial", "summary": _unsure_text(len(unsure), typed), "unsure_inputs": unsure}
+        usage = self._session_usage(job, s)
+        if usage:
+            rbody["usage"] = usage
+            self._usage_reported.add((jid, att))
+        self.emit("job.result", rbody, job=jid,
+                  key=f"{jid}:a{att}:talk:result")
+        self._delivered(jid)
+        self.log(f"{jid}: {rbody['summary'] if unsure else 'talk turn delivered'}; its session stays open")
+        return True
+
     def tend_talk(self, job, s, ref, info, backend, worker, mem) -> None:
         """A talk job: type the owner's queued words when the agent is at rest, end the job once
-        they are answered, recover a lost terminal (by id, with no first message). Never nudged,
-        never sent to the manager for being at rest, no adapter observe; blocked asks as ever."""
+        they are answered (`partial` when some may not have arrived), recover a lost terminal (by id,
+        with no first message). Never nudged, never sent to the manager for being at rest, no adapter
+        observe; blocked asks as ever."""
         jid, att = job["id"], int(job.get("attempt") or 1)
+        if jid in self._type_fails and self._type_fails[jid] is None:
+            self._type_fails[jid] = self.now
         if info.exists and info.alive and info.agent and info.status in ("working", "blocked", "error"):
             mem.busy_seen = True
         if info.exists and info.alive and _hc_reported(info):
@@ -225,18 +303,11 @@ class TalkJobs:
             if self._type_input(job, backend, ref, info, pending[0], s):
                 mem.input_turn, mem.busy_seen = info.turn, False
                 mem.typed_here += 1
+            else:
+                self._type_fails[jid] = None
             return
         if not pending and job["state"] == "running" and (info.labels or {}).get("roci.job") == jid \
-                and self._talk_ready(mem, info) and self._talk_over(mem, info):
-            rbody = {"verdict": "ok", "summary": TALK_DELIVERED}
-            usage = self._session_usage(job, s)
-            if usage:
-                rbody["usage"] = usage
-                self._usage_reported.add((jid, att))
-            self.emit("job.result", rbody, job=jid,
-                      key=f"{jid}:a{att}:talk:result")
-            self._delivered(jid)
-            self.log(f"{jid}: talk turn delivered; its session stays open")
+                and self._talk_ready(mem, info) and self._talk_over(mem, info) and self._end(job, s):
             return
         obs = recovery.Observation(exists=info.exists, alive=info.alive, agent=info.agent,
                                    status=info.status, turn=info.turn, address=info.address,

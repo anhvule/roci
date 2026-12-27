@@ -972,7 +972,8 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `session.input.withdrawn` (key `inbox:<seq>:rehome`) and `message(…, key rehome:<seq>, extra
   {rehomed_from: <seq>})`, so it applies once; after a reboot (sessions marked gone) his words still
   arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
-  `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words.
+  `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words. `tell_unsure`
+  does the same for words that may not have arrived (runner side, "Delivery").
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.
@@ -1012,7 +1013,13 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   this job's `roci.job` label (`_may_type` checks the label for every job now). End: `job.result
   {verdict: ok, summary: "talk turn delivered"}` once nothing is pending and the agent is at rest on a
   turn after the last typed input (or was busy since); with nothing typed (keep/open), at rest after
-  the start grace. Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
+  the start grace. Input whose typing failed with anything but `status_mismatch` is unsure and never
+  typed again: the job then waits the start grace again, from the first tick after the failure, and ends
+  `ok` only when the agent was seen busy or on a later turn with no other input to explain it. Else it
+  ends `{verdict: partial, summary, unsure_inputs: [<input seq>, …]}`, also when other input was answered.
+  `talking.unsure_inputs` (pure) reads all of this from the stored events (the `inbox:<seq>:unsure` note),
+  so a restart loses nothing. For each seq `engine.talk.tell_unsure` (in `Core.step`) sends one
+  `telegram.send` problem, key `inbox:<seq>:unsure:told`, quoting the words. Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
   `lost`), no adapter observe; blocked asks as ever. A lost terminal is resumed like a run job's, by
   id with no first message; a resume that fails (or fails to come back) ends it `lost`.
 - Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
