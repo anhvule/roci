@@ -6,7 +6,7 @@ Only test code changes. The store itself is not modified.
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The full suite passes when Python is told to raise resource warnings as errors
 - [ ] CI runs the suite with resource warnings raised as errors
