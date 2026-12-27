@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Every path named in the layout section exists in the repo
 - [ ] Every command in the section runs as written from the repo root of a fresh clone
