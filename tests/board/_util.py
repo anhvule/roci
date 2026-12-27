@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import socket
 import tempfile
 import threading
 import unittest
@@ -18,6 +19,32 @@ SAMPLE = os.path.join(TESTS, "fixtures", "pack_sample")
 OWNER = "tester"
 
 
+class CoreServer(ApiServer):
+    """An API server whose `stop()` looks like the core's process exiting: the connections
+    clients keep open are closed too. `ApiServer.stop()` alone closes only the listening socket,
+    and its handler threads go on answering a browser's kept-open connections."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self._accepted = []
+        accept = self.httpd.get_request
+
+        def get_request():
+            conn, addr = accept()
+            self._accepted.append(conn)
+            return conn, addr
+
+        self.httpd.get_request = get_request
+
+    def stop(self) -> None:
+        super().stop()          # nothing is accepted after this
+        for conn in self._accepted:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass            # already closed
+
+
 class BoardCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="roci-board-test-")
@@ -30,9 +57,9 @@ class BoardCase(unittest.TestCase):
         self.c = Client(self.srv.url)
 
     def start_server(self, port=0):
-        return ApiServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "results"), port=port,
-                         machine="test", owner_actor=OWNER, owner_name="Tester",
-                         on_append=self.step).start()
+        return CoreServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "results"), port=port,
+                          machine="test", owner_actor=OWNER, owner_name="Tester",
+                          on_append=self.step).start()
 
     def tearDown(self):
         try:

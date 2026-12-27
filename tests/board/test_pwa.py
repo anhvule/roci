@@ -130,6 +130,24 @@ class _Proxy(http.server.BaseHTTPRequestHandler):
         self._go("POST")
 
 
+class StoppedCore(BoardCase):
+    def test_a_stopped_core_does_not_answer_on_a_kept_open_connection(self):
+        # The offline tests below need this: a browser reuses its open connections, so a server
+        # that still answers on them looks live to the board.
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/v1/health")
+        r = conn.getresponse()
+        r.read()
+        self.assertEqual(r.status, 200)
+        self.assertIsNotNone(conn.sock, "the connection must still be open for this test to mean anything")
+        conn.auto_open = 0              # never reconnect: only the open connection may be used
+        self.srv.stop()
+        with self.assertRaises((ConnectionError, http.client.HTTPException)):
+            conn.request("GET", "/v1/health")
+            conn.getresponse()
+
+
 @unittest.skipUnless(CHROME, "no Chrome found (or ROCI_SKIP_BROWSER is set)")
 class AppInBrowser(BoardCase):
     @classmethod
@@ -256,10 +274,7 @@ class AppInBrowser(BoardCase):
 
     def go_offline_view(self, view):
         # A view never opened while connected says it has no saved copy, instead of failing.
-        # A stopped test server still answers on connections the browser keeps open, so wait
-        # until nothing answers before opening the view.
         self.page.wait_for("document.getElementById('conn').dataset.state === 'offline'", timeout=20)
-        self.page.wait_for("fetch('v1/health', {cache: 'no-store'}).then(() => false, () => true)", timeout=10)
         self.page.eval(f"location.hash = {json.dumps(view)}; 1")
         self.page.wait_for(f"document.body.dataset.view === {json.dumps(view + ':error')}", timeout=10)
         self.assertIn("no saved copy", self.page.eval("document.getElementById('view').textContent"))
