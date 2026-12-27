@@ -4,11 +4,21 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Every path named in the layout section exists in the repo
-- [ ] Every command in the section runs as written from the repo root of a fresh clone
-- [ ] Every package in the core is named with a one-line description
-- [ ] No other section of the developer notes is rewritten
-- [ ] The no-names test still passes
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] Every path named in the layout section exists in the repo
+- [x] Every command in the section runs as written from the repo root of a fresh clone
+- [x] Every package in the core is named with a one-line description
+- [x] No other section of the developer notes is rewritten
+- [x] The no-names test still passes
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+The "Layout and imports" section of `README-dev.md` now gives every path from the repo root, describes all ten packages and the twelve single-file modules in one line each, and gives the one test command from `CLAUDE.md`. No other section changed.
+
+The old section's three test commands all failed, because they pointed at a `roci/core/` or `core/` folder this repo does not have. Its advice to never import `tests.` by name is gone too: with the current command that import works, and three test files use it.
+
+Checked with a throwaway script on a fresh clone: every path exists, every package has its line, and the test command passes. The same script fails on the old section. It is not in the repo, so nothing stops the section from going stale again.
+
+Left open: the title and intro above the section, and some later sections, still use the older `roci/core` and `core/` paths. The ticket rules out rewriting them.
