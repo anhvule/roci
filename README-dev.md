@@ -12,7 +12,7 @@ inside an instance home.
 ```
 roci/                 the package; the repo root must be on sys.path to import it
   roci/agents/        agent turns (front door, manager, triage, brief), their action checker, routing of the owner's words
-  roci/api/           the HTTP API: routes, the server, job tokens, result files, the pack document store
+  roci/api/           the HTTP API: routes, the server, the lease rules, job tokens, result files, the pack document store
   roci/backends/      session backends that start, read, type into and stop terminals: hc, tmux, headless, fake
   roci/board/         the web board: serves the static page, script, icons and service worker
   roci/cli/           the `roci` command line: commands, the API client, text views, `roci doctor`
@@ -291,6 +291,11 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   SSE streams at once (they also poll every 0.5 s).
 - Routes live in `roci/api/app.py` (`Api.handle(Request) -> Response`, no sockets), so a test
   can call them directly. Errors are `{"error": {"kind", "message"}}`; a refused fold is 409.
+- The lease rules live in `roci/api/leasing.py`: `JobLeaser(store, registry, quotas, router, …)`, built
+  once by `Api` as `api.leasing`. The lease route checks the request, stamps the runner and saves its
+  capabilities, then `leasing.lease(…)` returns the response body. A test can build a `JobLeaser` with
+  no server and no `Api` (`tests/api/test_leasing.py`). It reads the config through a function, so a
+  config set on the `Api` later counts from the next lease on.
 - `POST /v1/runner/lease` returns `{jobs, reclaimed, refused, skipped, lease_s}`; each item of
   `jobs` is the job row plus `token`, `until`, `reclaimed`, `goal_info`, `worker_def` and
   `env = {ROCI_JOB, ROCI_TOKEN, ROCI_URL}` (reclaimed jobs come first, with a fresh token).
