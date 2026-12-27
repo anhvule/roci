@@ -21,7 +21,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 
-from .. import ids, instance, sleep as sleep_rules, talk as talk_plan
+from .. import ids, instance, talk as talk_plan
 from ..backends.base import GONE, BackendError, SessionBackend, SessionRef, SessionSpec, ours
 from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_worker_overrides, worker_role_args
 from ..engine.templates import TemplateError
@@ -36,6 +36,7 @@ from .ctx import AdapterCtx
 from .native import NativeAdapter, render_text
 from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
+from .sleeping import SessionSleeper
 from .sweep import sweep
 
 BLOCKED_SCREEN_MAX = 1500
@@ -260,12 +261,18 @@ class Runner:
         self._agent_quotas: dict = {}       # agent -> latest local quota probe dict
         self._quota_refresh_seen: str | None = None   # the core's last quota refresh ask handled
         self._rl_checked: set = set()       # (job, attempt, status) already scanned for rate limits
-        self._slept_seq = 0                 # last `session.slept` handled (`_tend_sleep`)
-        self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
         self.context_reader = context_reader or read_context_tokens
         self.usage_reader = usage_reader or H.read_session_usage
         self._usage_reported: set = set()   # (job, attempt) whose measured usage was already attached
-        self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
+        # each of these asks the runner at the call, so what is set on a running runner counts at once
+        self.sleeping = SessionSleeper(
+            now=lambda: self.now, client=lambda: self.client, backends=lambda: self.backends,
+            machine=lambda: self.machine, context_reader=lambda: self.context_reader,
+            emit=lambda *a, **kw: self.emit(*a, **kw), log=lambda msg: self.log(msg),
+            adapter=lambda worker: self.adapter(worker), locate=lambda *a: self._locate(*a),
+            drop_live_row=lambda *a: self._drop_live_row(*a), pending=lambda job: self._pending(job),
+            preflight_ok=lambda *a: self._preflight_ok(*a), resume=lambda *a, **kw: self._resume(*a, **kw),
+            watching_stop=lambda jid: self._watching_stop(jid))
         self.now = clock()
 
     # --- plumbing ----------------------------------------------------------------
@@ -469,7 +476,7 @@ class Runner:
             self.log(f"finished-job input failed: {type(e).__name__}: {e}")
         self._tend_lookups()        # after every session's status of this pass is stored
         try:
-            self._tend_sleep()
+            self.sleeping.tend_sleep()
         except (BackendError, ClientError) as e:
             self.log(f"sleep: {e}")
         except Exception as e:  # noqa: BLE001
@@ -2132,7 +2139,7 @@ class Runner:
         sessions = [s for s in self.client.sessions(jid) if int(s.get("attempt") or 1) == att]
         if not sessions and job.get("mode") != "cleanup" and hasattr(self.client, "all_sessions"):
             rows = [s for s in self.client.all_sessions(jid) if int(s.get("attempt") or 1) == att]
-            if rows and rows[-1].get("closed") and self._asleep(rows[-1], job):
+            if rows and rows[-1].get("closed") and self.sleeping.asleep(rows[-1], job):
                 sessions = rows[-1:]
         if not sessions:
             if job.get("session") is None and job.get("mode") == "cleanup":
@@ -2146,8 +2153,8 @@ class Runner:
             return
         worker = self._job_worker(job, s.get("agent_host") if s.get("agent_host") not in (None, "", "none") else None)
         if s.get("closed"):
-            if self._asleep(s, job):
-                return self._tend_asleep(job, s, backend, worker)
+            if self.sleeping.asleep(s, job):
+                return self.sleeping.tend_asleep(job, s, backend, worker)
         ref, info = self._locate(backend, s, jid)
         prev_status = s.get("status")
         observed, emitted = self._status(job, s, info, worker)
@@ -2168,7 +2175,8 @@ class Runner:
         if job.get("mode") == TALK:
             return self._tend_talk(job, s, ref, info, backend, worker, mem)
         pending = self._pending(job)
-        if not dialog_open and self._maybe_rotate_context(job, s, ref, info, backend, worker, pending):
+        if not dialog_open and self.sleeping.maybe_rotate_context(job, s, ref, info, backend, worker,
+                                                                  pending):
             return
         if pending and self._may_type(job, backend, info, pending[0]):
             if self._type_input(job, backend, ref, info, pending[0], s):
@@ -2772,197 +2780,16 @@ class Runner:
             self.emit("question.routed", {"to": "you", "note": "blocked session"}, question=qid,
                       key=key + ":routed")
 
-    # --- sleeping sessions (roci.sleep) ------------------------------------------------
+    # --- sleeping sessions (sleeping.py; roci.sleep) -----------------------------------
 
-    SLEEP_EVERY_S = 15
-
-    def _asleep(self, s: dict, job: dict) -> bool:
-        evs = self.client.events(goal=job["goal"], type=sleep_rules.SLEPT, all_pages=True) + \
-            self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
-        evs.sort(key=lambda e: int(e.get("seq") or 0))
-        return s["id"] in sleep_rules.asleep_ids(evs)
-
-    def _tend_sleep(self) -> None:
-        """Carry out the core's `session.slept` marks for terminals on this machine: close one that
-        is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
-        `session.woke` when the agent turned busy or words wait for it."""
-        last = getattr(self, "_sleep_at", None)
-        if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
-            return
-        self._sleep_at = self.now
-        for e in self.client.events(type=sleep_rules.SLEPT, after=self._slept_seq, all_pages=True):
-            self._slept_seq = max(self._slept_seq, int(e.get("seq") or 0))
-            b = e.get("body") or {}
-            if not b.get("_rejected") and b.get("session"):
-                self._slept_todo[b["session"]] = e
-        for sid, e in list(self._slept_todo.items()):
-            b = e.get("body") or {}
-            jid = b.get("job") or e.get("job")
-            job = self.client.get_job(jid) if jid else None
-            rows = [r for r in (self.client.sessions(jid) if job else []) if r.get("id") == sid]
-            s = rows[0] if rows else None
-            if job is None or s is None or s.get("closed"):
-                self._slept_todo.pop(sid, None)
-                continue
-            if s.get("machine") not in (None, self.machine):
-                self._slept_todo.pop(sid, None)
-                continue
-            if not self._asleep(s, job):
-                self._slept_todo.pop(sid, None)
-                continue
-            backend = self.backends.get(s.get("backend"))
-            if backend is None:
-                self._slept_todo.pop(sid, None)
-                continue
-            ref, info = self._locate(backend, s, jid)
-            busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
-            pending = bool(self.client.inbox(jid))
-            if busy or pending:
-                why = "the agent turned busy" if busy else "words wait for it"
-                self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
-                          job=jid, key=f"{sid}:woke:cancel:{e.get('seq')}")
-                self._slept_todo.pop(sid, None)
-                continue
-            if info.exists:
-                try:
-                    backend.stop(ref)
-                except BackendError as err:
-                    if err.kind != "not_found":
-                        self.log(f"{jid}: sleep stop {s.get('terminal_name')} failed: {err}")
-                        continue
-                self._drop_live_row(backend.name, info.name, info.address)
-            n = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
-                     if (x.get("body") or {}).get("session") == sid])
-            self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid,
-                      key=f"{sid}:closed:sleep:{n}")
-            self._slept_todo.pop(sid, None)
-            self._watching_stop(jid)
-            self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
-                     f"terminal closed (wakes {b.get('wake') or 'fresh'})")
+    @property
+    def _slept_todo(self) -> dict:
+        """The sleeper's own dict: session id -> the `session.slept` event still to carry out."""
+        return self.sleeping._slept_todo
 
     def _watching_stop(self, jid: str) -> None:
         self._finished.discard(jid)
         self._finished_inbox.discard(jid)
-
-    def _tend_asleep(self, job, s, backend, worker) -> None:
-        """An active (waiting) job whose session is asleep: nothing happens until words are queued
-        for it; then a new terminal starts first, the same session row opens again
-        (`session.woke{reopen}` + `session.resumed`), and words sent as the first message are
-        marked sent only after the start succeeded."""
-        pending = self._pending(job)
-        if not pending:
-            return
-        if worker is None:
-            return
-        if not self._preflight_ok(worker, s.get("agent_host") or worker.host):
-            return
-        cfg = sleep_rules.config(worker) or {"wake": "fresh"}
-        jid = job["id"]
-        try:
-            resume_text = self.adapter(worker).resume_text(job).strip()
-        except Exception as e:  # noqa: BLE001 — a template the job lacks: no command, his words only
-            self.log(f"{jid}: resume text: {type(e).__name__}: {e}")
-            resume_text = ""
-        first = resume_text
-        item = pending[0]
-        if resume_text and str(item.get("text") or "").startswith(resume_text):
-            first = item["text"]
-        else:
-            item = None
-        s_open = dict(s, closed=None, status="starting")
-        ref = SessionRef(backend.name, self.machine, s.get("terminal_name") or "", None)
-        info = backend.info(ref)
-        fresh = cfg["wake"] == "fresh"
-
-        def _reopen() -> bool:
-            woke = self.emit(sleep_rules.WOKE, {"session": s["id"], "reopen": True,
-                                                "reason": f"input {pending[0]['seq']} queued"},
-                             job=jid, key=f"{s['id']}:woke:{pending[0]['seq']}")
-            return not (woke.get("body") or {}).get("_rejected")
-
-        ok = self._resume(recovery.Action(kind="new_terminal", reason="woke from sleep", fresh=fresh),
-                          job, s_open, ref, info, backend, worker, first=first, before_emit=_reopen)
-        if not ok:
-            return
-        if item is not None:
-            self.emit("session.input.sent", {"job": jid, "input_seq": item["seq"], "turn": 0, "session": s["id"]},
-                      job=jid, key=f"inbox:{item['seq']}:sent")
-        self.log(f"{jid}: woke {s.get('terminal_name')} for input {pending[0]['seq']} ({'fresh' if fresh else 'by id'})")
-
-    CONTEXT_CHECK_S = 60
-
-    def _maybe_rotate_context(self, job, s, ref, info, backend, worker, pending) -> bool:
-        """Close or rotate an at-rest session whose worker sets `[sleep] max_context_tokens` with
-        `wake = "fresh"` once its context window reaches that cap. With pending words (or a running
-        job), spawns a fresh session immediately; while waiting quietly on listed waits, puts the
-        session to sleep so the next event wakes a fresh session."""
-        if worker is None:
-            return False
-        cfg = sleep_rules.config(worker)
-        limit = (cfg or {}).get("max_context_tokens")
-        if not cfg or cfg.get("wake") != "fresh" or not limit:
-            return False
-        if not (info.exists and info.alive and info.agent and recovery.at_rest(info.status, info.agent)):
-            return False
-        jid = job["id"]
-        if job.get("state") == "waiting":
-            on = (job.get("waiting_on") or {}).get("on") if isinstance(job.get("waiting_on"), dict) else None
-            if on in sleep_rules.NEVER_WAIT_ON:
-                return False
-        else:
-            on = None
-        if self.client.questions(jid, state="open"):
-            return False
-        sid = s["id"]
-        sig = (s.get("agent_session"), info.turn)
-        prev = self._ctx_checked.get(sid)
-        if prev is not None and prev[0] == sig and ids.seconds_between(self.now, prev[1]) < self.CONTEXT_CHECK_S:
-            return False
-        self._ctx_checked[sid] = (sig, self.now)
-        try:
-            tokens = self.context_reader(s.get("agent_host"), s.get("agent_session"), s.get("cwd") or "")
-        except Exception as e:  # noqa: BLE001 — never break tending on a transcript read error
-            self.log(f"{jid}: context read failed: {type(e).__name__}: {e}")
-            return False
-        if tokens is None or tokens < limit:
-            return False
-        self._ctx_checked.pop(sid, None)
-        if pending or job.get("state") == "running" or on not in cfg["while_waiting"]:
-            ok = self._resume(recovery.Action(kind="new_terminal", reason="context_limit", fresh=True),
-                              job, s, ref, info, backend, worker, count_resume=False, resume_reason="context_limit")
-            if not ok:
-                self.log(f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
-                return True
-            self.emit("job.progress", {
-                "text": f"Rotated {s.get('terminal_name')} to a fresh session "
-                        f"(context {tokens // 1000}k >= {limit // 1000}k tokens)."},
-                job=jid, key=f"{sid}:ctx:rotate:{s.get('agent_session') or info.turn}")
-            self.log(f"{jid}: rotated {s.get('terminal_name')} to fresh session (context {tokens} >= {limit})")
-            return True
-        wakes = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
-                     if (x.get("body") or {}).get("session") == sid])
-        try:
-            backend.stop(ref)
-        except BackendError as e:
-            if e.kind != "not_found":
-                self.log(f"{jid}: context sleep stop {s.get('terminal_name')} failed: {e}")
-                return False
-        self._drop_live_row(backend.name, info.name, info.address)
-        slept = self.emit(sleep_rules.SLEPT,
-                          {"session": sid, "job": jid, "wake": "fresh", "after_min": cfg["after_min"],
-                           "reason": "context_limit", "context_tokens": tokens},
-                          job=jid, key=f"{sid}:slept:{wakes}")
-        if (slept.get("body") or {}).get("_rejected"):
-            return False
-        self.emit("session.closed", {"session": sid, "reason": "context_limit"}, job=jid,
-                  key=f"{sid}:closed:sleep:{wakes}")
-        self.emit("job.progress", {
-            "text": f"Closed {s.get('terminal_name')} at rest "
-                    f"(context {tokens // 1000}k >= {limit // 1000}k tokens); next event wakes a fresh session."},
-            job=jid, key=f"{sid}:ctx:sleep:{wakes}")
-        self._watching_stop(jid)
-        self.log(f"{jid}: closed {s.get('terminal_name')} at context {tokens} >= {limit} (wakes fresh)")
-        return True
 
     def _resume(self, a, job, s, ref, info, backend, worker, first: str | None = None, *,
                 count_resume: bool = True, resume_reason: str | None = None,
@@ -3004,7 +2831,7 @@ class Runner:
             argv = naming.agent_argv(agent, worker.args, resume_id=agent_session, headless=one_shot)
             how = a.kind
         if first is not None:
-            text = first    # a sleeping session woken by queued words (`_tend_asleep`)
+            text = first    # a sleeping session woken by queued words (`sleeping.py`)
         if talk:
             text = ""       # a talk session never gets a harness command; his words follow at rest
         n = mem.resumes + 1

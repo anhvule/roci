@@ -358,6 +358,12 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   the adapter's `observe()`, answers → inbox, inbox → one item per `idle`, recovery), the
   "worker not live" note, sweep. Session names, labels and spaces come from `runner.naming`.
   The env every session gets: `ROCI_JOB`, `ROCI_URL`, `ROCI_TOKEN` (from the lease).
+- Sleeping sessions live in `roci/runner/sleeping.py`: `SessionSleeper`, built once by `Runner` as
+  `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups; `tend()` calls
+  `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
+  queued input. The new terminal is still started by the runner's `_resume`. Each argument is a
+  function that asks the runner at the call, so what is set on a running runner counts at once. A test
+  can build one with no `Runner` and no store (`tests/runner/test_sleeping.py`).
 - Inbox order: items go in by `seq`. When `hc send --if idle` refuses an item
   (`status_mismatch`, nothing typed) it is queued again with `order` = the original item's place,
   and the runner delivers by `(order, seq)`, so it still goes before items queued after it.
