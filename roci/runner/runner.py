@@ -179,6 +179,7 @@ class Runner:
         self.clock = clock
         self.new_uuid = new_uuid or (lambda: str(uuid.uuid4()))
         self.log = log or (lambda msg: None)
+        self._once_logged: set = set()        # what `_log_once` already logged
         self.workdir_exists = workdir_exists
         self.heartbeat_s = heartbeat_s
         self.preflight_s = preflight_s
@@ -484,6 +485,12 @@ class Runner:
         except ClientError as e:
             self.log(f"keep awake: {e}")
 
+    def _log_once(self, msg: str) -> None:
+        """For an error that would come back every tick: each distinct line is logged once."""
+        if msg not in self._once_logged:
+            self._once_logged.add(msg)
+            self.log(msg)
+
     def _keep_awake(self) -> None:
         if self.awake is not None:
             self.awake.set(any(self._in_progress(self.client.get_job(jid)) for jid in list(self.held)))
@@ -625,8 +632,11 @@ class Runner:
             hres = res.get("hres")
             if hres:
                 for hr in hres.get("host_results") or []:
-                    if isinstance(hr.get("quota"), dict):
-                        self._store_quota(hr["host"], hr["quota"], hres["now"])
+                    q = hr.get("quota")
+                    if isinstance(q, tuple) and q and q[0] == "error":
+                        self.log(q[1])
+                    elif isinstance(q, dict):
+                        self._store_quota(hr["host"], q, hres["now"])
             return
         problems = res["problems"]
         scope = f"runner:{self.machine}"
@@ -906,7 +916,8 @@ class Runner:
         sec = getattr(self.config, "section", None)
         try:
             v = sec(name) if callable(sec) else {}
-        except Exception:  # noqa: BLE001 — a test double or odd config reads as empty
+        except Exception as e:  # noqa: BLE001 — a test double or odd config reads as empty
+            self._log_once(f"config section {name} not read: {type(e).__name__}: {e}")
             v = {}
         return v if isinstance(v, dict) else {}
 
@@ -1032,7 +1043,8 @@ class Runner:
         for w in self._live_workers():
             try:
                 ad = self.adapter(w)
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
+                self._log_once(f"{w.name}: adapter not loaded: {type(e).__name__}: {e}")
                 continue
             cls = type(ad)
             if cls in seen_cls:
@@ -1101,7 +1113,7 @@ class Runner:
                 self.log(f"core watch: not sent: {e}")
             ok = False
         except Exception as e:  # noqa: BLE001 — the tell's own error text is scrubbed by it
-            self.log(f"core watch: Telegram send failed: {type(e).__name__}")
+            self.log(f"core watch: Telegram send failed: {type(e).__name__}: {scrub(str(e), self._secrets())}")
             ok = False
         self._tell_try = None if ok else now
         return ok
@@ -1128,7 +1140,8 @@ class Runner:
             if not owner:
                 try:
                     owner = self.client.get_goal(owner_gid) or {}
-                except Exception:  # noqa: BLE001 — naming never blocks
+                except Exception as e:  # noqa: BLE001 — naming never blocks
+                    self.log(f"group {space}: {owner_gid} not read: {type(e).__name__}: {e}")
                     owner = {}
             if owner.get("id"):
                 p = self.registry.pack(owner.get("pack") or pack)
@@ -1206,7 +1219,8 @@ class Runner:
             seen.append(cur)
             try:
                 g = self.client.get_goal(cur) or {}
-            except Exception:  # noqa: BLE001 — placement only
+            except Exception as e:  # noqa: BLE001 — placement only
+                self.log(f"tab placement: {cur} not read: {type(e).__name__}: {e}")
                 g = {}
             cur = g.get("parent") or None
         root = cache.get(cur) if cur in cache else (seen[-1] if seen else gid)
@@ -2301,15 +2315,17 @@ class Runner:
             if not sid or not agent or agent in ("none", "auto"):
                 return None
             cwd = s.get("cwd")
-            if (self.usage_reader is H.read_session_usage and self.hosts is not None
-                    and getattr(self.hosts, "codex_sessions", None)):
-                usage = self.usage_reader(agent, sid, cwd, codex_dir=self.hosts.codex_sessions)
-            else:
-                usage = self.usage_reader(agent, sid, cwd)
+            kw = {}
+            if self.usage_reader is H.read_session_usage:
+                kw["log"] = self._log_once
+                if self.hosts is not None and getattr(self.hosts, "codex_sessions", None):
+                    kw["codex_dir"] = self.hosts.codex_sessions
+            usage = self.usage_reader(agent, sid, cwd, **kw)
             if not isinstance(usage, dict) or not usage:
                 return None
             return {"source": "measured", **usage}
-        except Exception:  # noqa: BLE001 — telemetry must never slow down or fail a job
+        except Exception as e:  # noqa: BLE001 — telemetry must never slow down or fail a job
+            self._log_once(f"{job.get('id')}: session usage not read: {type(e).__name__}: {e}")
             return None
 
     def _maybe_report_usage(self, job: dict) -> None:

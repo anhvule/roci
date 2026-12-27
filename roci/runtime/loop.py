@@ -41,6 +41,7 @@ class CoreLoop:
         self._wake_grace_until: str | None = None
         self.rounds = 0
         self.last_error: str | None = None
+        self._sleep_errors: dict = {}   # what failed between rounds -> the error already logged
 
     # --- one round (tests call this directly) ----------------------------------
 
@@ -134,7 +135,9 @@ class CoreLoop:
     def _sleep(self) -> None:
         try:
             budget = self.wait_s(self.clock())
-        except Exception:
+            self._sleep_errors.pop("wait", None)
+        except Exception as e:
+            self._sleep_error("wait", "reading the next timer failed", e)
             budget = float(self.interval_s)
         waited = 0.0
         while waited < budget and not self._stop.is_set():
@@ -146,5 +149,13 @@ class CoreLoop:
             try:
                 if self.pending():
                     return
-            except Exception:
-                pass
+                self._sleep_errors.pop("pending", None)
+            except Exception as e:
+                self._sleep_error("pending", "checking for new events failed", e)
+
+    def _sleep_error(self, key: str, what: str, e: Exception) -> None:
+        """Log an error of the wait between rounds once, not every `poll_s`, until it changes or ends."""
+        text = f"{type(e).__name__}: {e}"
+        if self._sleep_errors.get(key) != text:
+            self._sleep_errors[key] = text
+            self.log.exception("%s: %s", what, text)

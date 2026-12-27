@@ -228,7 +228,7 @@ class Daemon:
             try:
                 self.store.close()
             except Exception:
-                pass
+                self.log.exception("closing the database failed")
         self.log.info("rocid stopped")
 
     def run(self, stop_event: threading.Event | None = None) -> None:

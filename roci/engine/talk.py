@@ -16,10 +16,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from .. import ids, talk
 from ..model import GOAL_ACTIVE, Event, RequestEffect
 
 CUTOVER = "core:rehome:cutover"
+_log = logging.getLogger("roci.engine.talk")
 
 
 def _sorted(rows):
@@ -93,7 +96,8 @@ def goal_worker(store, registry, goal: dict, jobs: list) -> str | None:
         return None
     try:
         name = fn(store.goal_view(goal["id"]))
-    except Exception:       # a route hook that cannot decide for this goal: no worker
+    except Exception as e:  # a route hook that cannot decide for this goal: no worker
+        _log.debug("route hook gave no worker for %s: %s: %s", goal["id"], type(e).__name__, e)
         return None
     return canon(name) if isinstance(name, str) and name and name != "manager" else None
 

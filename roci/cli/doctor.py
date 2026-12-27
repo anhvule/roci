@@ -174,7 +174,7 @@ def _instance(r, cfg) -> None:
 
 
 def run_doctor(cfg, *, live: bool = False, client=None, run=None, secret=None, getme=None,
-               python=None, registry_loader=None, read_text=None) -> Report:
+               python=None, registry_loader=None, read_text=None, err=None) -> Report:
     run = run or _run
     read_text = read_text or _read_text
     getme = getme or _getme
@@ -237,7 +237,10 @@ def run_doctor(cfg, *, live: bool = False, client=None, run=None, secret=None, g
             secret = secret_fn
         try:
             token = secret(item)
-        except Exception:
+        except Exception as e:
+            from ..scrub import scrub
+            print(f"roci doctor: Keychain item {item} not read: {type(e).__name__}: "
+                  + scrub(" ".join(str(e).split()))[:200], file=err or sys.stderr)
             token = None
         r.check("telegram token", bool(token), f"Keychain item {item} readable" if token
                 else f"Keychain item {item} not readable (nor its env variable)")

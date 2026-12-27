@@ -91,7 +91,7 @@ class AgentService:
             try:
                 self._wake()
             except Exception:
-                pass
+                self.log.exception("waking the core failed")
 
     def _apply(self, cmds, now) -> list:
         if not cmds:

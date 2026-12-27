@@ -717,6 +717,7 @@ def read_session_usage(
     claude_dir: str = CLAUDE_PROJECTS,
     codex_dir: str = CODEX_SESSIONS,
     max_bytes: int = MAX_USAGE_BYTES,
+    log=None,
 ) -> dict | None:
     """Best-effort, read-only parser for real token & cost usage of an interactive session.
     Never raises; returns None when the session file is missing, malformed, or unsupported."""
@@ -735,7 +736,9 @@ def read_session_usage(
             if not path:
                 return None
             return parse_codex_session_usage(_read_bounded_lines(path, max_bytes=max_bytes, head_tail=True))
-    except Exception:  # noqa: BLE001 — telemetry must never fail a job
+    except Exception as e:  # noqa: BLE001 — telemetry must never fail a job
+        if log is not None:
+            log(f"{host} session {sid}: usage not read: {type(e).__name__}: {e}")
         return None
     return None
 

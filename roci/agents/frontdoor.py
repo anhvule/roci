@@ -18,6 +18,7 @@ the owner, and the plan its checked actions become.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -29,6 +30,7 @@ from .check import State, live_job
 from .turn import data
 
 CONFIRM_KV = "agents:confirm:"
+_log = logging.getLogger("roci.agents")
 SEND, SKIP = "send", "skip"
 
 
@@ -68,7 +70,8 @@ def _goal_worker(store, registry, g: dict) -> str | None:
         if callable(fn):
             try:
                 routed = fn(store.goal_view(gid))
-            except Exception:
+            except Exception as e:      # normal while the hook cannot decide for this goal yet
+                _log.debug("route hook gave no worker for %s: %s: %s", gid, type(e).__name__, e)
                 routed = None
             if isinstance(routed, str) and routed:
                 return routed

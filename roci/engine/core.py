@@ -127,7 +127,8 @@ def _merge_guard_passes(store, registry, cmd: RequestEffect) -> bool:
     try:
         return fn(store.goal_view(cmd.goal), {"kind": cmd.kind, "payload": cmd.payload,
                                               "job": cmd.job}) is True
-    except Exception:
+    except Exception as e:
+        _log.warning("merge guard of %s failed, so no auto merge: %s: %s", cmd.goal, type(e).__name__, e)
         return False
 
 
@@ -322,6 +323,7 @@ class Core:
         except Exception as e:     # noqa: BLE001 — the workflow steps must go on
             if self.strict:
                 raise
+            _log.exception("moving stranded owner input failed")
             self.store.kv_set("core:error:rehome", f"{type(e).__name__}: {e}"[:1000])
             return []
 
@@ -335,6 +337,7 @@ class Core:
         except Exception as e:     # noqa: BLE001 — the workflow steps must go on
             if self.strict:
                 raise
+            _log.exception("keeping agent sessions open failed")
             self.store.kv_set("core:error:keep", f"{type(e).__name__}: {e}"[:1000])
             return []
 
@@ -614,6 +617,7 @@ class Core:
             if self.strict:
                 raise
             msg = f"{type(e).__name__}: {e}"
+            _log.exception("%s: engine error", gid)
             rep.errors.append((gid, msg))
             self.store.kv_set(f"core:error:{gid}", msg[:1000])
             self._hold(gid, evs, peer_evs)

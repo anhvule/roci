@@ -52,6 +52,22 @@ python3 -m unittest discover -s tests -t .
 - Programs (`bin/roci`, `roci/daemon.py`) put the repo root on `sys.path` themselves before they
   import `roci`.
 
+## Broad excepts
+
+One bad pass must not end the core or a runner, so many places catch `Exception` and carry on. Keep
+that, but **a broad except must log**: the exception's type and message, whatever it does next
+(`pass`, `continue`, `return`, a fallback value). `tests/test_broad_excepts.py` reads the whole
+package and fails on one that does not.
+
+- In the core process: `log.exception("what failed")`, or a warning with `type(e).__name__` and `e`.
+  In the runner: `self.log(f"what failed: {type(e).__name__}: {e}")`.
+- An error that would come back on every poll or tick is logged once per distinct text (`_log_once`).
+- A pack's `route` hook may raise while it cannot decide for a goal yet, so that is a debug line:
+  start the core with `-v` to see it.
+- The CLI has no log. It says on stderr what it carries on without; stdout and the exit code stay.
+- A handler that raises again needs no log line. One whose error is logged or shown elsewhere is
+  named in `ELSEWHERE` in that test, with the reason.
+
 ## The store (`roci.store.Store`)
 
 `Store.open(path)` (or `":memory:"`) opens SQLite in WAL mode and creates the § 5 tables. One

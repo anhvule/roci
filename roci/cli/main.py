@@ -227,12 +227,18 @@ def _config(path, env):
     return load_config(path) if path else Config()
 
 
+def _skipped(what: str, e: Exception, err=None) -> None:
+    """One line on stderr about an error the command goes on from: the CLI has no log."""
+    print(f"roci: {what}: {type(e).__name__}: {' '.join(str(e).split())[:300]}", file=err or sys.stderr)
+
+
 def _default_url(env) -> str:
     if env.get("ROCI_URL"):
         return env["ROCI_URL"]
     try:
         cfg = _config(None, env)
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        _skipped(f"config not read, using {DEFAULT_URL}", e)
         return DEFAULT_URL
     if cfg.path:
         import socket
@@ -328,7 +334,7 @@ def c_doctor(a, env, out, err):
         out.write(f"FAIL config: {e}\n")
         return 1
     url = env.get("ROCI_URL") or f"http://{cfg.api_host}:{cfg.api_port}"
-    rep = doctor.run_doctor(cfg, live=a.live, client=Client(url, timeout=5))
+    rep = doctor.run_doctor(cfg, live=a.live, client=Client(url, timeout=5), err=err)
     sd = cfg.state_dir
     rep.check("state dir", os.path.isdir(sd) and os.access(sd, os.W_OK), sd)
     out.write("\n".join(rep.lines) + "\n")
@@ -425,7 +431,7 @@ def c_notify(a, env, out, err):
     return 0
 
 
-def _run_pre_build_hooks(extra: dict, client: Client, cfg) -> None:
+def _run_pre_build_hooks(extra: dict, client: Client, cfg, err=None) -> None:
     """Optional `[store] pre_build = "adapters.mod.fn"` hook on configured packs: runs before
     `roci build` creates any goal (e.g. mandatory sync of pack documents to the core). Only runs
     for packs actually loaded on the target server; fails loudly if the server is unreachable."""
@@ -435,7 +441,8 @@ def _run_pre_build_hooks(extra: dict, client: Client, cfg) -> None:
     try:
         reg = load_packs(cfg.pack_paths, import_adapters=False, agents_off=agents_off(cfg),
                          agents_allow=agents_allow(cfg))
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        _skipped("packs not loaded, no pre-build hook runs", e, err)
         return
     hooks = []
     for p in reg.packs.values():
@@ -455,7 +462,7 @@ def _run_pre_build_hooks(extra: dict, client: Client, cfg) -> None:
             fn(extra, client, cfg)
 
 
-def _ticket_input_hooks(client: Client, cfg) -> list:
+def _ticket_input_hooks(client: Client, cfg, err=None) -> list:
     """Optional `[build] ticket_inputs = "adapters.mod.fn"` hooks on configured packs that the
     target server runs: `fn(ticket, extra, cfg) -> dict | None` adds inputs to one ticket's goal
     (e.g. the repo its spec names). Best effort: a pack that does not load adds nothing."""
@@ -465,7 +472,8 @@ def _ticket_input_hooks(client: Client, cfg) -> list:
     try:
         reg = load_packs(cfg.pack_paths, import_adapters=False, agents_off=agents_off(cfg),
                          agents_allow=agents_allow(cfg))
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        _skipped("packs not loaded, no ticket input hook runs", e, err)
         return []
     refs = []
     for p in reg.packs.values():
@@ -486,7 +494,8 @@ def _ticket_input_hooks(client: Client, cfg) -> list:
             continue
         try:
             fn = reg.load_class(ref, p.name)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            _skipped(f"ticket input hook of pack {p.name} not loaded", e, err)
             continue
         if callable(fn):
             out.append(fn)
@@ -534,11 +543,11 @@ def c_build(a, env, out, err):
                 return 2
     if extra and cfg.path:
         try:
-            _run_pre_build_hooks(extra, c, cfg)
+            _run_pre_build_hooks(extra, c, cfg, err)
         except Exception as e:  # noqa: BLE001 — mandatory handoff sync refuses to create goals on failure
             err.write(f"roci build: {e}\n")
             return 1
-    hooks = _ticket_input_hooks(c, cfg) if cfg.path else []
+    hooks = _ticket_input_hooks(c, cfg, err) if cfg.path else []
     flags = ((" --stacked" if extra.get("stacked") else "") + (f" --mc {a.mc}" if extra.get("mc") else "")
              + (f" --repo {extra['repo']}" if extra.get("repo") else "")
              + (f" --agent {extra['agent']}" if extra.get("agent") else "")
