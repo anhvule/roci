@@ -6,7 +6,7 @@ Keep each catch. The pattern "one bad pass must not end the runner" is right and
 
 **Blocked by:** 03 (Lint check in CI)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] No broad `except Exception` block in the package goes to `pass`, `continue` or `return` without logging the exception type and message
 - [ ] No catch was removed or narrowed, and no error that used to be swallowed now propagates
