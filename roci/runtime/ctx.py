@@ -57,8 +57,8 @@ class ScrubFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             msg = record.getMessage()
-        except Exception:
-            msg = str(record.msg)
+        except Exception as e:      # logging from inside a log filter would loop: say it in this line
+            msg = f"{record.msg} [log arguments not applied: {type(e).__name__}: {e}]"
         record.msg = self.scrubber(msg)
         record.args = None
         if record.exc_info:

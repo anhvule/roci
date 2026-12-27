@@ -138,6 +138,7 @@ class RestartService:
         self.auto = sec.get("auto", True) is not False
         self.check_s = float(check_s if check_s is not None else sec.get("check_s", 5))
         self.tell_after_s = float(sec.get("tell_after_s", 900))
+        self._wait_error: str | None = None     # the last such error logged by `_maybe_tell`
         self.hc = str(sec.get("hc") or os.environ.get("HC") or "hc")
         self.machine = getattr(config, "machine", None)
         self._extra = extra or (lambda: [])
@@ -155,7 +156,7 @@ class RestartService:
         try:
             out += list(self._extra() or [])
         except Exception as e:  # a service's own check never stops the restart check
-            self.log.warning("restart blockers from a service failed: %s", e)
+            self.log.warning("restart blockers from a service failed: %s: %s", type(e).__name__, e)
             out.append("a service could not say whether it is busy")
         return out
 
@@ -188,7 +189,11 @@ class RestartService:
             return
         try:
             waited = (ids.parse_ts(now) - ids.parse_ts(w["at"])).total_seconds()
-        except Exception:
+        except Exception as e:
+            text = f"{type(e).__name__}: {e}"
+            if text != self._wait_error:        # this runs every `check_s`
+                self._wait_error = text
+                self.log.warning("how long the restart has waited is not known: %s", text)
             return
         if waited < self.tell_after_s:
             return
@@ -224,7 +229,7 @@ class RestartService:
             if r.returncode != 0:
                 raise RuntimeError((r.stderr or r.stdout or "").strip()[:300] or f"exit {r.returncode}")
         except Exception as e:
-            self.log.error("restart could not start: %s", e)
+            self.log.error("restart could not start: %s: %s", type(e).__name__, e)
             self.store.kv_set(STARTED_KV, None)
             self._notify(f"Roci could not restart itself: {e}. Run core/bin/stop.sh && core/bin/start.sh in {ROCI_DIR}.",
                          key=f"restart:failed:{now}", now=now)
@@ -267,7 +272,7 @@ class RestartService:
                                                  words="roci restart", source="core", actor="core",
                                                  key=key, ts=now))
         except Exception as e:
-            self.log.warning("restart note not sent: %s", e)
+            self.log.warning("restart note not sent: %s: %s", type(e).__name__, e)
 
     # --- service ---------------------------------------------------------------------------
 
@@ -288,7 +293,7 @@ class RestartService:
                 if self.check() == "restarting":
                     return
             except Exception as e:
-                self.log.error("restart check failed: %s", e)
+                self.log.error("restart check failed: %s: %s", type(e).__name__, e)
 
 
 def create_service(daemon):

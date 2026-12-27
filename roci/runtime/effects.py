@@ -232,7 +232,7 @@ class EffectWorker:
                 return False
             receipt = reconcile(e.get("payload") or {}, self._ctx(e))
         except Exception as x:
-            self.log.warning("reconcile %s failed: %s", e["id"], self._scrub(str(x)))
+            self.log.warning("reconcile %s failed: %s", e["id"], self._scrub(f"{type(x).__name__}: {x}"))
             return False
         if not isinstance(receipt, dict) or not receipt:
             return False

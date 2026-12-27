@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -46,6 +47,8 @@ from ..runner.naming import saved_tab_title
 from ..runtime.effects import self_fix_status
 from ..scrub import scrub as shared_scrub
 from . import files, pack_store, tokens
+
+log = logging.getLogger("roci.api")
 
 LEASE_S = 90
 MACHINE_ONLINE_S = 120
@@ -229,6 +232,7 @@ class Api:
         # One lease pass at a time, so two runners never count the same free capacity.
         self._lease_lock = threading.Lock()
         self._stopping = False
+        self._bad_times: set = set()     # jobs whose unreadable times are already logged
         self._maybe_seed_usage()
 
     def _maybe_seed_usage(self) -> None:
@@ -249,6 +253,7 @@ class Api:
                 if callable(fn):
                     fn(self.store, self.config)
             except Exception:  # noqa: BLE001 — seeding never prevents startup
+                log.exception("quota seeding of pack %s failed", p.name)
                 continue
 
     # --- plumbing -------------------------------------------------------------
@@ -287,7 +292,7 @@ class Api:
             try:
                 self.on_append()
             except Exception:
-                pass
+                log.exception("waking the core failed")
 
     def wait(self, timeout: float) -> None:
         with self._cond:
@@ -742,8 +747,10 @@ class Api:
                     dt = ids.seconds_between(j["created"], j["updated"])
                     if dt > 0:
                         dur_s += dt
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as e:  # noqa: BLE001
+                    if j["id"] not in self._bad_times:      # the board asks again and again
+                        self._bad_times.add(j["id"])
+                        log.warning("%s: run time not counted: %s: %s", j["id"], type(e).__name__, e)
         if not rows:
             return {"duration_s": round(dur_s, 1), "turns": 0} if dur_s > 0 else None
         cost = sum(float(r.get("cost_usd") or 0) for r in rows)
@@ -922,7 +929,8 @@ class Api:
             if callable(fn):
                 try:
                     routed = fn(self.store.goal_view(gid))
-                except Exception:
+                except Exception as e:      # normal while the hook cannot decide for this goal yet
+                    log.debug("route hook gave no worker for %s: %s: %s", gid, type(e).__name__, e)
                     routed = None
                 if isinstance(routed, str) and routed:
                     return routed
@@ -1717,7 +1725,8 @@ class Api:
                     for f, name in futs.items():
                         try:
                             q = f.result()
-                        except Exception:  # noqa: BLE001 — one CLI's failure never fails the refresh
+                        except Exception as e:  # noqa: BLE001 — one CLI's failure never fails the refresh
+                            log.warning("%s: quota probe failed: %s: %s", name, type(e).__name__, e)
                             q = None
                         if isinstance(q, dict) and q.get("windows"):
                             self.quotas.ingest_probe(self.machine, name, {**q, "agent": name}, now)
@@ -1861,7 +1870,8 @@ class Api:
                 "inputs": dict(inputs or {}), "links": {}, "facts": {}}
         try:
             name = fn(GoalView(goal=goal, registry=self.registry))
-        except Exception:       # a route hook that cannot decide for this goal yet
+        except Exception as e:  # a route hook that cannot decide for this goal yet
+            log.debug("route hook of %s gave no worker for a preview: %s: %s", wf.name, type(e).__name__, e)
             return None, wf.name
         return (name if isinstance(name, str) and name and name != "manager" else None), wf.name
 
@@ -2162,6 +2172,7 @@ class Api:
                 fn(ns, self.pack_store, self.config)
                 return self.pack_store.manifest(pack, ns)
         except Exception:  # noqa: BLE001 — fallback miss must not fail the route
+            log.exception("store fallback of pack %s failed for %s", pack, ns)
             return None
         return None
 

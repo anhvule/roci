@@ -129,7 +129,8 @@ def make_bot(config, *, secret_fn=None, scrub=None, log=None):
         try:
             token = secret_fn(tg.get("keychain") or "roci-telegram")
         except Exception as e:
-            log.warning("cannot read the Telegram token (%s): console only", type(e).__name__)
+            log.warning("cannot read the Telegram token (%s): console only",
+                        (scrub or R.default_scrub)(f"{type(e).__name__}: {e}"))
     if not token:
         log.warning("no Telegram token (Keychain %s or ROCI_TELEGRAM_TOKEN): console only",
                     tg.get("keychain") or "roci-telegram")
@@ -223,7 +224,8 @@ class TelegramService:
         out = []
         try:
             rows = self.registry.intake()
-        except Exception:
+        except Exception as e:
+            self._log_once("pack commands not read", e)
             return []
         for r in rows:
             c = str(r.get("command") or "").strip().lstrip("/").lower()
@@ -255,6 +257,7 @@ class TelegramService:
                                                       workflow=gc.get("workflow"), source="telegram",
                                                       actor=self.owner, key=key, ts=self.clock(), by="you"))
         except Exception as e:
+            self.log.exception("/%s started no goal", gc["command"])
             return f"Not done: {R.short(str(e), 150)}"
         if ev.rejected:
             return f"Not done: {R.short(ev.rejected, 150)}"
@@ -1171,7 +1174,7 @@ class TelegramService:
             try:
                 return self._describe(effect)
             except Exception as e:
-                self.log.warning("describe %s failed: %s", effect.get("id"), self.scrub(str(e)))
+                self.log.warning("describe %s failed: %s", effect.get("id"), self.scrub(f"{type(e).__name__}: {e}"))
                 # Never the raw payload: he cannot judge JSON (G-83, 2026-11-24). Its adapter
                 # refuses this payload, so Send would only fail; the card says why instead.
                 return effect.get("describe") or {"broken": self.scrub(str(e))[:300]}
@@ -1268,13 +1271,21 @@ class TelegramService:
         q = self.store.get_question(m.group(1)) if m else None
         return bool(q and q.get("asked_of") == "you" and q.get("state") == "answered")
 
+    def _log_once(self, what: str, e: Exception) -> None:
+        """For an error that would come back every sync: each distinct line is logged once."""
+        line = f"{what}: {type(e).__name__}: {e}"
+        if line not in self._failed:
+            self._failed.add(line)
+            self.log.exception("telegram: %s", self.scrub(line))
+
     def _workflow(self, name=None, kind=None):
         if self.registry is None:
             return None
         try:
             return (self.registry.workflow(name) if name else None) or \
                 (self.registry.workflow_for_kind(kind) if kind else None)
-        except Exception:
+        except Exception as e:
+            self._log_once(f"workflow {name or kind} not looked up", e)
             return None
 
     def _announced(self, kind, workflow=None) -> bool:
@@ -1286,7 +1297,8 @@ class TelegramService:
             return True
         try:
             rows = self.registry.intake()
-        except Exception:
+        except Exception as e:
+            self._log_once("intake rows not read", e)
             return True
         return not any(r.get("kind") == kind and r.get("announce") is False for r in rows)
 

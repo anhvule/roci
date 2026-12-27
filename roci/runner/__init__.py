@@ -81,7 +81,7 @@ def build(config, *, url: str | None = None, client=None, log=None, home: str | 
                   wake_min_s=float(config.runner.get("wake_min_s", 2)),
                   hosts=hosts if hosts is not None else probe_for(config),
                   default_machine=home or config.machine,
-                  tell=tell if tell is not None else make_tell(config),
+                  tell=tell if tell is not None else make_tell(config, log=log),
                   core_down_s=int(config.runner.get("core_down_s", 600)),
                   awake=Awake(log=log) if config.runner.get("keep_awake", True) is not False else None)
 

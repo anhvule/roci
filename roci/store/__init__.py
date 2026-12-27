@@ -19,6 +19,7 @@ lock). Only the core process writes (CONTRACTS § 2).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -29,6 +30,7 @@ from ..model import GOAL_ACTIVE, JOB_ACTIVE, JOB_HOLDS_LEASE, Event, GoalView
 from . import fold as _fold
 from .schema import BOOL_COLUMNS, DDL, JSON_COLUMNS, MIGRATIONS, PROJECTIONS
 
+_log = logging.getLogger("roci.store")
 _ORDER_ID = "CAST(substr(id, 3) AS INTEGER)"
 TALK = "talk"           # the mode of a talk job (`roci.talk`): left out of the goal view
 OUTSIDE_MODES = ("talk", "delegate")   # jobs that live beside the workflow graph (talk + delegated sub-jobs)
@@ -86,8 +88,8 @@ class Store:
     def __del__(self):
         try:
             self.conn.close()
-        except Exception:
-            pass
+        except Exception as e:
+            _log.warning("a dropped store did not close: %s: %s", type(e).__name__, e)
 
     # --- transactions -----------------------------------------------------
 

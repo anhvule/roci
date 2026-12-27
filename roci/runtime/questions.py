@@ -342,7 +342,7 @@ class QuestionRouter:
                             if may_answer(q, "lookup", got.get("source")) is None:
                                 info.lookup = {"answer": got["answer"], "source": got.get("source") or "pack lookup"}
                     except Exception as e:
-                        self.log.warning("lookup hook for %s failed: %s", q["id"], e)
+                        self.log.warning("lookup hook for %s failed: %s: %s", q["id"], type(e).__name__, e)
         rows = [c for c in self.store.commands(type="AgentTurn", goal=q.get("goal"))
                 if c["key"] == _key(q, "manager", "agent")]
         info.manager_turn = rows[0] if rows else None

@@ -45,11 +45,15 @@ may build their own keys with `view.key("<what>")`.
 
 from __future__ import annotations
 
+import logging
+
 from ..model import (END_TARGETS, GOAL_FINAL, JOB_ACTIVE, Advance, AgentTurn, Ask, CancelJob,
                      Command, CreateGoal, GoalView, RequestEffect, RetryJob, SetGoalState,
                      SetJobWorker, SetTimer, StartJob, Workflow, command_from_dict)
 from .. import ids
 from .templates import TemplateError, render
+
+_log = logging.getLogger("roci.engine.evaluate")
 
 
 class EngineError(Exception):
@@ -181,7 +185,8 @@ class _Eval:
         if m is None and reg is not None:
             try:
                 wd = reg.worker(worker)
-            except Exception:       # noqa: BLE001 — an unknown worker keeps the old placement
+            except Exception as e:  # noqa: BLE001 — an unknown worker keeps the old placement
+                _log.warning("%s: worker %s not looked up: %s: %s", self.gid, worker, type(e).__name__, e)
                 wd = None
             raw = getattr(wd, "raw", None) or {}
             wm = raw.get("machine") if isinstance(raw, dict) else None

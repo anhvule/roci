@@ -20,6 +20,7 @@ The manager is called on (each one is an `AgentTurn` command row, `pending` unti
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 from .. import ids
@@ -29,6 +30,8 @@ from ..runner.native import NativeAdapter
 from . import rules
 from .check import State
 from .turn import data
+
+_log = logging.getLogger("roci.agents")
 
 QUESTION_KEY = re.compile(r"^(Q-\d+):route:manager:agent$")
 ANSWERED_KEY = re.compile(r"^(Q-\d+):answered:agent$")
@@ -158,7 +161,8 @@ def resume_text(registry, store, job: dict) -> str:
             w = registry.worker(job.get("worker"))
     try:
         return NativeAdapter(w, goal_lookup=store.get_goal).resume_text(job)
-    except Exception:
+    except Exception as e:
+        _log.warning("%s: resume text without its worker's own: %s: %s", job.get("id"), type(e).__name__, e)
         return NativeAdapter(None).resume_text(job)
 
 

@@ -17,7 +17,7 @@ class NoToken(Exception):
     pass
 
 
-def make_tell(config, *, secret=None, bot_factory=None, clock=ids.utc_now):
+def make_tell(config, *, secret=None, bot_factory=None, clock=ids.utc_now, log=None):
     tg = getattr(config, "telegram", None) or {}
     user_id = tg.get("user_id")
     if not isinstance(user_id, int) or isinstance(user_id, bool):
@@ -36,7 +36,9 @@ def make_tell(config, *, secret=None, bot_factory=None, clock=ids.utc_now):
             from ..runtime.schedule import local_tz
             from ..telegram.service import in_quiet
             return in_quiet(tg.get("quiet"), clock(), local_tz(config))
-        except Exception:  # noqa: BLE001 — a bad quiet setting never stops the message
+        except Exception as e:  # noqa: BLE001 — a bad quiet setting never stops the message
+            if log is not None:
+                log(f"quiet hours not read, sending with sound: {type(e).__name__}: {e}")
             return False
 
     def tell(text: str) -> bool:
