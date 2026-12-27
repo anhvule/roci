@@ -9,7 +9,8 @@ in `app.py` checks the request, notes that the runner is there, and wakes the li
 from __future__ import annotations
 
 import threading
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 
 from .. import ids
 from ..config import AUTO_AGENT, AUTO_MACHINE, machine_worker_overrides, routing_config
@@ -17,6 +18,58 @@ from ..model import GOAL_FINAL, JOB_HOLDS_LEASE, Event
 from ..packs import agent_disabled
 from ..quota import job_role
 from . import tokens
+
+
+@dataclass
+class _Pass:
+    """One pass over the ready jobs: the lease call, the counts that change as jobs are leased, and
+    the reads made at most once."""
+
+    out: dict
+    runner: str
+    machine: str
+    workers: list
+    capacity: dict
+    now: str
+    until: str
+    agents: dict | None
+    talk: bool
+    caps: dict | None
+    # Caps count per `(machine, cap_key)`: workers in one `cap_group` on the SAME machine share one
+    # cap, while two machines have independent caps.
+    cap_key: Callable[[str], str]
+    held: dict = field(default_factory=dict)            # (machine, cap key) -> jobs held, talk not counted
+    active_work: dict = field(default_factory=dict)     # (machine, cap key) -> work that `max_active` caps
+    taken: dict = field(default_factory=dict)           # cap key -> jobs leased in this pass
+    busy_goals: set = field(default_factory=set)
+    unsent_jobs: set = field(default_factory=set)       # jobs with queued input
+    goals_cache: dict = field(default_factory=dict)
+    said: dict | None = None                            # `workers` in what the runner said about itself
+    overrides: dict = field(default_factory=dict)       # the config's worker settings for this machine
+    routing_on: bool = False
+    quotas: dict | None = None                          # None: not read yet
+    all_machines: list | None = None                    # None: not read yet
+
+    def said_of(self, worker: str):
+        return self.said.get(worker) if isinstance(self.said, dict) else None
+
+
+@dataclass
+class _ReadyJob:
+    """One ready job that the polling runner could take."""
+
+    job: dict
+    worker: str                 # the canonical name
+    cap_key: str
+    machine: str | None         # as the job says it: None, a name or "auto"
+    agent: str | None           # "auto": the router picks
+    goal: dict
+    definition: object          # the worker's definition; None: no loaded pack has it
+    exclude_agents: list
+    is_talk: bool
+    is_active_work: bool
+    chosen_agent: str | None    # the agent it is leased on
+    decision: object = None     # the router's, when it was asked
 
 
 class JobLeaser:
@@ -139,265 +192,309 @@ class JobLeaser:
 
     def _lease_ready(self, out, runner, machine, workers, capacity, now, until, agents=None,
                      talk: bool = False, caps: dict | None = None) -> None:
-        # `agents` = {worker: [agents]}: that runner may start those workers' jobs only on those
-        # agents (another agent is logged out there, or its pinned model is missing).
-        job_agent = getattr(self.registry, "job_agent", None) or (lambda j: j.get("agent"))
-        # Caps count per `(machine, cap_key)`: workers in one `cap_group` on the SAME machine share
-        # one cap, while two machines have independent caps. A talk job never counts against `cap`,
-        # unless the machine configures `max_active`, which caps total active work (run + non-keep talk).
+        """One pass over the ready jobs. The order of the steps decides which skip reason a job gets."""
         reg = self.registry
-        cap_key = getattr(reg, "cap_key", None) or (lambda n: n)
-        canon = getattr(reg, "canonical", None) or (lambda n: n)
-        held: dict = {}
-        active_work: dict = {}
-        taken: dict = {}
-        unsent_jobs = {i["job"] for i in self.store.inbox(unsent_only=True) if i.get("job")}
+        p = _Pass(out, runner, machine, workers, capacity, now, until, agents, talk, caps,
+                  cap_key=getattr(reg, "cap_key", None) or (lambda n: n))
+        self._count_held(p)
+        p.said = (caps or {}).get("workers") if isinstance(caps, dict) else {}
+        p.overrides = machine_worker_overrides(self.config, machine) if self.config is not None else {}
+        p.routing_on = bool(routing_config(self.config).get("enabled"))
+        ready_jobs = self.store.list_jobs(state="ready")
+        self._mark_busy_goals(p, ready_jobs)
+        self._sort_bottom_up(p, ready_jobs)
+        for j in ready_jobs:
+            r = self._match_worker(p, j)
+            if r is None:
+                continue
+            why = self._agent_off(r)
+            if not why:
+                if not self._runner_has_agent(p, r):
+                    continue
+                why = self._first_reason(p, r)
+            if why:
+                out["skipped"].append({"job": j["id"], "reason": why})
+            else:
+                self._mint_lease(p, r)
+
+    # --- what the pass counts --------------------------------------------------------------
+
+    def _count_held(self, p: _Pass) -> None:
+        """Count the jobs that runners hold, and the active work, per `(machine, cap key)`."""
+        p.unsent_jobs = {i["job"] for i in self.store.inbox(unsent_only=True) if i.get("job")}
         open_sessions = self.store.list_sessions(open_only=True)
         working_jobs = {s["job"] for s in open_sessions if s.get("status") == "working" and s.get("job")}
         counted_active: set[str] = set()
-        busy_goals: set[str] = set()
         for j in self.store.list_jobs(state=list(JOB_HOLDS_LEASE)):
-            ck = cap_key(j["worker"])
-            jm = j.get("machine") or self.machine
-            is_jtalk = j.get("mode") == "talk"
-            reason = (j.get("inputs") or {}).get("reason") if isinstance(j.get("inputs"), dict) else None
-            is_idle_keep = is_jtalk and reason == "keep" and j["id"] not in unsent_jobs
-            if not is_jtalk:
-                held[(jm, ck)] = held.get((jm, ck), 0) + 1
-            if not is_idle_keep and j.get("mode") != "cleanup":
-                active_work[(jm, ck)] = active_work.get((jm, ck), 0) + 1
+            key = (j.get("machine") or self.machine, p.cap_key(j["worker"]))
+            if j.get("mode") != "talk":
+                p.held[key] = p.held.get(key, 0) + 1
+            if self._is_active_work(p, j):
+                self._add_active_work(p, j, key)
                 counted_active.add(j["id"])
-                if j.get("goal"):
-                    busy_goals.add(j["goal"])
         # Done talk jobs whose terminal is still actively working or has queued work count too.
-        for jid in (working_jobs | unsent_jobs):
+        for jid in (working_jobs | p.unsent_jobs):
             if jid in counted_active:
                 continue
-            jj = self.store.get_job(jid)
-            if not jj or jj.get("mode") == "cleanup" or jj.get("state") != "done":
+            j = self.store.get_job(jid)
+            if not j or j.get("mode") == "cleanup" or j.get("state") != "done":
                 continue
-            ck = cap_key(jj["worker"])
-            jm = jj.get("machine") or self.machine
-            active_work[(jm, ck)] = active_work.get((jm, ck), 0) + 1
+            self._add_active_work(p, j, (j.get("machine") or self.machine, p.cap_key(j["worker"])))
             counted_active.add(jid)
-            if jj.get("goal"):
-                busy_goals.add(jj["goal"])
 
-        caps_workers = (caps or {}).get("workers") if isinstance(caps, dict) else {}
-        mw_overrides = machine_worker_overrides(self.config, machine) if self.config is not None else {}
-        routing_on = bool(routing_config(self.config).get("enabled"))
-        quotas_map = None
-        all_machines = None
+    @staticmethod
+    def _is_active_work(p: _Pass, j: dict) -> bool:
+        """False for a cleanup job, and for a talk job that only keeps a session open (`keep`) with
+        nothing queued for it."""
+        if j.get("mode") == "cleanup":
+            return False
+        reason = (j.get("inputs") or {}).get("reason") if isinstance(j.get("inputs"), dict) else None
+        return not (j.get("mode") == "talk" and reason == "keep" and j["id"] not in p.unsent_jobs)
 
-        def _machines_snapshot():
-            nonlocal all_machines
-            if all_machines is None:
-                all_machines = self._all_machines(now)
-            # Overlay the polling runner's live free slots & agents for this pass.
-            snaps = []
-            found_self = False
-            for m in all_machines:
-                mc = dict(m)
-                if mc["machine"] == machine:
-                    found_self = True
-                    mc["online"] = True
-                    mc["paused"] = False
-                    wmap = {k: dict(v) for k, v in (mc.get("workers") or {}).items() if isinstance(v, dict)}
-                    for wn in workers:
-                        wdef = self.registry.worker(wn) if self.registry else None
-                        ck_w = cap_key(wn)
-                        cw_i = caps_workers.get(wn) if isinstance(caps_workers, dict) else None
-                        eff_c = int(cw_i["cap"]) if isinstance(cw_i, dict) and isinstance(cw_i.get("cap"), int) else (wdef.cap if wdef else 1)
-                        rm = max(eff_c - held.get((machine, ck_w), 0), 0)
-                        if wn in capacity:
-                            try:
-                                rm = min(rm, max(int(capacity[wn]) - taken.get(ck_w, 0), 0))
-                            except (TypeError, ValueError):
-                                pass
-                        allowed_a = list(agents[wn]) if (agents and wn in agents) else (
-                            list(cw_i.get("agents") or []) if isinstance(cw_i, dict) and "agents" in cw_i
-                            else (list(wdef.agents) if wdef else []))
-                        wmap[wn] = {**(cw_i if isinstance(cw_i, dict) else {}),
-                                    "cap": eff_c, "free": rm, "agents": allowed_a,
-                                    "blocked": (cw_i.get("blocked") if isinstance(cw_i, dict) else {}) or {}}
-                    mc["workers"] = wmap
-                snaps.append(mc)
-            if not found_self:
-                wmap = {}
-                for wn in workers:
-                    wdef = self.registry.worker(wn) if self.registry else None
-                    ck_w = cap_key(wn)
-                    eff_c = wdef.cap if wdef else 1
-                    rm = max(eff_c - held.get((machine, ck_w), 0), 0)
-                    if wn in capacity:
-                        try:
-                            rm = min(rm, max(int(capacity[wn]) - taken.get(ck_w, 0), 0))
-                        except (TypeError, ValueError):
-                            pass
-                    allowed_a = list(agents[wn]) if (agents and wn in agents) else (list(wdef.agents) if wdef else [])
-                    wmap[wn] = {"cap": eff_c, "free": rm, "agents": allowed_a, "blocked": {}}
-                snaps.append({"machine": machine, "home": machine == self.machine, "online": True,
-                              "paused": False, "priority": self._machine_priority(machine, caps),
-                              "workers": wmap, "agents": {}})
-            return snaps
+    @staticmethod
+    def _add_active_work(p: _Pass, j: dict, key: tuple) -> None:
+        p.active_work[key] = p.active_work.get(key, 0) + 1
+        if j.get("goal"):
+            p.busy_goals.add(j["goal"])
 
-        ready_jobs = self.store.list_jobs(state="ready")
-        goals_cache: dict[str, dict] = {}
-        # Mark goals that already have a ready work job so upper stack layers wait for lower layers.
-        for rj in ready_jobs:
-            if rj.get("mode") == "cleanup":
-                continue
-            r_reason = (rj.get("inputs") or {}).get("reason") if isinstance(rj.get("inputs"), dict) else None
-            if rj.get("mode") == "talk" and r_reason == "keep" and rj["id"] not in unsent_jobs:
-                continue
-            if rj.get("goal"):
-                busy_goals.add(rj["goal"])
+    def _mark_busy_goals(self, p: _Pass, ready_jobs: list) -> None:
+        """A goal with a ready work job is busy too, so upper stack layers wait for lower layers."""
+        for j in ready_jobs:
+            if self._is_active_work(p, j) and j.get("goal"):
+                p.busy_goals.add(j["goal"])
 
-        def _ready_sort_key(rj: dict) -> tuple[int, int]:
-            gid = rj.get("goal") or ""
-            depth = len(self._stack_ancestors(gid, goals_cache)) if gid else 0
+    def _sort_bottom_up(self, p: _Pass, ready_jobs: list) -> None:
+        """Lower stack layers first, then the older job."""
+        def depth_and_number(j: dict) -> tuple[int, int]:
+            gid = j.get("goal") or ""
+            depth = len(self._stack_ancestors(gid, p.goals_cache)) if gid else 0
             try:
-                num = int(str(rj.get("id") or "0").split("-", 1)[-1])
+                num = int(str(j.get("id") or "0").split("-", 1)[-1])
             except ValueError:
                 num = 0
             return (depth, num)
 
-        ready_jobs.sort(key=_ready_sort_key)
+        ready_jobs.sort(key=depth_and_number)
 
-        for j in ready_jobs:
-            wname = canon(j["worker"])
-            ck = cap_key(wname)
-            jm = j.get("machine")
-            is_auto = jm == AUTO_MACHINE
-            # a job with no machine runs on the core's own machine; `machine = "auto"` runs on any
-            # runner whose live capabilities match `(worker, agent)`
-            if wname not in workers:
-                continue
-            if not is_auto and (jm or self.machine) != machine:
-                continue
-            raw_agent = j.get("agent")
-            jagent = raw_agent if raw_agent == AUTO_AGENT else job_agent(j)
-            is_auto_agent = jagent == AUTO_AGENT
-            if agent_disabled(self.config, jagent, wname):
-                out["skipped"].append({"job": j["id"], "reason": f"agent {jagent} is disabled"})
-                continue
-            jinputs = j.get("inputs") if isinstance(j.get("inputs"), dict) else {}
-            exclude_agents = jinputs.get("exclude_agents") if isinstance(jinputs.get("exclude_agents"), list) else []
-            if not is_auto_agent and agents and wname in agents and jagent not in agents[wname]:
-                continue
-            g = goals_cache.get(j["goal"])
-            if g is None:
-                g = self.store.get_goal(j["goal"]) or {}
-                goals_cache[j["goal"]] = g
-            w = self.registry.worker(wname) if self.registry else None
-            is_talk = j.get("mode") == "talk"
-            talk_reason = jinputs.get("reason")
-            is_idle_keep = is_talk and talk_reason == "keep" and j["id"] not in unsent_jobs
-            why = None
-            chosen_agent = None if is_auto_agent else jagent
-            decision = None
-            ov = mw_overrides.get(wname) if isinstance(mw_overrides, dict) else None
-            max_active = ov.get("max_active") if isinstance(ov, dict) else None
-            if not isinstance(max_active, int) or isinstance(max_active, bool) or max_active <= 0:
-                max_active = None
-            if w is None:
-                why = f"no loaded pack defines worker {wname}"
-            elif not w.live:
-                why = "worker not live"
-                self.store.record(Event("job.progress", {"text": why}, source="core", actor="core",
-                                        job=j["id"], key=f"{j['id']}:notlive:{j['attempt'] or 1}", ts=now))
-            elif is_talk and not talk:
-                why = "this runner does not run talk jobs"
-            elif g.get("state") in GOAL_FINAL or (g.get("state") == "parked" and not is_talk):
-                why = f"goal {g.get('id')} is {g.get('state')}"
-            elif self.store.paused(g.get("pack"), g.get("id"), wname):
-                why = "paused"
-            elif not is_idle_keep and j.get("mode") != "cleanup":
-                # Deadlock-free stack ordering: never lease an upper stack layer while an open
-                # ancestor in the same stack has queued, active, or working work.
-                anc_busy = None
-                for aid in self._stack_ancestors(j["goal"], goals_cache):
-                    ag = goals_cache.get(aid) or {}
-                    if ag.get("state") in ("open", "waiting_you") and aid in busy_goals:
-                        anc_busy = aid
-                        break
-                if anc_busy:
-                    why = f"waiting for stack ancestor {anc_busy}"
-                elif max_active is not None and active_work.get((machine, ck), 0) >= max_active:
-                    why = f"worker at max_active ({max_active})"
-            if why is None and not is_talk:
-                cw = caps_workers.get(wname) if isinstance(caps_workers, dict) else None
-                eff_cap = int(cw["cap"]) if isinstance(cw, dict) and isinstance(cw.get("cap"), int) else w.cap
-                room = eff_cap - held.get((machine, ck), 0)
-                if wname in capacity:
-                    try:
-                        room = min(room, int(capacity[wname]) - taken.get(ck, 0))
-                    except (TypeError, ValueError):
-                        from .app import bad        # not at the top: app imports this module
-                        raise bad(f"capacity.{wname} must be a number") from None
-                if room <= 0:
-                    why = "worker at capacity"
-                elif w.agents and (is_auto_agent or exclude_agents or routing_on):
-                    if quotas_map is None:
-                        quotas_map = {(q["account"], q["agent"]): q
-                                      for q in self.quotas.all_effective(now, registry=self.registry)}
-                    role = job_role(j)
-                    decision = self.router.route(
-                        wname, role=role,
-                        requested_agent=AUTO_AGENT if is_auto_agent else jagent,
-                        requested_machine=jm or self.machine,
-                        exclude_agents=exclude_agents,
-                        worker_agents=list(w.agents),
-                        machines=_machines_snapshot(),
-                        quotas=quotas_map,
-                        estimator=self.quotas.estimator,
-                        now=now,
-                        worker_models=self._worker_models(w, role),
-                    )
-                    if decision.winner is None:
-                        why = decision.reason
-                        self._record_routing_wait(j, decision, now)
-                    elif decision.winner["machine"] != machine:
-                        why = f"preferred machine {decision.winner['machine']} available"
-                    else:
-                        chosen_agent = decision.winner["agent"]
-                else:
-                    # Legacy/fixed path (routing disabled, fixed agent): still honor active cooldown
-                    # and Phase 1 preferred-machine check for `machine = "auto"`.
-                    if chosen_agent and w.agents:
-                        acct = self.quotas.account_for(machine, chosen_agent)
-                        eff_q = self.quotas.effective_quota(acct, chosen_agent, now)
-                        if eff_q["status"] == "cooldown":
-                            why = f"{chosen_agent} ({acct}) in cooldown until {eff_q.get('cooldown_in') or eff_q.get('cooldown_until')}"
-                    if why is None and is_auto:
-                        pref = self._preferred_machine_free(machine, wname, chosen_agent, now)
-                        if pref:
-                            why = f"preferred machine {pref} available"
-            if why:
-                out["skipped"].append({"job": j["id"], "reason": why})
-                continue
-            # No key: the fold refuses a second runner (job no longer ready), and a keyed
-            # event would hand that runner the first runner's lease as a "duplicate".
-            lease_body = {"runner": runner, "machine": machine, "until": until}
-            if chosen_agent and chosen_agent != AUTO_AGENT:
-                lease_body["agent"] = chosen_agent
-            ev = self.store.record(Event("job.leased", lease_body,
-                                         source=f"runner:{machine}", actor="core", job=j["id"], ts=now))
-            j = self.store.get_job(j["id"])
-            if ev.rejected or (ev.body or {}).get("runner") != runner or j["lease_owner"] != runner:
-                out["skipped"].append({"job": j["id"], "reason": ev.rejected or
-                                       f"leased by {j['lease_owner']}"})
-                continue
-            if decision is not None and decision.winner is not None:
-                self._record_routing_decision(j, decision, now)
-            if not is_talk:
-                held[(machine, ck)] = held.get((machine, ck), 0) + 1
-                taken[ck] = taken.get(ck, 0) + 1
-            if not is_idle_keep and j.get("mode") != "cleanup":
-                active_work[(machine, ck)] = active_work.get((machine, ck), 0) + 1
-                if j.get("goal"):
-                    busy_goals.add(j["goal"])
-            out["jobs"].append(self._lease_info(self._jv(j), tokens.mint(self.store, j, runner, machine, now), until))
+    # --- whose job it is -------------------------------------------------------------------
+
+    def _match_worker(self, p: _Pass, j: dict) -> _ReadyJob | None:
+        """The job as this pass sees it, or None when it is not for this runner's workers or machine.
+        An alias worker counts as the worker that answers to it. A job with no machine runs on the
+        core's own machine; `machine = "auto"` runs on any runner that has its worker and agent."""
+        canon = getattr(self.registry, "canonical", None) or (lambda n: n)
+        job_agent = getattr(self.registry, "job_agent", None) or (lambda j: j.get("agent"))
+        worker = canon(j["worker"])
+        machine = j.get("machine")
+        if worker not in p.workers:
+            return None
+        if machine != AUTO_MACHINE and (machine or self.machine) != p.machine:
+            return None
+        agent = j.get("agent") if j.get("agent") == AUTO_AGENT else job_agent(j)
+        inputs = j.get("inputs") if isinstance(j.get("inputs"), dict) else {}
+        exclude = inputs.get("exclude_agents")
+        goal = p.goals_cache.get(j["goal"])
+        if goal is None:
+            goal = p.goals_cache[j["goal"]] = self.store.get_goal(j["goal"]) or {}
+        return _ReadyJob(j, worker, p.cap_key(worker), machine, agent, goal,
+                         definition=self.registry.worker(worker) if self.registry else None,
+                         exclude_agents=exclude if isinstance(exclude, list) else [],
+                         is_talk=j.get("mode") == "talk", is_active_work=self._is_active_work(p, j),
+                         chosen_agent=None if agent == AUTO_AGENT else agent)
+
+    def _agent_off(self, r: _ReadyJob) -> str | None:
+        """`[packs] agents_off`, minus the workers in `agents_allow`."""
+        return f"agent {r.agent} is disabled" if agent_disabled(self.config, r.agent, r.worker) else None
+
+    @staticmethod
+    def _runner_has_agent(p: _Pass, r: _ReadyJob) -> bool:
+        """`agents` = {worker: [agents]}: that runner may start those workers' jobs only on those
+        agents (another agent is logged out there, or its pinned model is missing)."""
+        return r.agent == AUTO_AGENT or not p.agents or r.worker not in p.agents or r.agent in p.agents[r.worker]
+
+    # --- why it must wait ------------------------------------------------------------------
+
+    def _first_reason(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """The first rule that keeps the job from this runner now, or None."""
+        why = (self._skip_reason(p, r) or self._hold_upper_layer(p, r) or self._at_max_active(p, r)
+               or self._at_cap(p, r))
+        if why or r.is_talk:
+            return why
+        if r.definition.agents and (r.agent == AUTO_AGENT or r.exclude_agents or p.routing_on):
+            return self._route_by_quota(p, r)
+        return self._check_fixed_agent(p, r)
+
+    def _skip_reason(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """The worker is not live, the runner takes no talk jobs, or the goal is over or paused."""
+        j, g = r.job, r.goal
+        if r.definition is None:
+            return f"no loaded pack defines worker {r.worker}"
+        if not r.definition.live:
+            why = "worker not live"
+            self.store.record(Event("job.progress", {"text": why}, source="core", actor="core",
+                                    job=j["id"], key=f"{j['id']}:notlive:{j['attempt'] or 1}", ts=p.now))
+            return why
+        if r.is_talk and not p.talk:
+            return "this runner does not run talk jobs"
+        if g.get("state") in GOAL_FINAL or (g.get("state") == "parked" and not r.is_talk):
+            return f"goal {g.get('id')} is {g.get('state')}"
+        if self.store.paused(g.get("pack"), g.get("id"), r.worker):
+            return "paused"
+        return None
+
+    def _hold_upper_layer(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """Deadlock-free stack ordering: never lease an upper stack layer while an open ancestor in
+        the same stack has queued, active, or working work."""
+        if not r.is_active_work:
+            return None
+        for aid in self._stack_ancestors(r.job["goal"], p.goals_cache):
+            ancestor = p.goals_cache.get(aid) or {}
+            if ancestor.get("state") in ("open", "waiting_you") and aid in p.busy_goals:
+                return f"waiting for stack ancestor {aid}"
+        return None
+
+    @staticmethod
+    def _at_max_active(p: _Pass, r: _ReadyJob) -> str | None:
+        """`max_active` caps a machine's total active work for a worker: run jobs and non-keep talk."""
+        ov = p.overrides.get(r.worker) if isinstance(p.overrides, dict) else None
+        limit = ov.get("max_active") if isinstance(ov, dict) else None
+        if not r.is_active_work or not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+            return None
+        if p.active_work.get((p.machine, r.cap_key), 0) >= limit:
+            return f"worker at max_active ({limit})"
+        return None
+
+    def _at_cap(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """The worker's cap (shared by its cap group on this machine) and the runner's `capacity`. A
+        talk job never counts against them."""
+        if r.is_talk:
+            return None
+        room = self._cap(p.said_of(r.worker), r.definition) - p.held.get((p.machine, r.cap_key), 0)
+        if r.worker in p.capacity:
+            try:
+                room = min(room, int(p.capacity[r.worker]) - p.taken.get(r.cap_key, 0))
+            except (TypeError, ValueError):
+                from .app import bad        # not at the top: app imports this module
+                raise bad(f"capacity.{r.worker} must be a number") from None
+        return "worker at capacity" if room <= 0 else None
+
+    @staticmethod
+    def _cap(said: dict | None, definition) -> int:
+        """The cap the runner said it has for a worker, else the one in the worker's file."""
+        if isinstance(said, dict) and isinstance(said.get("cap"), int):
+            return int(said["cap"])
+        return definition.cap if definition else 1
+
+    # --- which agent and machine -----------------------------------------------------------
+
+    def _route_by_quota(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """Ask the router for the machine and agent. Sets `r.decision`, and `r.chosen_agent` when this
+        machine wins. The quotas are read for the first job that needs them."""
+        if p.quotas is None:
+            p.quotas = {(q["account"], q["agent"]): q
+                        for q in self.quotas.all_effective(p.now, registry=self.registry)}
+        role = job_role(r.job)
+        r.decision = self.router.route(
+            r.worker, role=role,
+            requested_agent=r.agent,
+            requested_machine=r.machine or self.machine,
+            exclude_agents=r.exclude_agents,
+            worker_agents=list(r.definition.agents),
+            machines=self._machines_snapshot(p),
+            quotas=p.quotas,
+            estimator=self.quotas.estimator,
+            now=p.now,
+            worker_models=self._worker_models(r.definition, role),
+        )
+        winner = r.decision.winner
+        if winner is None:
+            self._record_routing_wait(r.job, r.decision, p.now)
+            return r.decision.reason
+        if winner["machine"] != p.machine:
+            return f"preferred machine {winner['machine']} available"
+        r.chosen_agent = winner["agent"]
+        return None
+
+    def _machines_snapshot(self, p: _Pass) -> list[dict]:
+        """The machine list, read once per pass, with the polling runner's live free slots and agents."""
+        if p.all_machines is None:
+            p.all_machines = self._all_machines(p.now)
+        snaps, found_self = [], False
+        for m in p.all_machines:
+            mc = dict(m)
+            if mc["machine"] == p.machine:
+                found_self = True
+                mc["online"] = True
+                mc["paused"] = False
+                mc["workers"] = {k: dict(v) for k, v in (mc.get("workers") or {}).items() if isinstance(v, dict)}
+                mc["workers"].update((wn, self._live_worker(p, wn, p.said_of(wn))) for wn in p.workers)
+            snaps.append(mc)
+        if not found_self:
+            snaps.append({"machine": p.machine, "home": p.machine == self.machine, "online": True,
+                          "paused": False, "priority": self._machine_priority(p.machine, p.caps),
+                          "workers": {wn: self._live_worker(p, wn, None) for wn in p.workers}, "agents": {}})
+        return snaps
+
+    def _live_worker(self, p: _Pass, name: str, said: dict | None) -> dict:
+        """One worker of the polling runner as the router sees it: what the runner said about it, with
+        the cap, free slots and agents that hold at this point of the pass."""
+        definition = self.registry.worker(name) if self.registry else None
+        key, said = p.cap_key(name), said if isinstance(said, dict) else {}
+        cap = self._cap(said, definition)
+        free = max(cap - p.held.get((p.machine, key), 0), 0)
+        if name in p.capacity:
+            try:
+                free = min(free, max(int(p.capacity[name]) - p.taken.get(key, 0), 0))
+            except (TypeError, ValueError):
+                pass
+        if p.agents and name in p.agents:
+            agents = list(p.agents[name])
+        elif "agents" in said:
+            agents = list(said.get("agents") or [])
+        else:
+            agents = list(definition.agents) if definition else []
+        return {**said, "cap": cap, "free": free, "agents": agents, "blocked": said.get("blocked") or {}}
+
+    def _check_fixed_agent(self, p: _Pass, r: _ReadyJob) -> str | None:
+        """Routing disabled and a fixed agent, or a worker with no agents: still honor an active
+        cooldown, and the preferred machine for `machine = "auto"`."""
+        agent = r.chosen_agent
+        if agent and r.definition.agents:
+            acct = self.quotas.account_for(p.machine, agent)
+            q = self.quotas.effective_quota(acct, agent, p.now)
+            if q["status"] == "cooldown":
+                return f"{agent} ({acct}) in cooldown until {q.get('cooldown_in') or q.get('cooldown_until')}"
+        if r.machine == AUTO_MACHINE:
+            pref = self._preferred_machine_free(p.machine, r.worker, agent, p.now)
+            if pref:
+                return f"preferred machine {pref} available"
+        return None
+
+    # --- the lease -------------------------------------------------------------------------
+
+    def _mint_lease(self, p: _Pass, r: _ReadyJob) -> None:
+        """Lease the job, count it for the rest of the pass, and answer it with a fresh token."""
+        # No key: the fold refuses a second runner (job no longer ready), and a keyed
+        # event would hand that runner the first runner's lease as a "duplicate".
+        lease_body = {"runner": p.runner, "machine": p.machine, "until": p.until}
+        if r.chosen_agent and r.chosen_agent != AUTO_AGENT:
+            lease_body["agent"] = r.chosen_agent
+        ev = self.store.record(Event("job.leased", lease_body, source=f"runner:{p.machine}", actor="core",
+                                     job=r.job["id"], ts=p.now))
+        j = self.store.get_job(r.job["id"])
+        if ev.rejected or (ev.body or {}).get("runner") != p.runner or j["lease_owner"] != p.runner:
+            p.out["skipped"].append({"job": j["id"], "reason": ev.rejected or f"leased by {j['lease_owner']}"})
+            return
+        if r.decision is not None and r.decision.winner is not None:
+            self._record_routing_decision(j, r.decision, p.now)
+        key = (p.machine, r.cap_key)
+        if not r.is_talk:
+            p.held[key] = p.held.get(key, 0) + 1
+            p.taken[r.cap_key] = p.taken.get(r.cap_key, 0) + 1
+        if r.is_active_work:
+            self._add_active_work(p, j, key)
+        token = tokens.mint(self.store, j, p.runner, p.machine, p.now)
+        p.out["jobs"].append(self._lease_info(self._jv(j), token, p.until))
 
     def _record_routing_wait(self, job: dict, dec, now: str) -> None:
         jid = job["id"]
