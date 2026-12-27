@@ -6,7 +6,7 @@ Behaviour does not change. The step names should use the words the project alrea
 
 **Blocked by:** 08 (Lease logic moved out of the API class)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] No function in the lease class is longer than about 60 lines
 - [ ] Each named step has its own unit tests that run without a server
