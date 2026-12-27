@@ -656,7 +656,8 @@ class BoardInBrowser(_InBrowser):
         got = self.urls()
         self.assertIn(f"v1/events?goal={self.s['g_run']}&order=desc&limit=1000", got)
         self.assertIn("v1/events?type=manager.decided&order=desc&limit=500", got)
-        self.assertEqual([u for u in got if "after=" in u], [])
+        # The live stream may (re)open at any moment, and resumes with `after=`: not a page of events.
+        self.assertEqual([u for u in got if "after=" in u and not u.startswith("v1/stream")], [])
         # Decisions bounds finished goals and answered questions by `since=`.
         self.assertTrue(any(u.startswith("v1/questions?state=answered&since=") for u in got), got)
         self.assertNotIn("v1/goals?state=done,dropped", got)
