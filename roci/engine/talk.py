@@ -9,6 +9,8 @@
 - `rehome(store, registry, now)`: retries owner input on closed or gone finished sessions and
   saved goal messages stranded behind a sleeping session. Each move withdraws and requeues the
   input once. A cutover skips input from before the first run. When a move fails, the owner is told.
+- `tell_unsure(store, registry, events, now)`: tells the owner once about each message that a talk job
+  could not confirm (`unsure_inputs` in its result).
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -238,6 +240,11 @@ def _unprefixed(text: str, p) -> str:
     return t
 
 
+def _shown(text) -> str:
+    words = str(text or "")
+    return words if len(words) <= 300 else words[:299] + "…"
+
+
 def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
     """Withdraw an item rehome will not move, and tell the owner once."""
     from .core import apply
@@ -245,11 +252,40 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
     store.record(Event("session.input.withdrawn", {"job": item["job"], "input_seq": seq,
                                                    "reason": f"not delivered: {why}"[:500]},
                        source="core", actor="core", job=item["job"], key=f"inbox:{seq}:rehome", ts=now))
-    words = str(item.get("text") or "")
-    shown = words if len(words) <= 300 else words[:299] + "…"
+    shown = _shown(item.get("text"))
     apply(store, [RequestEffect(key=f"inbox:{seq}:rehome:told", goal=gid, kind="telegram.send", payload={
         "kind": "problem", "goal": gid,
         "text": f"{gid}: your words were not delivered ({why}). They were: {shown}"})], now, registry)
+
+
+def tell_unsure(store, registry, events, now: str) -> list:
+    """For each talk job result among `events` that names messages which may not have reached the
+    agent (`unsure_inputs`: their seqs, from the runner): one `telegram.send` problem per message,
+    keyed by it, with its words. Nothing is queued again: they may have arrived. Returns the seqs told
+    now. A result without the field (an older runner) and any other job's tell nothing."""
+    from .core import apply
+    out = []
+    for ev in events:
+        seqs = (ev.body or {}).get("unsure_inputs")
+        if ev.type != "job.result" or ev.rejected or not ev.job or not isinstance(seqs, list):
+            continue
+        job = store.get_job(ev.job)
+        if not talk.is_talk(job):
+            continue
+        gid = job["goal"]
+        for seq in seqs:
+            if not isinstance(seq, int) or isinstance(seq, bool):
+                continue
+            q = store.get_event(seq)
+            if q is None or q.type != "session.input.queued" or q.job != ev.job:
+                continue
+            done = apply(store, [RequestEffect(key=f"inbox:{seq}:unsure:told", goal=gid, kind="telegram.send", payload={
+                "kind": "problem", "goal": gid,
+                "text": f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
+                        "type it again. Look at the session, and send it again if it is missing. It was: "
+                        f"{_shown((q.body or {}).get('text'))}"})], now, registry)
+            out += [seq] if done else []
+    return out
 
 
 def keep(store, registry, now: str) -> list:
