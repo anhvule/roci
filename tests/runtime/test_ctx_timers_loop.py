@@ -83,7 +83,7 @@ class CtxTest(unittest.TestCase):
             ctx.http("GET", "file:///etc/hosts")
 
     def test_state_is_read_only(self):
-        st = store()
+        st = store(self)
         ctx = Ctx(None, st)
         self.assertEqual(ctx.state.list_goals(), [])
         for name in ("append", "record", "kv_set", "cursor_set", "conn", "tx"):
@@ -102,7 +102,7 @@ class CtxTest(unittest.TestCase):
 
 class TimersTest(unittest.TestCase):
     def test_fire_due_and_next(self):
-        st = store()
+        st = store(self)
         reg = registry(SAMPLE)
         core = Core(st, reg)
         st.record(goal_created_event(reg, "sample", "demo", inputs={"count": 1, "parts": ["a"]}, ts=T0))
@@ -119,7 +119,7 @@ class TimersTest(unittest.TestCase):
 
 class LoopTest(unittest.TestCase):
     def setUp(self):
-        self.st = store()
+        self.st = store(self)
         self.reg = registry(SAMPLE, CORE_PACK)
         self.core = Core(self.st, self.reg)
         self.clock = Clock(T0)

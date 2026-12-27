@@ -64,6 +64,7 @@ class SamplePack(unittest.TestCase):
     def test_replay_gives_the_same_commands(self):
         reg = load_packs([SAMPLE])
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         sim.start_goal("sample-flow", title="Demo", inputs={"count": 2, "parts": ["a", "b"]})
         sim.feed({"type": "you.said", "body": {"text": "go", "via": "cli", "reply_to": "G-1"}})
         sim.feed({"type": "you.tapped", "body": {"ref": "Q-1", "option": "yes", "via": "telegram"}})

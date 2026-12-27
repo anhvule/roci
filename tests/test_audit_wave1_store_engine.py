@@ -376,6 +376,7 @@ class EngineAuditTests(unittest.TestCase):
         reg = self._peer_registry()
         # 1) Paused goal receives peer event -> held -> re-delivered on core.resumed
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         a = sim.start_goal("peerflow", title="a", links={"item": "ITEM-1"}, inputs={})
         b = sim.start_goal("peerflow", title="b", links={"item": "ITEM-2"}, inputs={"waits_on": ["ITEM-1"]})
         sim.feed({"type": "core.paused", "body": {"scope": b}})
@@ -388,6 +389,7 @@ class EngineAuditTests(unittest.TestCase):
 
         # 2) Parked goal receives peer event -> held -> re-delivered on reopen
         sim2 = Simulator(reg)
+        self.addCleanup(sim2.store.close)
         a2 = sim2.start_goal("peerflow", title="a2", links={"item": "ITEM-10"}, inputs={})
         b2 = sim2.start_goal("peerflow", title="b2", links={"item": "ITEM-20"}, inputs={"waits_on": ["ITEM-10"]})
         sim2.feed({"type": "goal.state", "goal": b2, "body": {"state": "parked", "reason": "hold"}})

@@ -54,7 +54,9 @@ class DaemonTest(unittest.TestCase):
     def make(self, packs=(SAMPLE,), live=(), **kw):
         state = tmpdir(self)
         cfg = config(cfg_text(state, packs, live))
-        return Daemon(cfg, service_modules=(), factories=[], **kw)
+        d = Daemon(cfg, service_modules=(), factories=[], **kw)
+        self.addCleanup(d.store.close)
+        return d
 
     def test_starts_and_stops_cleanly_with_the_sample_pack(self):
         d = self.make()
@@ -142,6 +144,7 @@ class DaemonTest(unittest.TestCase):
         state = tmpdir(self)
         cfg = config(cfg_text(state, (SAMPLE,)) + '[services]\ndisabled = ["json"]\n')
         d = Daemon(cfg, service_modules=("json",), factories=[])
+        self.addCleanup(d.store.close)
         self.assertEqual(d._service_modules, [])
 
     def test_main_runs_until_the_stop_event(self):

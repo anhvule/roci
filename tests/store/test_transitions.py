@@ -11,7 +11,7 @@ UNTIL = "2026-01-01T00:01:30Z"
 
 class JobTransitions(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
         self.j = make_job(self.s, self.g)
 
@@ -58,7 +58,7 @@ class JobTransitions(unittest.TestCase):
 
     def test_result_ok_partial_done_failed_failed(self):
         for verdict, want in (("ok", "done"), ("partial", "done"), ("failed", "failed")):
-            s = new_store()
+            s = new_store(self)
             g = make_goal(s)
             j = make_job(s, g)
             run_job(s, j)
@@ -83,7 +83,7 @@ class JobTransitions(unittest.TestCase):
                      [("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S"})],
                      [("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S"}),
                       ("job.waiting", {"on": "question"})]):
-            s = new_store()
+            s = new_store(self)
             j = make_job(s, make_goal(s))
             for t, b in prep:
                 s.append(ev(t, b, job=j))
@@ -120,7 +120,7 @@ class JobTransitions(unittest.TestCase):
         ends = [[("job.result", {"verdict": "failed", "summary": "x"})], [("job.lost", {"reason": "lease"})],
                 [("job.cancelled", {"reason": "stop"})]]
         for end in ends:
-            s = new_store()
+            s = new_store(self)
             j = make_job(s, make_goal(s))
             run_job(s, j)
             for t, b in end:
@@ -136,7 +136,7 @@ class JobTransitions(unittest.TestCase):
                  [("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S"}),
                   ("job.waiting", {"on": "you"})]]
         for prep in steps:
-            s = new_store()
+            s = new_store(self)
             j = make_job(s, make_goal(s))
             for t, b in prep:
                 s.append(ev(t, b, job=j))
@@ -171,7 +171,7 @@ class JobTransitions(unittest.TestCase):
 
 class GoalTransitions(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
 
     def state(self):
@@ -259,7 +259,7 @@ class GoalTransitions(unittest.TestCase):
 
 class QuestionTransitions(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
         self.j = make_job(self.s, self.g)
         run_job(self.s, self.j)
@@ -318,6 +318,7 @@ class QuestionTransitions(unittest.TestCase):
 
     def test_product_answer_uses_the_configured_owner_actor(self):
         s = Store.open(":memory:", owner_actor="pat")
+        self.addCleanup(s.close)
         g = make_goal(s)
         qid = s.record(ev("question.asked", {"text": "Stake or Earn?", "tags": ["product"]}, goal=g)).question
         e = s.record(ev("question.answered", {"answer": "Earn", "by": "you"}, question=qid, actor="owner"))

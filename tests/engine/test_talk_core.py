@@ -23,6 +23,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.reg = load_packs([PACK])
         self.store = Store.open(":memory:", "pat")
+        self.addCleanup(self.store.close)
         self.core = Core(self.store, self.reg, strict=True, keep_sessions=self.KEEP)
         self.now = T0
         self.n = 0

@@ -148,6 +148,7 @@ class EveryRoute(ServerCase):
         resp = conn.getresponse()
         self.assertEqual(resp.getheader("Content-Type"), "text/event-stream")
         resp.fp.readline()
+        resp.close()      # the stream never ends, so the response keeps the socket open
         conn.close()
 
         page = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)

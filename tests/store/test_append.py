@@ -11,7 +11,7 @@ from ._util import T0, ev, make_goal, make_job, new_store
 
 class AppendTest(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
 
     def test_same_key_twice_stores_one_event_and_returns_same_seq(self):
         a = self.s.append(ev("schedule.fired", {"name": "brief"}, key="sched:brief:1"))

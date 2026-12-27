@@ -64,7 +64,7 @@ class TriggerTest(unittest.TestCase):
         root = write_pack(os.path.join(tmpdir(self), "trig"),
                           {"pack.toml": PACK, "adapters/trig.py": ADAPTER})
         self.reg = registry(root)
-        self.store = store()
+        self.store = store(self)
         self.clock = Clock(T0)
         self.ctx = Ctx(None, self.store, clock=self.clock)
         self.runner = TriggerRunner(self.store, self.reg, self.ctx, clock=self.clock)

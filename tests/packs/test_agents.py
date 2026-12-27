@@ -167,6 +167,7 @@ class EngineTest(unittest.TestCase):
     def setUp(self):
         self.reg = make_registry()
         self.sim = Simulator(self.reg)
+        self.addCleanup(self.sim.store.close)
 
     def start(self, **inputs):
         g = self.sim.start_goal("flow", title="t", inputs={"ticket": "T-1", **inputs})

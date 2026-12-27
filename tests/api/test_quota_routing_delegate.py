@@ -618,6 +618,7 @@ class QuotaAutoRouterAndDelegationTests(unittest.TestCase):
 
         hb = HeadlessBackend(machine="host-a", popen=fake_popen)
         st = Store.open(":memory:")
+        self.addCleanup(st.close)
         reg = _make_registry()
         from dataclasses import replace
         reg.defs["delegate-review"] = replace(reg.defs["delegate-review"], backend="headless")
@@ -650,6 +651,7 @@ class QuotaAutoRouterAndDelegationTests(unittest.TestCase):
         hb = HeadlessBackend(machine="host-a", popen=lambda *a, **kw: _FakeProc(
             1, "", "Error 429: Rate limit reached. Resets in 45 minutes."))
         st = Store.open(":memory:")
+        self.addCleanup(st.close)
         reg = _make_registry()
         reg.workers["delegate-review"] = reg.worker("delegate-review")
         from dataclasses import replace

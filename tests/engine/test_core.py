@@ -29,7 +29,7 @@ class PureSweeps(unittest.TestCase):
 
 class LeaseExpiry(unittest.TestCase):
     def test_lease_more_than_5_minutes_past_due_is_lost_on_next_step(self):
-        sim, gid = sim_for(registry(job_flow()))
+        sim, gid = sim_for(self, registry(job_flow()))
         run(sim, "J-1")                                     # leased until 00:01:30
         sim.now = "2026-01-01T00:06:30Z"
         sim.step()
@@ -45,7 +45,7 @@ class LeaseExpiry(unittest.TestCase):
         self.assertEqual(len(sim.store.events(type="job.lost")), 1)
 
     def test_renewed_lease_is_kept(self):
-        sim, gid = sim_for(registry(job_flow()))
+        sim, gid = sim_for(self, registry(job_flow()))
         run(sim, "J-1")
         sim.now = "2026-01-01T00:05:00Z"
         sim.feed({"type": "job.leased", "job": "J-1", "body": {"runner": "r1", "until": "2026-01-01T00:06:30Z"}})
@@ -58,6 +58,7 @@ class Apply(unittest.TestCase):
     def setUp(self):
         self.reg = registry(job_flow(), space="per_goal")
         self.s = Store.open(":memory:")
+        self.addCleanup(self.s.close)
         self.s.append(goal_created_event(self.reg, "thing", "t", ts=T0))
 
     def test_once_per_key(self):
@@ -113,6 +114,7 @@ class Apply(unittest.TestCase):
         reg = registry(job_flow(), hooks=hooks,
                        effects={"note.send": "tap", "github.pr.merge": "tap"})
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         s.append(Event("job.created", {"step": "build", "worker": "w", "auto_merge": True}, goal="G-1", ts=T0))
         s.append(Event("job.created", {"step": "build", "worker": "w"}, goal="G-1", ts=T0))
@@ -200,6 +202,7 @@ class CoreStep(unittest.TestCase):
     def test_error_parks_goal_and_others_continue(self):
         reg = registry(job_flow(inputs={"x": "{goal.inputs.x}"}))
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "broken", ts=T0))
         s.append(goal_created_event(reg, "thing", "fine", inputs={"x": 1}, ts=T0))
         rep = Core(s, reg).step(T0)
@@ -211,6 +214,7 @@ class CoreStep(unittest.TestCase):
     def test_paused_scope_skips(self):
         reg = registry(job_flow())
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(Event("core.paused", {"scope": "t"}, ts=T0))
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         Core(s, reg).step(T0)
@@ -228,6 +232,7 @@ class CoreStep(unittest.TestCase):
     def test_event_while_paused_is_kept_for_the_resumed_goal(self):
         for scope in ("G-1", "t", "all"):
             sim = Simulator(registry(self.wait_flow()))
+            self.addCleanup(sim.store.close)
             gid = sim.start_goal("flow")
             sim.feed({"type": "core.paused", "body": {"scope": scope}})
             sim.feed({"type": "you.said", "goal": gid, "body": {"text": "go"}})
@@ -238,6 +243,7 @@ class CoreStep(unittest.TestCase):
 
     def test_event_while_paused_is_kept_until_a_later_tick(self):
         sim = Simulator(registry(self.wait_flow()))
+        self.addCleanup(sim.store.close)
         gid = sim.start_goal("flow")
         sim.feed({"type": "core.paused", "body": {"scope": "t"}})
         sim.feed({"type": "you.said", "goal": gid, "body": {"text": "go"}})
@@ -252,6 +258,7 @@ class CoreStep(unittest.TestCase):
         for scope in ("G-1", "t", "all"):
             reg = registry(job_flow())
             s = Store.open(":memory:")
+            self.addCleanup(s.close)
             core = Core(s, reg)
             s.append(goal_created_event(reg, "thing", "x", ts=T0))
             core.step(T0)
@@ -270,6 +277,7 @@ class CoreStep(unittest.TestCase):
         """Matches saved DB state where a paused goal was stopped before final bypassed pause."""
         reg = registry(job_flow())
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         core = Core(s, reg)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         core.step(T0)
@@ -307,6 +315,7 @@ class CoreStep(unittest.TestCase):
 
         reg = registry(wf, hooks={"ask_once": ask_once})
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         core = Core(s, reg)
         s.append(goal_created_event(reg, "thing", "x", links={"pr": "https://github.com/o/r/pull/1"}, ts=T0))
         core.step(T0)
@@ -328,6 +337,7 @@ class CoreStep(unittest.TestCase):
 
         reg = registry(self.wait_flow(do="flaky"), hooks={"flaky": flaky})
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         core = Core(s, reg)
         core.step(T0)
@@ -346,6 +356,7 @@ class CoreStep(unittest.TestCase):
 
         reg = registry(self.wait_flow(do="boom", enter=["note.send:hi"]), hooks={"boom": boom})
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         core = Core(s, reg)
         core.step(T0)
@@ -363,6 +374,7 @@ class CoreStep(unittest.TestCase):
 
     def test_event_while_parked_is_kept_for_the_reopened_goal(self):
         sim = Simulator(registry(self.wait_flow()))
+        self.addCleanup(sim.store.close)
         gid = sim.start_goal("flow")
         sim.feed({"type": "goal.state", "goal": gid, "body": {"state": "parked", "reason": "hold"}})
         sim.feed({"type": "you.said", "goal": gid, "body": {"text": "go"}})
@@ -372,12 +384,14 @@ class CoreStep(unittest.TestCase):
 
     def test_timer_due_at_once_fires_in_the_same_step(self):
         sim = Simulator(registry(self.wait_flow(after="0m -> end.dropped")))
+        self.addCleanup(sim.store.close)
         gid = sim.start_goal("flow")
         self.assertEqual((sim.goal(gid)["step"], sim.goal(gid)["state"]), ("end.dropped", "dropped"))
 
     def test_tick_reevaluates_and_cursor_advances(self):
         reg = registry(job_flow())
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         core = Core(s, reg)
         core.step(T0)
@@ -388,6 +402,7 @@ class CoreStep(unittest.TestCase):
 
     def test_simulator_feed_returns_new_commands_only(self):
         sim = Simulator(registry(job_flow()))
+        self.addCleanup(sim.store.close)
         sim.start_goal("flow")
         self.assertEqual(len(sim.commands), 1)
         self.assertEqual(sim.step(), [])
@@ -404,7 +419,7 @@ class CloseAfter(unittest.TestCase):
         d = job_flow(on={"ok": "end.done", "partial": "end.done", "failed": "end.dropped", "lost": "manager"})
         if close_after is not None:
             d["close_after"] = close_after
-        sim, gid = sim_for(registry(d))
+        sim, gid = sim_for(self, registry(d))
         jid = sim.store.list_jobs(goal=gid)[0]["id"]
         run(sim, jid, ("job.result", {"verdict": "ok", "summary": "s"}))
         self.assertEqual(sim.store.get_goal(gid)["state"], "done")
@@ -425,7 +440,7 @@ class CloseAfter(unittest.TestCase):
         d = job_flow(on={"ok": "end.done", "partial": "end.done", "failed": "end.dropped", "lost": "manager"})
         if close_after is not None:
             d["close_after"] = close_after
-        sim, gid = sim_for(registry(d))
+        sim, gid = sim_for(self, registry(d))
         jid = sim.store.list_jobs(goal=gid)[0]["id"]
         run(sim, jid, ("job.result", {"verdict": "failed", "summary": "s"}))
         self.assertEqual(sim.store.get_goal(gid)["state"], "dropped")
@@ -445,7 +460,7 @@ class CloseAfter(unittest.TestCase):
         d["step"]["other"] = {"type": "wait", "for": ["tick"], "after": "1h -> end.done"}
         if close_after is not None:
             d["close_after"] = close_after
-        sim, gid = sim_for(registry(d))
+        sim, gid = sim_for(self, registry(d))
         jid = sim.store.list_jobs(goal=gid)[0]["id"]
         run(sim, jid, ("job.lost", {"reason": "lease"}))
         self.assertEqual(sim.store.get_goal(gid)["step"], "manager")
@@ -471,7 +486,7 @@ class CloseAfter(unittest.TestCase):
                      retries=0)
         d["close_after"] = ["build"]
         reg = registry(d)
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         jid = sim.store.list_jobs(goal=gid)[0]["id"]
         run(sim, jid, ("job.lost", {"reason": "lease"}))
         sim.store.record(Event("job.retry", {"attempt": 2}, job=jid, ts="2026-01-01T00:05:00Z"))

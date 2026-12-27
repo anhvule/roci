@@ -111,7 +111,7 @@ def random_events(rng: random.Random, n: int, known: dict):
 class RebuildTest(unittest.TestCase):
     def run_seed(self, seed):
         rng = random.Random(seed)
-        s = new_store()
+        s = new_store(self)
         known = {k: [] for k in ("goal", "job", "q", "effect", "timer", "session", "inbox")}
         rejected = 0
         for created, e in random_events(rng, 400, known):
@@ -138,7 +138,7 @@ class RebuildTest(unittest.TestCase):
                 self.assertGreater(len(live["jobs"]), 0)
 
     def test_rebuild_twice_is_stable(self):
-        s = new_store()
+        s = new_store(self)
         s.append(ev("goal.created", {"kind": "k", "workflow": "wf", "step": "a"}))
         s.rebuild()
         first = s.dump_projections()

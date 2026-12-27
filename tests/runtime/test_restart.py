@@ -29,9 +29,9 @@ class Run:
 
 
 class World:
-    def __init__(self, cfg_text="machine = \"m5\"\n"):
+    def __init__(self, test, cfg_text="machine = \"m5\"\n"):
         self.reg = registry(CORE_PACK)
-        self.store = store()
+        self.store = store(test)
         self.clock = Clock(T0)
         self.run = Run()
         self.extra = []
@@ -62,13 +62,13 @@ class World:
 
 class BlockersTest(unittest.TestCase):
     def test_hc_sessions_running_or_waiting_do_not_block(self):
-        w = World()
+        w = World(self)
         w.job("smoke", "running")
         w.job("smoke", "waiting")
         self.assertEqual(restart.blockers(w.store, w.reg, "m5"), [])
 
     def test_headless_jobs_and_starting_jobs_block(self):
-        w = World()
+        w = World(self)
         a = w.job("brief", "running")
         b = w.job("smoke", "leased")
         bl = restart.blockers(w.store, w.reg, "m5")
@@ -79,19 +79,19 @@ class BlockersTest(unittest.TestCase):
         self.assertTrue(any("starting" in x for x in bl))
 
     def test_headless_job_on_another_machine_does_not_block(self):
-        w = World()
+        w = World(self)
         w.job("brief", "running", machine="macbook")
         self.assertEqual(restart.blockers(w.store, w.reg, "m5"), [])
 
 
 class ServiceTest(unittest.TestCase):
     def test_nothing_asked_nothing_happens(self):
-        w = World()
+        w = World(self)
         self.assertEqual(w.svc.check(), "idle")
         self.assertEqual(w.run.calls, [])
 
     def test_restarts_after_two_safe_checks_and_clears_the_wish(self):
-        w = World()
+        w = World(self)
         restart.want(w.store, goal="G-7", reason="fix", now=T0)
         restart.want(w.store, goal="G-8", reason="fix 2", now=T0)
         self.assertEqual(w.svc.check(), "waiting")
@@ -106,7 +106,7 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(run[-1].endswith(os.path.join("bin", "restart.sh")))
 
     def test_waits_while_something_would_be_lost(self):
-        w = World()
+        w = World(self)
         w.job("brief", "running")
         restart.want(w.store, goal="G-7", now=T0)
         for _ in range(3):
@@ -115,7 +115,7 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse(restart.status(w.store)["safe"])
 
     def test_a_service_turn_blocks(self):
-        w = World()
+        w = World(self)
         w.extra = ["agent turn x is running"]
         restart.want(w.store, now=T0)
         w.svc.check()
@@ -123,7 +123,7 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(restart.status(w.store)["blockers"], ["agent turn x is running"])
 
     def test_tells_once_when_it_waits_long(self):
-        w = World()
+        w = World(self)
         w.job("brief", "running")
         restart.want(w.store, goal="G-7", now=T0)
         w.clock.now = "2026-01-01T00:20:00Z"
@@ -134,7 +134,7 @@ class ServiceTest(unittest.TestCase):
         self.assertIn("still waits", w.store.events(type="goal.created", goal=notes[0]["id"])[0].body["inputs"]["text"])
 
     def test_auto_off_waits_for_now(self):
-        w = World("machine = \"m5\"\n[restart]\nauto = false\n")
+        w = World(self, "machine = \"m5\"\n[restart]\nauto = false\n")
         restart.want(w.store, now=T0)
         self.assertEqual(w.svc.check(), "off")
         wish = restart.wanted(w.store)
@@ -144,7 +144,7 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(w.svc.check(), "restarting")
 
     def test_after_start_tells_once(self):
-        w = World()
+        w = World(self)
         w.store.kv_set(restart.STARTED_KV, json.dumps({"at": T0, "goals": ["G-7"]}))
         w.svc.after_start()
         w.svc.after_start()
@@ -153,7 +153,7 @@ class ServiceTest(unittest.TestCase):
         self.assertIsNone(w.store.kv_get(restart.STARTED_KV))
 
     def test_after_start_skips_notify_for_plain_restart_without_goals(self):
-        w = World()
+        w = World(self)
         w.store.kv_set(restart.STARTED_KV, json.dumps({"at": T0, "goals": []}))
         w.svc.after_start()
         notes = [g for g in w.store.list_goals() if g.get("kind") == "notify"]
@@ -161,7 +161,7 @@ class ServiceTest(unittest.TestCase):
         self.assertIsNone(w.store.kv_get(restart.STARTED_KV))
 
     def test_effect_records_the_wish(self):
-        w = World()
+        w = World(self)
         r = restart.RestartEffect(w.store).send({"goal": "G-3", "reason": "x"}, None)
         self.assertEqual(r["goals"], ["G-3"])
         self.assertEqual(restart.wanted(w.store)["goals"], ["G-3"])
@@ -180,7 +180,7 @@ class TelegramGoalCommandTest(unittest.TestCase):
         with open(p, "w", encoding="utf-8") as f:
             f.write(text)
         self.reg = registry(self.pack)
-        self.store = store()
+        self.store = store(self)
         self.bot = ConsoleBot()
         self.svc = TelegramService(self.store, config("[telegram]\nuser_id = 4242\n"), bot=self.bot,
                                    registry=self.reg, clock=Clock(T0))
@@ -211,7 +211,7 @@ class NoHcTest(unittest.TestCase):
     """Without hc the service restarts through restart.sh in its own process session."""
 
     def world(self, check_code):
-        w = World()
+        w = World(self)
         calls, spawned = [], []
 
         def run(argv, **kw):

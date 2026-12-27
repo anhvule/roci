@@ -17,7 +17,7 @@ def keyboard_datas(msg):
 
 class DropTest(unittest.TestCase):
     def test_other_user_and_group_chat_produce_no_event_and_no_reply(self):
-        w = World()
+        w = World(self)
         before = w.store.last_seq()
         updates = [private(1, "/stop G-1", from_id=OTHER_ID), private(2, "hello", from_id=OTHER_ID),
                    private(3, "hello", chat_type="group", chat_id=-5),
@@ -31,12 +31,12 @@ class DropTest(unittest.TestCase):
         self.assertEqual(w.store.kv_get("telegram:dropped"), "6")
 
     def test_no_user_id_drops_everything(self):
-        w = World(cfg=config(user_id=None))
+        w = World(self, cfg=config(user_id=None))
         self.assertIsNone(w.feed(private(1, "hi")))
         self.assertEqual(w.store.events(type="you.said"), [])
 
     def test_owner_edit_is_not_a_drop(self):
-        w = World()
+        w = World(self)
         u = private(9, "edited")
         u["edited_message"] = u.pop("message")
         before = w.store.last_seq()
@@ -45,7 +45,7 @@ class DropTest(unittest.TestCase):
         self.assertEqual((w.store.last_seq(), w.bot.sent), (before, []))
 
     def test_poll_once_moves_the_offset(self):
-        w = World()
+        w = World(self)
         w.bot.feed(private(7, "hello"))
         w.bot.feed(private(8, "x", from_id=OTHER_ID))
         self.assertEqual(w.svc.poll_once(0), 2)
@@ -55,7 +55,7 @@ class DropTest(unittest.TestCase):
 
 class QuestionTapTest(unittest.TestCase):
     def setUp(self):
-        self.w = World()
+        self.w = World(self)
         self.gid = self.w.goal()
         self.qid = self.w.ask(self.gid)
         self.w.svc.sync()
@@ -130,7 +130,7 @@ class QuestionTapTest(unittest.TestCase):
 
 class QuestionAgentTest(unittest.TestCase):
     def test_saved_question_edits_tracked_card_with_routed_agent(self):
-        w = World()
+        w = World(self)
         gid = w.goal()
         jid = w.record("job.created", {"worker": "sample-worker", "agent": "auto"}, goal=gid).job
         w.record("job.leased", {"runner": "r", "until": "2026-01-01T13:00:00Z", "agent": "codex"}, job=jid)
@@ -153,7 +153,7 @@ class QuestionAgentTest(unittest.TestCase):
         self.assertNotIn("agent_title", w.store.get_question(qid))
 
     def test_child_goal_question_includes_parent_title_without_mutating_row(self):
-        w = World()
+        w = World(self)
         parent_gid = w.goal(title="Ship wallet redesign")
         apply(w.store, [CreateGoal(key="k:child", kind="sample", title="ABC-7", parent=parent_gid,
                                    inputs={"count": 1, "parts": ["a"]})], w.clock(), w.reg)
@@ -172,7 +172,7 @@ class QuestionAgentTest(unittest.TestCase):
 
 class ApprovalTest(unittest.TestCase):
     def test_long_draft_goes_out_in_three_parts_and_one_carries_buttons(self):
-        w = World(describe=lambda e: {"target": "#general", "draft": "d" * 9000})
+        w = World(self, describe=lambda e: {"target": "#general", "draft": "d" * 9000})
         gid = w.goal(actor="core", source="core")
         eid = w.effect(gid)
         w.svc.sync()
@@ -192,7 +192,7 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(w.bot.edits[-1]["rows"], [])
 
     def test_skip_declines(self):
-        w = World()
+        w = World(self)
         gid = w.goal(actor="core", source="core")
         eid = w.effect(gid, draft="short")
         w.svc.sync()
@@ -204,7 +204,7 @@ class ApprovalTest(unittest.TestCase):
 
 class StateMessagesTest(unittest.TestCase):
     def test_started_with_stop_then_result(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         w.goal(title="scheduled", actor="core", source="trigger:schedule")
         w.svc.sync()
@@ -218,7 +218,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertEqual(w.bot.edits[-1]["rows"], [])
 
     def test_front_door_create_goal_gets_started(self):
-        w = World()
+        w = World(self)
         inputs = {"count": 2, "parts": ["a"]}
         apply(w.store, [CreateGoal(key="said:5:goal:1", kind="sample", title="Front door goal", inputs=inputs,
                                    words="build it"),
@@ -232,7 +232,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertTrue(keyboard_datas(started[0]))
 
     def test_done_goal_gets_a_result(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         w.svc.sync()
         w.record("goal.state", {"state": "done", "reason": "finished"}, goal=gid, actor="core")
@@ -242,7 +242,7 @@ class StateMessagesTest(unittest.TestCase):
                         any(head(e["text"]).startswith(f"Done {gid}") for e in w.bot.edits))
 
     def test_confirmed_delivery_refreshes_the_saved_result_and_approval(self):
-        w = World()
+        w = World(self)
         gid = w.goal()
         eid = w.effect(gid, draft="Reply draft")
         kind = w.store.get_effect(eid)["kind"]
@@ -274,7 +274,7 @@ class StateMessagesTest(unittest.TestCase):
             if state["broken"]:
                 return {"target": "linear.create", "draft": "", "broken": "ticket 1 needs team"}
             return {"target": "Linear: 1 ticket", "draft": "Fix thing"}
-        w = World()
+        w = World(self)
         w.svc._describe = describe
         w.svc.BROKEN_GRACE_S = 0
         gid = w.goal()
@@ -308,7 +308,7 @@ class StateMessagesTest(unittest.TestCase):
             if state["broken"]:
                 return {"target": "linear.create", "draft": "", "broken": "missing team"}
             return {"target": "Linear: 1 ticket", "draft": "Healed"}
-        w = World()
+        w = World(self)
         w.clock = lambda: now[0]
         w.svc.clock = lambda: now[0]
         w.svc._describe = describe
@@ -336,7 +336,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertIn("ended without clearing", msg)
 
     def test_pr_ready_and_problem_and_runner_pause(self):
-        w = World()
+        w = World(self)
         gid = w.goal(actor="core", source="core")
         w.record("job.created", {"step": "wait_go", "worker": "sample-worker", "mode": "run", "inputs": {},
                                  "attempt": 1}, goal=gid)
@@ -366,7 +366,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertTrue(any("Resumed." in t for t in edited))
 
     def test_pr_ready_dedupes_per_goal_and_skips_merged(self):
-        w = World()
+        w = World(self)
         gid = w.goal(actor="core", source="core")
         w.record("job.created", {"step": "build", "worker": "sample-worker", "mode": "run", "inputs": {},
                                  "attempt": 1}, goal=gid)
@@ -407,7 +407,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertIsNone(w.svc.find(j3, "pr_ready"))
 
     def test_restart_does_not_resend(self):
-        w = World()
+        w = World(self)
         gid = w.goal()
         w.ask(gid)
         w.svc.sync()
@@ -418,7 +418,7 @@ class StateMessagesTest(unittest.TestCase):
         self.assertEqual(len(w.bot.sent), n)
 
     def test_a_bad_event_is_skipped_and_later_items_still_go_out(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         real = w.svc._on_event
 
@@ -447,7 +447,7 @@ class StateMessagesTest(unittest.TestCase):
                     self.fail -= 1
                     raise TelegramError("network error", retryable=True)
                 return super().send(*a, **kw)
-        w = World()
+        w = World(self)
         w.svc.bot = w.bot = Flaky()
         gid = w.goal(actor="core", source="core")
         qid = w.ask(gid)
@@ -461,7 +461,7 @@ class StateMessagesTest(unittest.TestCase):
 
 class CommandTest(unittest.TestCase):
     def test_commands(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         w.feed(private(60, "/now"))
         self.assertIn("Active goals (1)", w.bot.sent[-1]["text"])
@@ -494,7 +494,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual((ev.actor, ev.source), ("owner", "telegram"))
 
     def test_resume_reopens_a_parked_goal(self):
-        w = World()
+        w = World(self)
         gid = w.goal()
         w.record("goal.state", {"state": "parked", "reason": "x"}, goal=gid, actor="owner")
         w.feed(private(72, f"/resume {gid}"))
@@ -507,7 +507,7 @@ class CommandTest(unittest.TestCase):
         self.assertIsNone(parse_command("/"))
 
     def test_plain_text_is_you_said(self):
-        w = World()
+        w = World(self)
         w.feed(private(73, "build the export screen"))
         [ev] = w.store.events(type="you.said")
         self.assertEqual(ev.body, {"text": "build the export screen", "via": "telegram"})
@@ -526,7 +526,7 @@ class QuietTest(unittest.TestCase):
         self.assertFalse(in_quiet(None, "2026-01-01T12:00:00Z", _utc()))
 
     def test_quiet_hours_send_silently(self):
-        w = World(clock=Clock("2026-01-01T23:45:00Z"))
+        w = World(self, clock=Clock("2026-01-01T23:45:00Z"))
         gid = w.goal(actor="core", source="core")
         w.ask(gid)
         w.svc.sync()
@@ -582,7 +582,7 @@ class FailureTest(unittest.TestCase):
 
     def test_account_errors_wait_instead_of_giving_up(self):
         for msg in ("sendMessage: Bad Request: chat not found", "sendMessage: Forbidden: bot was blocked by the user"):
-            w = World()
+            w = World(self)
             self.quiet_logs(w)
             w.svc.bot = w.bot = LiveBot()
             w.bot.send_error = TelegramError(msg, retryable=False)
@@ -600,7 +600,7 @@ class FailureTest(unittest.TestCase):
         self.assertFalse(TelegramError("Bad Request: BUTTON_URL_INVALID", retryable=False).account)
 
     def test_a_message_error_still_gives_up_that_ref_only(self):
-        w = World()
+        w = World(self)
         self.quiet_logs(w)
         w.svc.bot = w.bot = LiveBot()
         w.bot.send_error = TelegramError("Bad Request: BUTTON_URL_INVALID", retryable=False)
@@ -612,7 +612,7 @@ class FailureTest(unittest.TestCase):
         self.assertIsNotNone(w.svc.find(q2, "question"))
 
     def test_console_rows_are_resent_when_live(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         qid = w.ask(gid)
         w.svc.sync()
@@ -634,7 +634,7 @@ class FailureTest(unittest.TestCase):
         self.assertEqual(len(live.sent), n)
 
     def test_failed_store_write_keeps_the_offset(self):
-        w = World()
+        w = World(self)
         self.quiet_logs(w)
         real, calls = w.store.record, []
 
@@ -654,7 +654,7 @@ class FailureTest(unittest.TestCase):
         self.assertEqual(len(w.store.events(type="you.said")), 1)
 
     def test_an_update_that_keeps_failing_is_let_go_with_a_reply(self):
-        w = World()
+        w = World(self)
         self.quiet_logs(w)
 
         def broken(ev):
@@ -671,7 +671,7 @@ class FailureTest(unittest.TestCase):
         self.assertIn("try again", w.bot.sent[-1]["text"])
 
     def test_a_message_edit_error_does_not_stall_later_events(self):
-        w = World()
+        w = World(self)
         self.quiet_logs(w)
         w.svc.bot = w.bot = LiveBot()
         gid = w.goal(title="Build it")
@@ -684,7 +684,7 @@ class FailureTest(unittest.TestCase):
         self.assertEqual(int(w.store.kv_get("telegram:cursor")), w.store.last_seq())
 
     def test_a_tapped_proposal_goal_gets_started(self):
-        w = World()
+        w = World(self)
         gid = w.goal(actor="core", source="core")
         qid = w.ask(gid, options=[{"id": "start", "label": "Start"}, {"id": "skip", "label": "Skip"}])
         w.record("you.tapped", {"ref": qid, "option": "start", "via": "telegram"}, actor="owner")
@@ -698,7 +698,7 @@ class FailureTest(unittest.TestCase):
         self.assertIn("Proposed", started[0])
 
     def test_pause_and_resume_take_a_lower_case_id(self):
-        w = World()
+        w = World(self)
         gid = w.goal()
         w.feed(private(80, f"/pause {gid.lower()}"))
         self.assertTrue(w.store.paused(gid))
@@ -730,7 +730,7 @@ class FixRoundTest(unittest.TestCase):
 
     def test_console_run_leaves_live_rows_for_the_live_bot(self):
         from roci.telegram.service import TelegramService
-        w = World()
+        w = World(self)
         w.svc.bot = w.bot = LiveBot()
         qid = w.ask(w.goal(actor="core", source="core"))
         w.svc.sync()
@@ -750,7 +750,7 @@ class FixRoundTest(unittest.TestCase):
 
     def test_a_failed_part_is_retried_on_the_next_sync(self):
         bot = PartBot({2}, TelegramError("sendMessage: network error (timed out)"))
-        w = World(describe=lambda e: {"target": "#g", "draft": "\U0001F680" * 4500})
+        w = World(self, describe=lambda e: {"target": "#g", "draft": "\U0001F680" * 4500})
         w.svc.bot = w.bot = bot
         self.quiet_logs(w.svc)
         eid = w.effect(w.goal(actor="core", source="core"))
@@ -771,7 +771,7 @@ class FixRoundTest(unittest.TestCase):
 
     def test_a_part_that_keeps_failing_is_let_go_and_the_rest_still_go_out(self):
         bot = PartBot({2, 3, 4}, TelegramError("Bad Request: message is too long", retryable=False))
-        w = World(describe=lambda e: {"target": "#g", "draft": "d" * 9000})
+        w = World(self, describe=lambda e: {"target": "#g", "draft": "d" * 9000})
         w.svc.bot = w.bot = bot
         self.quiet_logs(w.svc)
         w.effect(w.goal(actor="core", source="core"))
@@ -782,7 +782,7 @@ class FixRoundTest(unittest.TestCase):
         self.assertEqual(w.store.kv_keys("telegram:parts:"), [])
 
     def test_proposal_goal_is_found_by_by_you(self):
-        w = World()
+        w = World(self)
         apply(w.store, [CreateGoal(key="triage:x:1", kind="sample", title="Proposed by you",
                                    inputs={"count": 2, "parts": ["a"]}, by="you"),
                         CreateGoal(key="triage:x:2", kind="sample", title="Not proposed",

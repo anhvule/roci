@@ -11,11 +11,12 @@ from ._util import job_flow, registry
 T0 = "2026-01-01T00:00:00Z"
 
 
-def store(guard):
+def store(test, guard):
     hooks = {} if guard is None else {"merge_guard": guard}
     reg = registry(job_flow(), hooks=hooks,
                    effects={"github.pr.merge": "tap", "github.pr.ready": "tap", "note.send": "tap"})
     s = Store.open(":memory:")
+    test.addCleanup(s.close)
     s.append(goal_created_event(reg, "thing", "x", ts=T0))
     s.append(Event("job.created", {"step": "build", "worker": "w", "auto_merge": True}, goal="G-1", ts=T0))
     s.append(Event("job.created", {"step": "build", "worker": "w"}, goal="G-1", ts=T0))
@@ -30,7 +31,7 @@ class PrReadyPolicy(unittest.TestCase):
             kinds.append(effect["kind"])
             return effect["payload"].get("ok") is True
 
-        s, reg = store(guard)
+        s, reg = store(self, guard)
         apply(s, [
             RequestEffect(key="r1", goal="G-1", job="J-1", kind="github.pr.ready", payload={"ok": True}, policy="auto"),
             RequestEffect(key="r2", goal="G-1", job="J-1", kind="github.pr.ready", payload={"ok": False}, policy="auto"),
@@ -42,7 +43,7 @@ class PrReadyPolicy(unittest.TestCase):
         self.assertIn("github.pr.ready", kinds)
 
     def test_ready_without_a_guard_is_tap(self):
-        s, reg = store(None)
+        s, reg = store(self, None)
         apply(s, [RequestEffect(key="r", goal="G-1", job="J-1", kind="github.pr.ready", policy="auto")], T0, reg)
         self.assertEqual(s.list_effects()[0]["policy"], "tap")
 
@@ -53,6 +54,7 @@ class GoalBy(unittest.TestCase):
         self.assertEqual(goal_created_event(reg, "thing", "x", by="you").body["by"], "you")
         self.assertNotIn("by", goal_created_event(reg, "thing", "x").body)
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         apply(s, [CreateGoal(key="c1", kind="thing", title="proposal", by="you")], T0, reg)
         [e] = s.events(type="goal.created")
         self.assertEqual(e.body["by"], "you")
@@ -63,6 +65,7 @@ class AskHoldsGoal(unittest.TestCase):
     def test_ask_with_holds_goal_false_leaves_the_goal_open(self):
         reg = registry(job_flow())
         s = Store.open(":memory:")
+        self.addCleanup(s.close)
         s.append(goal_created_event(reg, "thing", "x", ts=T0))
         apply(s, [Ask(key="G-1:fd:ask:1", goal="G-1", question={"text": "Send to J-1?", "holds_goal": False})],
               T0, reg)

@@ -30,7 +30,7 @@ class FakeEffect:
 class EffectTest(unittest.TestCase):
     def setUp(self):
         self.reg = registry(SAMPLE)
-        self.store = store()
+        self.store = store(self)
         self.clock = Clock(T0)
         g = self.store.record(goal_created_event(self.reg, "sample", "demo", inputs={"count": 1, "parts": ["a"]},
                                                  ts=T0))
@@ -215,7 +215,7 @@ class EffectTest(unittest.TestCase):
 
     def test_effect_step_finishes_after_a_dry_run(self):
         reg = registry(SAMPLE, CORE_PACK)
-        st = store()
+        st = store(self)
         core = Core(st, reg)
         gid = st.record(goal_created_event(reg, "brief", "brief", ts=T0)).goal
         core.step(T0)

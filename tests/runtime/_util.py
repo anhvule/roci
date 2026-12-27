@@ -41,8 +41,11 @@ def tmpdir(test) -> str:
     return d.name
 
 
-def store():
-    return Store.open(":memory:")
+def store(test):
+    """A store in memory, closed when `test` ends."""
+    st = Store.open(":memory:")
+    test.addCleanup(st.close)
+    return st
 
 
 def registry(*paths):

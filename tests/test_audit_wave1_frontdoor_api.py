@@ -489,7 +489,7 @@ class ApiWave1Test(ServerCase):
 
 class TelegramWave1Test(unittest.TestCase):
     def test_telegram_rows_uses_read_lock_not_write_tx(self):
-        w = TgWorld()
+        w = TgWorld(self)
         gid = w.goal()
         w.svc.sync()
 
@@ -501,7 +501,7 @@ class TelegramWave1Test(unittest.TestCase):
         self.assertIsNotNone(row)
 
     def test_new_slash_commands(self):
-        w = TgWorld()
+        w = TgWorld(self)
         local_m = w.svc.config.machine
         gid = w.goal(title="Fix checkout")
         w.record("job.created", {"step": "work", "worker": "sample-worker", "mode": "run",
@@ -550,7 +550,7 @@ class TelegramWave1Test(unittest.TestCase):
         self.assertIn("builder 1/2 free", w.bot.sent[-1]["text"])
 
     def test_forwarded_messages_preserve_metadata_and_do_not_run_commands(self):
-        w = TgWorld()
+        w = TgWorld(self)
         gid = w.goal()
         u = private(10, f"/stop {gid}", forward_origin={
             "type": "user", "sender_user": {"first_name": "Sam", "username": "samdev"},
@@ -591,7 +591,7 @@ class TelegramWave1Test(unittest.TestCase):
             self.assertIn(expected_path, said.body["text"])
 
     def test_parked_goal_problem_buttons_and_taps(self):
-        w = TgWorld()
+        w = TgWorld(self)
         gid = w.goal(title="Flaky task")
         w.record("job.created", {"step": "work", "worker": "sample-worker", "mode": "run",
                                  "inputs": {}, "attempt": 1}, goal=gid)
@@ -612,7 +612,7 @@ class TelegramWave1Test(unittest.TestCase):
         self.assertEqual(w.store.get_goal(gid)["state"], "open")
 
     def test_blocked_question_offers_quick_key_buttons_and_sends_key(self):
-        w = TgWorld()
+        w = TgWorld(self)
         local_m = w.svc.config.machine
         gid = w.goal(title="Blocked task")
         w.record("job.created", {"step": "work", "worker": "sample-worker", "mode": "run",

@@ -58,7 +58,7 @@ class SleepPassTest(unittest.TestCase):
         root = write_pack(tmpdir(self) + "/nap", {"pack.toml": PACK, "workers/north.toml": WORKER,
                                                   "workflows/work.toml": FLOW})
         self.reg = load_packs([CORE_PACK, root])
-        self.store = new_store()
+        self.store = new_store(self)
         self.core = Core(self.store, self.reg)
         self.clock = Clock(at(0))
         self.sleep = SleepPass(self.store, self.reg, clock=self.clock)

@@ -58,11 +58,13 @@ def tap(update_id, data, msg_id, *, from_id=OWNER_ID, chat_type="private"):
 
 
 class World:
-    """A store with the sample pack, a ConsoleBot and the service (no threads)."""
+    """A store with the sample pack, a ConsoleBot and the service (no threads). The store closes
+    when `test` ends."""
 
-    def __init__(self, cfg=None, clock=None, describe=None):
+    def __init__(self, test, cfg=None, clock=None, describe=None):
         self.reg = load_packs([SAMPLE])
         self.store = Store.open(":memory:")
+        test.addCleanup(self.store.close)
         self.clock = clock or Clock()
         self.bot = ConsoleBot()
         self.svc = TelegramService(self.store, cfg or config(), bot=self.bot, registry=self.reg,
