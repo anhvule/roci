@@ -1019,17 +1019,31 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `ok` only when the agent was seen busy or on a later turn with no other input to explain it. Else it
   ends `{verdict: partial, summary, unsure_inputs: [<input seq>, …]}`, also when other input was answered.
   `talking.unsure_inputs` (pure) reads all of this from the stored events (the `inbox:<seq>:unsure` note),
-  so a restart loses nothing. For each seq `engine.talk.tell_unsure` (in `Core.step`) sends one
+  so a restart loses nothing. Input with no stored outcome (below) is unsure too. For each seq `engine.talk.tell_unsure` (in `Core.step`) sends one
   `telegram.send` problem, key `inbox:<seq>:unsure:told`, quoting the words. Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
   `lost`), no adapter observe; blocked asks as ever. A lost terminal is resumed like a run job's, by
   id with no first message; a resume that fails (or fails to come back) ends it `lost`.
+- The outcome of typing (`Runner._type_input`): `session.input.sent` is stored before the text is typed and
+  carries `tracked: true`, which promises an outcome: `session.input.typed {job, input_seq}` (key
+  `inbox:<seq>:typed`) once the typing worked, the input queued again (`inbox:<seq>:again`) after a
+  `status_mismatch`, else the note or event of an unsure input. A tracked one with none is open
+  (`talking.open_inputs`, pure): the runner stopped in between, the core did not take the outcome, or the
+  answer to `session.input.sent` was lost, and then nothing was typed. A success or a second queueing the
+  core did not take is stored on a later pass (`_store_outcomes`); after a restart the runner reads its own
+  open inputs back from the events (`_seed_open`). `_settle_open` gives each an outcome and types nothing:
+  `session.input.typed {seen: true}` when `talking.unsure_inputs` finds a sign that it arrived; on a job that
+  is over `session.input.unsure`, followed up as below; on an active run job the `inbox:<seq>:unsure` progress
+  note once the start grace has passed, or just before Roci nudges the agent, because its next
+  turn is then no sign (no message to the owner). An active talk job counts it when it ends. A
+  `session.input.sent` without `tracked` (an older runner, or a sleeping session woken by the words) is
+  never open.
 - Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
   `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
   `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped
   and `session.closed {reason: "agent exited"}` so the core rehomes them; workflow input is left.
   Input whose typing failed with anything but `status_mismatch` is never typed again. A done job takes no
   progress note and sends no new result, so the runner stores `session.input.unsure {job, input_seq, session,
-  turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended during the typing. Once the start
+  turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended (or was lost or cancelled) during the typing. Once the start
   grace has passed it stores `session.input.unconfirmed {job, input_seq}` (key `inbox:<seq>:unconfirmed`),
   unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). After a
   restart the runner reads its own unsure inputs with no outcome back from the events (`_seed_unsure`), and

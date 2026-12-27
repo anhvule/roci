@@ -29,7 +29,7 @@
     "job.started", "job.progress", "job.waiting", "job.resumed", "job.result", "job.lost", "job.retry",
     "job.cancelled", "job.cleaned", "job.handoff", "session.started", "session.status",
     "session.reattached", "session.resumed", "session.closed", "session.input.queued",
-    "session.input.sent", "session.input.unsure", "session.input.unconfirmed", "question.asked", "question.routed", "question.answered",
+    "session.input.sent", "session.input.typed", "session.input.unsure", "session.input.unconfirmed", "question.asked", "question.routed", "question.answered",
     "effect.requested", "effect.approved", "effect.declined", "effect.sent", "effect.failed", "effect.reconciled",
     "manager.decided", "agent.turn", "timer.set", "timer.fired", "schedule.fired", "tick",
     "linear.ticket.changed", "linear.mention", "jira.issue.changed", "jira.mention", "github.pr.changed", "github.pr.merged",
@@ -2925,7 +2925,8 @@
       case "session.closed": return ["Session closed", b.reason || ""];
       case "session.input.queued": return ["Message queued for the session", clip(b.text, 200)];
       case "session.input.sent": return ["Message typed into the session", ""];
-      case "session.input.unsure": return ["Typing the message failed; it may have arrived", b.error || ""];
+      case "session.input.typed": return [b.seen ? "The agent acted on the message" : "Typing the message worked", ""];
+      case "session.input.unsure": return ["The message may not have arrived", b.error || ""];
       case "session.input.unconfirmed": return ["No sign that the message arrived", ""];
       case "session.input.withdrawn": return ["Message withdrawn", b.reason || ""];
       case "question.asked": return ["Question asked", clip(b.text, 240)];

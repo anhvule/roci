@@ -38,9 +38,10 @@ from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import SessionSleeper
 from .sweep import sweep
-from .talking import UNCONFIRMED, UNSURE, TalkJobs, unsure_inputs
+from .talking import SENT, TYPED, UNCONFIRMED, UNSURE, TalkJobs, open_inputs, unsure_inputs
 
 BLOCKED_SCREEN_MAX = 1500
+NO_OUTCOME = "the runner stopped or the core did not answer"    # why typed input has no stored outcome
 WAKE_MIN_S = 2.0            # at most one terminal-change tick per this many seconds
 QUIET_EVENT_TYPES = frozenset({"title"})
 
@@ -213,6 +214,9 @@ class Runner:
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
         self._unsure: dict = {}             # input seq -> (job, goal, since): typed into a done job, may be lost
+        self._open: dict = {}               # input seq -> [job, goal, since, error]: no outcome stored
+        self._open_seeded = False
+        self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
         self._live_rows: dict = {}          # per pass: backend -> [SessionInfo] | None (shared with sweep)
@@ -459,6 +463,7 @@ class Runner:
         if not self.paused:
             self._lease()
         self._heartbeat()
+        self._store_outcomes()
         for jid in list(self.held):
             try:
                 self.tend(jid)
@@ -1816,11 +1821,14 @@ class Runner:
             body = {"job": jid, "input_seq": seq, "turn": info.turn}
             if session and session.get("id"):
                 body["session"] = session["id"]     # typed input counts per session (talk.unused_fresh)
-            ev = self.emit("session.input.sent", body,
-                           job=jid, key=f"inbox:{seq}:sent")
+            # `tracked`: an outcome follows, so a stop before it can be told from a success
+            ev = self.emit(SENT, {**body, "tracked": True}, job=jid, key=f"inbox:{seq}:sent")
         except Exception as e:  # noqa: BLE001 — not recorded means not typed
             self.log(f"{jid}: input {seq} not typed: recording it failed: {type(e).__name__}: {e}")
+            # the core may have stored it and only its answer was lost: then it is never typed
+            self._open[seq] = [jid, job["goal"], None, "the core did not answer"]
             return False
+        self._open.pop(seq, None)
         if (ev.get("body") or {}).get("_rejected"):
             self.log(f"{jid}: input {seq} not typed: {ev['body']['_rejected']}")
             return False
@@ -1834,24 +1842,104 @@ class Runner:
                          "order": item.get("order") or seq}
                 if item.get("only_at"):
                     again["only_at"] = item["only_at"]
-                self.emit("session.input.queued", again, job=jid, key=f"inbox:{seq}:again")
+                self._outcome(seq, "session.input.queued", again, job=jid, key=f"inbox:{seq}:again")
             else:
                 # at most once: it is not typed again, but the board says it may be lost
-                self._note_unsure(job, seq, body, e.kind or "error")
+                self._failed_typing(job, seq, body, e.kind or "error")
             return False
+        except Exception as e:  # noqa: BLE001 — no backend should raise it, and it may have arrived
+            self.log(f"{jid}: input {seq} recorded as sent but not typed: {type(e).__name__}: {e}")
+            self._failed_typing(job, seq, body, type(e).__name__)
+            return False
+        self._outcome(seq, TYPED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:typed")
         return True
 
+    def _outcome(self, seq: int, type_: str, body: dict, **kw) -> None:
+        """Store what typing input `seq` came to. What the core does not take is stored on a later
+        pass (`_store_outcomes`); a runner that stops before that finds the input open again."""
+        try:
+            self.emit(type_, body, **kw)
+        except Exception as e:  # noqa: BLE001 — the words are typed or refused either way
+            self.log(f"{kw.get('job')}: what typing input {seq} came to is not stored, again next tick: "
+                     f"{type(e).__name__}: {e}")
+            self._outbox[seq] = (type_, body, kw)
+
+    def _failed_typing(self, job, seq: int, sent: dict, error: str) -> None:
+        """`_note_unsure`; when the core does not take it, the input stays open (`_settle_open`)."""
+        try:
+            self._note_unsure(job, seq, sent, error)
+        except Exception as e:  # noqa: BLE001 — the failure is kept, whatever the core said
+            self.log(f"{job['id']}: that typing input {seq} failed is not stored, again next tick: "
+                     f"{type(e).__name__}: {e}")
+            self._open[seq] = [job["id"], job["goal"], None, error]
+
+    def _store_outcomes(self) -> None:
+        """Before anything is typed in a pass: store the outcomes the core did not take, and after a
+        restart find this machine's inputs that have none."""
+        try:
+            for seq, (type_, body, kw) in sorted(self._outbox.items()):
+                self.emit(type_, body, **kw)
+                del self._outbox[seq]
+            if not self._open_seeded:
+                self._seed_open()
+                self._open_seeded = True
+        except Exception as e:  # noqa: BLE001 — the rest of the pass goes on
+            self.log(f"what typed input came to is not stored or read, again next tick: {type(e).__name__}: {e}")
+
+    def _seed_open(self) -> None:
+        """After a restart: this machine's tracked inputs with no outcome (`talking.open_inputs`)."""
+        typed = {(e.get("body") or {}).get("input_seq") for e in self.client.events(type=TYPED, all_pages=True)}
+        for e in self.client.events(type=SENT, all_pages=True):
+            b = e.get("body") or {}
+            if b.get("tracked") is True and e.get("source") == self.source and not b.get("_rejected") \
+                    and b.get("input_seq") not in typed:
+                self._open.setdefault(b["input_seq"], [e.get("job"), e.get("goal"), None, None])
+
+    def _settle_open(self, only: str | None = None, last_look: bool = False) -> None:
+        """Each input with no stored outcome gets one. The agent was seen to act on it
+        (`talking.unsure_inputs`): `session.input.typed {seen}`. Else, on a job that is over:
+        `session.input.unsure`, which `_settle_unsure` follows up. On an active run job the note of a known
+        failure, once the start grace has passed since the core could be asked, or now with `last_look`
+        (Roci is about to nudge the agent, so the agent's next turn is no sign). An active talk job
+        settles it when it ends (`TalkJobs._end`)."""
+        for seq, item in sorted(self._open.items()):
+            jid, gid, since, error = item
+            if only is not None and jid != only:
+                continue
+            try:
+                job = self.client.get_job(jid)
+                evs = self.client.events(goal=gid, all_pages=True)
+                since = item[2] = since or self.now
+                waited = last_look or ids.seconds_between(self.now, since) >= self.resume_wait_s
+                sent = next((e for e in evs if e.get("type") == SENT and e.get("job") == jid
+                             and (e.get("body") or {}).get("input_seq") == seq), None)
+                if job is None or (sent is not None and seq not in open_inputs(evs, jid)):
+                    pass                    # nothing to follow up, or its outcome is stored
+                elif sent is None:
+                    if not waited:
+                        continue            # the core may still be storing it
+                elif seq not in unsure_inputs(evs, jid)[0]:
+                    self.emit(TYPED, {"job": jid, "input_seq": seq, "seen": True}, job=jid, key=f"inbox:{seq}:typed")
+                elif job.get("state") in JOB_ACTIVE and (job.get("mode") == TALK or not waited):
+                    continue
+                else:
+                    body = {k: v for k, v in sent["body"].items() if k != "tracked"}
+                    self._note_unsure(job, seq, body, error or NO_OUTCOME)
+            except ClientError as e:
+                self.log(f"{jid}: what typing input {seq} came to is not settled, again next tick: {e}")
+                continue
+            del self._open[seq]
+
     def _note_unsure(self, job, seq: int, sent: dict, error: str) -> None:
-        """Typing input `seq` failed and it may have arrived: a progress note on an active job. A done
-        job takes no note (it may also have ended during the typing): `session.input.unsure`, which
+        """Typing input `seq` failed and it may have arrived: a progress note on an active job. A job that
+        is over takes no note (it may also have ended during the typing): `session.input.unsure`, which
         `_settle_unsure` follows up."""
         jid = job["id"]
-        if job.get("state") != "done":
+        if job.get("state") in JOB_ACTIVE:
             ev = self.emit("job.progress", {"text": f"Queued input {seq} may not have reached the "
                                                     f"agent: typing it failed ({error})."},
                            job=jid, key=f"inbox:{seq}:unsure")
-            if not (ev.get("body") or {}).get("_rejected") or \
-                    (self.client.get_job(jid) or {}).get("state") != "done":
+            if not (ev.get("body") or {}).get("_rejected"):
                 return
         self.emit(UNSURE, {**sent, "error": error}, job=jid, key=f"inbox:{seq}:unsure:done")
         # the clock, not this pass's time: the failed call itself can take longer than the wait
@@ -1899,6 +1987,7 @@ class Runner:
                             self._finished_inbox.add(j["id"])
         for jid in sorted(self._finished):
             self._watch_finished(jid)
+        self._settle_open()
         self._settle_unsure()
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
         for e in evs:
@@ -2552,6 +2641,7 @@ class Runner:
             return self._withdraw_idle(job, a.reason)
         if a.kind == "nudge":
             text = self.adapter(worker).resume_text(job) if worker else "Continue the job."
+            self._settle_open(only=jid, last_look=True)
             try:
                 self._send_at_rest(backend, ref, info, text)
             except BackendError as e:

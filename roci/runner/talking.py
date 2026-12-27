@@ -20,6 +20,8 @@ TALK_SILENT_S = 600             # a talk agent that reports no status this long 
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
 _NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
+SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too
+TYPED = "session.input.typed"               # the typing worked, or (`seen`) the agent was seen to act on it
 UNSURE = "session.input.unsure"             # typing into a done job's session failed: it may have arrived
 UNCONFIRMED = "session.input.unconfirmed"   # and no sign came that it did: the core tells the owner
 
@@ -34,17 +36,41 @@ def _hc_reported(info) -> bool:
     return bool(st.get("state") if isinstance(st, dict) else st)
 
 
+def _mine(events, jid: str) -> list:
+    return [e for e in events if e.get("job") == jid and not (e.get("body") or {}).get("_rejected")]
+
+
+def open_inputs(events, jid: str) -> set:
+    """The seqs of job `jid`'s inputs with no stored outcome: the runner stopped before it knew whether
+    typing them worked, or the core did not take what it stored. Only a `session.input.sent` marked
+    `tracked` promises an outcome; one without (an older runner's) is never open. Pure."""
+    sent, known = set(), set()
+    for e in _mine(events, jid):
+        t, b = e.get("type"), e.get("body") or {}
+        m = _NOTED.fullmatch(str(e.get("key") or ""))
+        if t == SENT and b.get("tracked") is True:
+            sent.add(b.get("input_seq"))
+        elif m:
+            known.add(int(m[1]))
+        elif t in (TYPED, UNSURE):
+            known.add(b.get("input_seq"))
+        elif t == "job.result":
+            known.update(b.get("unsure_inputs") or ())
+    return sent - known
+
+
 def unsure_inputs(events, jid: str) -> tuple:
     """`(unsure, typed, since)` of job `jid`, from its goal's events in order: the seqs of the inputs
     that may not have reached the agent (typing them failed: the `:unsure` note of an active job, the
-    `session.input.unsure` event of a done one), how many
+    `session.input.unsure` event of a done one; or it has no stored outcome: `open_inputs`), how many
     inputs were typed or tried, and when the last one failed while it is the last one, else None.
 
     An unsure input counts as arrived once the agent is seen busy or on a later turn. That says
     something about it only while nothing else could be the cause: no input typed before it is still
     unanswered, none was typed after it, and its terminal was not started again. Read from the stored
     events, so a runner restart loses nothing. Pure."""
-    mine = [e for e in events if e.get("job") == jid and not (e.get("body") or {}).get("_rejected")]
+    mine = _mine(events, jid)
+    unknown = open_inputs(mine, jid)
     noted: dict = {"unsure": {}, "again": {}}
     for e in mine:
         m = _NOTED.fullmatch(str(e.get("key") or ""))
@@ -52,12 +78,14 @@ def unsure_inputs(events, jid: str) -> tuple:
             noted[m[2]][int(m[1])] = e.get("ts")
         elif e.get("type") == UNSURE:
             noted["unsure"][(e.get("body") or {}).get("input_seq")] = e.get("ts")
+        elif e.get("type") == SENT and (e.get("body") or {}).get("input_seq") in unknown:
+            noted["unsure"][e["body"]["input_seq"]] = e.get("ts")
     unsure, typed = [], 0
     last, alone = None, False       # the last input while it is unsure; whether a sign is about it
     waits, turn = False, 0          # an input is not answered yet; the turn it was typed on
     for e in mine:
         t, b = e.get("type"), e.get("body") or {}
-        if t == "session.input.sent":
+        if t == SENT:
             seq = b.get("input_seq")
             if seq in noted["again"]:
                 continue            # refused by the status check: queued again under a new seq
