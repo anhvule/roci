@@ -519,9 +519,9 @@ class Machines(RunnerCase):
         self.assertEqual(s["machine"], "mb")
 
     def test_goal_machine_input_places_its_jobs(self):
-        sim, gid = sim_for(registry(job_flow()), inputs={"machine": "macbook"})
+        sim, gid = sim_for(self, registry(job_flow()), inputs={"machine": "macbook"})
         self.assertEqual(sim.store.get_job("J-1")["machine"], "macbook")
-        sim2, _ = sim_for(registry(job_flow()), inputs={"t": "x"})
+        sim2, _ = sim_for(self, registry(job_flow()), inputs={"t": "x"})
         self.assertIsNone(sim2.store.get_job("J-1")["machine"])
 
     def test_for_machine_takes_its_table(self):

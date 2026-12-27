@@ -79,7 +79,7 @@ class CronTest(unittest.TestCase):
 class SchedulerTest(unittest.TestCase):
     def setUp(self):
         self.reg = registry(SAMPLE, CORE_PACK, NEWS_PACK)
-        self.store = store()
+        self.store = store(self)
 
     def sched(self):
         return Scheduler(self.store, self.reg, config(""), tz=UTC)

@@ -143,6 +143,7 @@ class World:
         self.config = parse_config(OWNER + f"state_dir = \"{d.name}\"\n"
                                    + f"[agents]\nturns_per_hour = {turns_per_hour}\n" + config_text)
         self.store = Store.open(":memory:", self.config.owner_actor)
+        test.addCleanup(self.store.close)
         self.clock = Clock(T0)
         self.core = Core(self.store, self.reg)
         self.claude = FakeClaude()

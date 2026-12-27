@@ -57,6 +57,7 @@ class PeerTest(unittest.TestCase):
         from roci.engine.sim import Simulator
         self.reg = registry(flow(), hooks=HOOKS)
         self.sim = Simulator(self.reg)
+        self.addCleanup(self.sim.store.close)
 
     def start(self, title, links, waits_on=()):
         return self.sim.start_goal("flow", title=title, links=links, inputs={"waits_on": list(waits_on)})
@@ -83,6 +84,7 @@ class PeerTest(unittest.TestCase):
                        hooks=HOOKS)
         from roci.engine.sim import Simulator
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         a = sim.start_goal("flow", title="a", links={"thing": "A-1"}, inputs={})
         b = sim.start_goal("flow", title="b", links={"thing": "B-1"}, inputs={"waits_on": ["A-1"]})
         sim.feed({"type": "goal.state", "goal": a, "body": {"state": "parked", "reason": "test"}})
@@ -104,6 +106,7 @@ class PeerTest(unittest.TestCase):
         reg = registry(flow(peers="chain"), hooks=HOOKS)
         from roci.engine.sim import Simulator
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         sim.start_goal("flow", title="a", links={"thing": "A-1"}, inputs={})
         sim.start_goal("flow", title="b", links={"thing": "B-1"}, inputs={"waits_on": ["A-1"]})
         c = sim.start_goal("flow", title="c", links={"thing": "C-1"}, inputs={"waits_on": ["B-1"]})
@@ -135,6 +138,7 @@ class FanoutStartAllTest(unittest.TestCase):
         from roci.engine.sim import Simulator
         reg = registry(self.fan("items"), flow(), hooks=HOOKS)
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         sim.start_goal("fan", title="f")
         keys = [c["key"] for c in sim.commands if c["type"] == "CreateGoal"]
         self.assertEqual(keys, ["G-1:build:child:a:1", "G-1:build:child:b:1"])
@@ -143,6 +147,7 @@ class FanoutStartAllTest(unittest.TestCase):
         from roci.engine.sim import Simulator
         reg = registry(self.fan("items", False), flow(), hooks=HOOKS)
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         sim.start_goal("fan", title="f")
         self.assertEqual([c["key"] for c in sim.commands if c["type"] == "CreateGoal"], ["G-1:build:child:a:1"])
 
@@ -150,6 +155,7 @@ class FanoutStartAllTest(unittest.TestCase):
         from roci.engine.sim import Simulator
         reg = registry(self.fan("loop"), flow(), hooks=HOOKS)
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         with self.assertRaises(EngineError):
             sim.start_goal("fan", title="f")
 
@@ -179,6 +185,7 @@ class FactAndHandledTest(unittest.TestCase):
         from roci.engine.sim import Simulator
         from roci.model import SetFact
         sim = Simulator(registry(flow(), hooks=HOOKS))
+        self.addCleanup(sim.store.close)
         g = sim.start_goal("flow", title="a", links={"thing": "A-1"}, inputs={})
         apply(sim.store, [SetFact(key="k1", goal=g, name="choice", value="G-9")], sim.now, sim.registry)
         self.assertEqual(sim.goal(g)["facts"]["choice"], "G-9")

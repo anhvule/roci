@@ -4,8 +4,11 @@ from roci.store import Store
 T0 = "2026-01-01T00:00:00Z"
 
 
-def new_store():
-    return Store.open(":memory:")
+def new_store(test):
+    """A store in memory, closed when `test` ends."""
+    st = Store.open(":memory:")
+    test.addCleanup(st.close)
+    return st
 
 
 def ev(type_, body=None, ts=T0, **kw):

@@ -53,7 +53,7 @@ class RouterTest(unittest.TestCase):
         root = write_pack(os.path.join(tmpdir(self), "q"),
                           {"pack.toml": text, **workers, "workflows/qflow.toml": flow, "hooks.py": HOOKS})
         self.reg = registry(*([CORE_PACK] if core_pack else []), root)
-        self.store = store()
+        self.store = store(self)
         self.clock = Clock(T0)
         self.core = Core(self.store, self.reg)
         self.router = QuestionRouter(self.store, self.reg, config(""), clock=self.clock)

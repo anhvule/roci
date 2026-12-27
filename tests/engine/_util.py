@@ -33,8 +33,10 @@ def job_flow(**step):
     return {"name": "flow", "handles": ["thing"], "start": "build", "step": {"build": s}}
 
 
-def sim_for(reg, workflow="flow", **goal):
+def sim_for(test, reg, workflow="flow", **goal):
+    """A simulator with one started goal. Its store closes when `test` ends."""
     sim = Simulator(reg)
+    test.addCleanup(sim.store.close)
     gid = sim.start_goal(workflow, **goal)
     return sim, gid
 

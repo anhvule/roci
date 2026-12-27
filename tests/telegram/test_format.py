@@ -424,7 +424,7 @@ class ScrubFormattedTest(unittest.TestCase):
 
 class ServiceFormatTest(unittest.TestCase):
     def test_every_message_is_html_and_valid(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Ship <it>")
         w.ask(gid)
         w.svc.sync()
@@ -434,7 +434,7 @@ class ServiceFormatTest(unittest.TestCase):
         self.assertIn("Ship &lt;it&gt;", w.bot.sent[0]["html"])
 
     def test_goal_card_is_edited_on_step_and_fact(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         w.svc.sync()
         n_sent = len(w.bot.sent)
@@ -454,7 +454,7 @@ class ServiceFormatTest(unittest.TestCase):
         self.assertEqual(len(w.bot.edits), n)                  # no change, no edit
 
     def test_login_problem_is_edited_to_resumed_and_rings_once(self):
-        w = World()
+        w = World(self)
         text = "Claude is logged out on m5: its jobs wait. Run `claude auth login` on m5."
         w.record("core.paused", {"scope": "runner:m5:claude", "reason": text, "text": text}, actor="runner:m5")
         w.svc.sync()
@@ -468,7 +468,7 @@ class ServiceFormatTest(unittest.TestCase):
         self.assertTrue(w.bot.edits[-1]["text"].endswith("Resumed."))
 
     def test_quiet_flags(self):
-        w = World()
+        w = World(self)
         gid = w.goal(title="Build it")
         w.ask(gid)
         w.svc.sync()
@@ -483,7 +483,7 @@ class ServiceFormatTest(unittest.TestCase):
         self.assertTrue(R.render_send({"kind": "result", "text": "x", "quiet": True}).quiet)
 
     def test_help_mentions_the_board_only_when_the_menu_button_is_on(self):
-        w = World(cfg=cfg_with(f'board_url = "{BOARD}"\n'))
+        w = World(self, cfg=cfg_with(f'board_url = "{BOARD}"\n'))
         self.assertNotIn("tailnet", w.svc.help_text)
 
 
@@ -495,7 +495,7 @@ def cfg_with(lines: str):
 
 class SetupTest(unittest.TestCase):
     def test_command_menu_is_set_for_his_chat_and_failure_is_not_fatal(self):
-        w = World(cfg=cfg_with(""))
+        w = World(self, cfg=cfg_with(""))
         w.bot.user_id = OWNER_ID
         w.svc.setup()
         [(name, body)] = w.bot.calls
@@ -514,28 +514,28 @@ class SetupTest(unittest.TestCase):
         w.svc.setup()                                           # logged, not raised
 
     def test_menu_button_only_when_asked_and_https(self):
-        w = World(cfg=cfg_with(f'board_url = "{BOARD}"\nmenu_board = true\n'))
+        w = World(self, cfg=cfg_with(f'board_url = "{BOARD}"\nmenu_board = true\n'))
         w.svc.setup()
         self.assertIn(("setChatMenuButton", {"url": BOARD, "text": "Board"}), w.bot.calls)
         self.assertIn("tailnet", w.svc.help_text)
-        w = World(cfg=cfg_with(f'board_url = "{BOARD}"\n'))
+        w = World(self, cfg=cfg_with(f'board_url = "{BOARD}"\n'))
         w.svc.setup()
         self.assertNotIn("setChatMenuButton", [c[0] for c in w.bot.calls])
-        w = World(cfg=cfg_with('board_url = "http://plain/"\nmenu_board = true\n'))
+        w = World(self, cfg=cfg_with('board_url = "http://plain/"\nmenu_board = true\n'))
         w.svc.log.disabled = True
         self.addCleanup(setattr, w.svc.log, "disabled", False)
         w.svc.setup()
         self.assertNotIn("setChatMenuButton", [c[0] for c in w.bot.calls])
 
     def test_set_my_settings_is_never_called(self):
-        w = World(cfg=cfg_with("topics = true\nmenu_board = true\n"))
+        w = World(self, cfg=cfg_with("topics = true\nmenu_board = true\n"))
         w.svc.setup()
         self.assertNotIn("setMySettings", [c[0] for c in w.bot.calls])
 
 
 class TopicsTest(unittest.TestCase):
     def world(self, topics=True, enabled=True):
-        w = World(cfg=cfg_with("topics = true\n" if topics else ""))
+        w = World(self, cfg=cfg_with("topics = true\n" if topics else ""))
         w.bot.topics = enabled
         w.svc.setup()
         return w
@@ -699,7 +699,7 @@ class ReviewFixTest(unittest.TestCase):
         self.assertEqual(TelegramService._last_result(svc, "G-1")["id"], "J-2")
 
     def test_topics_refused_turns_topics_off_for_the_run_without_marking_goals(self):
-        w = World(cfg=cfg_with("topics = true\n"))
+        w = World(self, cfg=cfg_with("topics = true\n"))
         w.bot.topics = True
         w.svc.setup()
         w.svc.log.disabled = True

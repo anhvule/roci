@@ -58,7 +58,7 @@ class OnEventTest(unittest.TestCase):
     def setUp(self):
         root = write_pack(tmpdir(self) + "/watchers", {"pack.toml": PACK, "workflows/watch.toml": FLOW})
         self.reg = load_packs([CORE_PACK, root])
-        self.store = new_store()
+        self.store = new_store(self)
         self.clock = Clock(later(0))
         self.core = Core(self.store, self.reg)
         self.rules = ["never alert on #random"]
@@ -84,7 +84,7 @@ class OnEventTest(unittest.TestCase):
         return self.store.list_goals(kind="seen")
 
     def test_history_starts_nothing(self):
-        st = new_store()
+        st = new_store(self)
         st.record(Event("thing.new", {"thread": "T9"}, source="t", key="old", ts=later(0)))
         oe = OE.OnEvent(st, self.reg, clock=self.clock)
         self.assertEqual(oe.run(later(0)), 0)
@@ -295,7 +295,7 @@ class JudgedTest(unittest.TestCase):
     def setUp(self):
         root = write_pack(tmpdir(self) + "/watchers", {"pack.toml": PACK_JUDGED, "workflows/watch.toml": FLOW})
         self.reg = load_packs([CORE_PACK, root])
-        self.store = new_store()
+        self.store = new_store(self)
         self.clock = Clock(later(0))
         self.core = Core(self.store, self.reg)
         self.rules = []

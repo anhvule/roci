@@ -73,6 +73,7 @@ class CorePacksTest(unittest.TestCase):
     def test_ok_brief_with_a_blank_summary_requests_no_send(self):
         for summary in ("", "  \n\t", None):
             sim = Simulator(registry(CORE_PACK))
+            self.addCleanup(sim.store.close)
             gid = sim.start_goal("daily-brief")
             [job] = sim.store.list_jobs(goal=gid)
             body = {"verdict": "ok"} if summary is None else {"verdict": "ok", "summary": summary}
@@ -86,6 +87,7 @@ class CorePacksTest(unittest.TestCase):
 
     def test_ok_brief_with_text_is_sent(self):
         sim = Simulator(registry(CORE_PACK))
+        self.addCleanup(sim.store.close)
         gid = sim.start_goal("daily-brief")
         [job] = sim.store.list_jobs(goal=gid)
         for t, b in (("job.leased", {"runner": "r1", "until": "2026-01-01T00:01:30Z"}),
@@ -98,6 +100,7 @@ class CorePacksTest(unittest.TestCase):
     def test_a_digest_job_for_a_worker_that_is_not_live_still_starts_as_a_command(self):
         reg = registry(NEWS_PACK)
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         sim.start_goal("news-digest", inputs={"sources": ["https://example.org/rss"], "max_items": 2})
         self.assertEqual(sim.commands[0]["type"], "StartJob")
         self.assertEqual(sim.store.list_jobs()[0]["state"], "ready")     # the runner leaves it there

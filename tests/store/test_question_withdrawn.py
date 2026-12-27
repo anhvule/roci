@@ -9,7 +9,7 @@ T1 = "2026-01-01T00:05:00Z"
 
 class WithdrawnTest(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
 
     def ask(self, **extra):
@@ -51,7 +51,7 @@ class WithdrawnTest(unittest.TestCase):
 
 class ReframedTest(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
 
     def ask(self, text="Long raw technical dump", **extra):
@@ -100,7 +100,7 @@ class ReframedTest(unittest.TestCase):
 
 class HoldsGoalTest(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
 
     def test_holds_goal_false_does_not_make_the_goal_waiting_you(self):
@@ -131,7 +131,7 @@ class HoldsGoalTest(unittest.TestCase):
 
 class ReadFiltersTest(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g1 = make_goal(self.s, ts=T0)
         self.g2 = make_goal(self.s, ts=T1)
         self.q1 = self.s.record(ev("question.asked", {"text": "a"}, goal=self.g1, ts=T0)).question

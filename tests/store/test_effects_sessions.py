@@ -5,7 +5,7 @@ from ._util import T0, ev, make_goal, make_job, new_store
 
 class EffectFold(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
 
     def req(self, policy, key=None):
@@ -61,7 +61,7 @@ class EffectFold(unittest.TestCase):
 
 class SessionInboxTimerFold(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
         self.g = make_goal(self.s)
         self.j = make_job(self.s, self.g)
 
@@ -107,7 +107,7 @@ class SessionInboxTimerFold(unittest.TestCase):
 
 class FactsAndHealth(unittest.TestCase):
     def setUp(self):
-        self.s = new_store()
+        self.s = new_store(self)
 
     def test_linear_and_github_update_linked_goals(self):
         g1 = make_goal(self.s, links={"ticket": "ABC-1"})

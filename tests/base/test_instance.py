@@ -48,6 +48,7 @@ class InstanceNamesTest(unittest.TestCase):
     def test_a_named_instances_goal_space_is_its_own(self):
         instance.use("home")
         st = Store.open(":memory:")
+        self.addCleanup(st.close)
         st.record(ev("goal.created", {"kind": "k", "pack": "p", "workflow": "wf", "title": "t", "inputs": {},
                                       "space": "@own"}))
         self.assertEqual(st.get_goal("G-1")["space"], "home-g1")
@@ -129,6 +130,7 @@ class AgentsOffTest(unittest.TestCase):
 class MoveEventsTest(unittest.TestCase):
     def test_job_machine_moves_the_job_its_lease_and_its_sessions(self):
         st = Store.open(":memory:")
+        self.addCleanup(st.close)
         g = make_goal(st)
         j = make_job(st, g)
         st.append(ev("job.leased", {"runner": "m5", "until": "2099-01-01T00:00:00Z", "machine": "m5"}, job=j))
@@ -145,6 +147,7 @@ class MoveEventsTest(unittest.TestCase):
 
     def test_goal_machine_changes_only_a_goal_placed_on_the_old_machine(self):
         st = Store.open(":memory:")
+        self.addCleanup(st.close)
         g = st.record(ev("goal.created", {"kind": "k", "pack": "p", "workflow": "wf", "title": "t",
                                           "inputs": {"machine": "m5", "ticket": "X-1"}})).goal
         self.assertIsNone(st.record(ev("goal.machine", {"machine": "macbook", "was": "m5"}, goal=g)).rejected)

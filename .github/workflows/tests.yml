@@ -51,5 +51,7 @@ jobs:
           python3 -c "from tests.board._cdp import find_chrome; import sys; sys.exit(None if find_chrome() else 'no Chrome found: the board browser tests would skip')"
           google-chrome --version
 
-      - name: Run the test suite
-        run: python3 -m unittest discover -s tests -t .
+      # The flag alone lets a leak pass: Python raises these while it frees an object, where it can
+      # only print them. tests/leakcheck.py turns each one, and each unclosed store, into a failure.
+      - name: Run the test suite, with resource warnings as errors
+        run: python3 -W error::ResourceWarning -m tests.leakcheck discover -s tests -t .

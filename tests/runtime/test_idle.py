@@ -59,7 +59,7 @@ class IdleTest(unittest.TestCase):
         root = write_pack(tmpdir(self) + "/desk", {"pack.toml": PACK, "workers/sess.toml": WORKER,
                                                    "workflows/work.toml": FLOW, "workflows/end.toml": END})
         self.reg = load_packs([CORE_PACK, root])
-        self.store = new_store()
+        self.store = new_store(self)
         self.clock = Clock(day(0))
         self.core = Core(self.store, self.reg)
         self.idle = I.IdleAsk(self.store, self.reg, clock=self.clock)

@@ -18,7 +18,7 @@ from ._util import OWNER_ID, SAMPLE, TOKEN_LIKE, World, config, private
 
 class EffectTest(unittest.TestCase):
     def setUp(self):
-        self.w = World(cfg=config('[effects]\nlive = ["telegram.send"]\n'))
+        self.w = World(self, cfg=config('[effects]\nlive = ["telegram.send"]\n'))
         self.gid = self.w.goal(actor="core", source="core")
         cfg = self.w.svc.config
         self.worker = EffectWorker(self.w.store, self.w.reg, cfg, Ctx(cfg, self.w.store, clock=self.w.clock),

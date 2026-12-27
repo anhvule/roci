@@ -21,8 +21,8 @@ CORE_PACK = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path
 TEXT = "Roci started nothing here. It waits for your merge of {goal.links.pr}. Stop only takes it off the board."
 
 
-def world(announce):
-    w = World()
+def world(test, announce):
+    w = World(test)
     w.reg.workflow("sample-flow").announce = announce
     return w
 
@@ -35,7 +35,7 @@ class AnnounceTest(unittest.TestCase):
         return ev.goal
 
     def test_text_replaces_started_and_keeps_stop(self):
-        w = world(TEXT)
+        w = world(self, TEXT)
         gid = self.goal(w)
         w.svc.sync()
         [m] = w.bot.sent
@@ -54,7 +54,7 @@ class AnnounceTest(unittest.TestCase):
         self.assertEqual(w.bot.edits[-1]["rows"], [])
 
     def test_false_sends_no_started_and_no_result(self):
-        w = world(False)
+        w = world(self, False)
         gid = self.goal(w)
         w.svc.sync()
         w.record("goal.state", {"state": "done", "reason": "finished"}, goal=gid, actor="core")
@@ -62,7 +62,7 @@ class AnnounceTest(unittest.TestCase):
         self.assertEqual(w.bot.sent, [])
 
     def test_default_is_unchanged(self):
-        w = world(None)
+        w = world(self, None)
         gid = self.goal(w)
         w.svc.sync()
         self.assertEqual(head(w.bot.sent[0]["text"]).split("\n")[:2], [f"Started {gid}", "Adopted run"])
@@ -70,6 +70,7 @@ class AnnounceTest(unittest.TestCase):
     def test_core_notify_workflow_sends_no_started(self):
         reg = load_packs([CORE_PACK])
         store, bot, clock = Store.open(":memory:"), ConsoleBot(), Clock()
+        self.addCleanup(store.close)
         svc = TelegramService(store, config(), bot=bot, registry=reg, clock=clock)
         store.record(goal_created_event(reg, "notify", "Roci is online", inputs={"text": "Roci is online."},
                                         source="cli", actor="owner", ts=clock()))
@@ -81,7 +82,7 @@ class AnnounceTest(unittest.TestCase):
 
 class MaxAgeTest(unittest.TestCase):
     def setUp(self):
-        self.w = World(cfg=config('[effects]\nlive = ["telegram.send"]\n'))
+        self.w = World(self, cfg=config('[effects]\nlive = ["telegram.send"]\n'))
         self.gid = self.w.goal(actor="core", source="core")
         cfg = self.w.svc.config
         self.worker = EffectWorker(self.w.store, self.w.reg, cfg, Ctx(cfg, self.w.store, clock=self.w.clock),

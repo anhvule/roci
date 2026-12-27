@@ -53,7 +53,7 @@ class LoaderTest(unittest.TestCase):
 class NoManagerTest(unittest.TestCase):
     def test_reopen_at_end_parked_drops_instead_of_calling_the_manager(self):
         reg = registry(effect_flow(manager=False), effects={"note.send": "auto"})
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         e = sim.store.list_effects(goal=gid)[0]["id"]
         sim.feed({"type": "effect.failed", "body": {"effect": e, "error": "boom", "attempt": 1, "retryable": False}})
         self.assertEqual(sim.store.get_goal(gid)["state"], "parked")
@@ -65,7 +65,7 @@ class NoManagerTest(unittest.TestCase):
 
     def test_with_a_manager_the_reopen_still_goes_to_the_manager(self):
         reg = registry(effect_flow(), effects={"note.send": "auto"})
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         e = sim.store.list_effects(goal=gid)[0]["id"]
         sim.feed({"type": "effect.failed", "body": {"effect": e, "error": "boom", "attempt": 1, "retryable": False}})
         out = sim.feed({"type": "goal.state", "goal": gid, "actor": "you", "body": {"state": "open"}})
@@ -74,7 +74,7 @@ class NoManagerTest(unittest.TestCase):
 
     def test_failed_effect_reason_carries_the_error(self):
         reg = registry(effect_flow(), effects={"note.send": "auto"})
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         e = sim.store.list_effects(goal=gid)[0]["id"]
         out = sim.feed({"type": "effect.failed", "body": {"effect": e, "error": "chat not found", "attempt": 1,
                                                          "retryable": False}})
@@ -85,7 +85,7 @@ class NoManagerTest(unittest.TestCase):
                                              "lost": "end.dropped"})
         flow["manager"] = False
         reg = registry(flow, hooks={"route": lambda view: None})   # no worker: the engine would call the manager
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         self.assertEqual(sim.store.get_goal(gid)["state"], "dropped")
         self.assertFalse(any(c["type"] == "AgentTurn" for c in sim.commands))
 
@@ -98,7 +98,7 @@ class HookAdvanceTest(unittest.TestCase):
         flow = {"name": "flow", "handles": ["thing"], "start": "w", "manager": False,
                 "step": {"w": {"type": "wait", "for": ["ping"], "do": "gate"}}}
         reg = registry(flow, hooks={"gate": gate})
-        sim, gid = sim_for(reg)
+        sim, gid = sim_for(self, reg)
         out = sim.feed({"type": "ping", "goal": gid, "body": {}})
         self.assertEqual(types(out), [("Advance", "end.dropped"), ("SetGoalState", "dropped")])
         self.assertEqual(out[0]["reason"], "odd; this workflow has no manager")

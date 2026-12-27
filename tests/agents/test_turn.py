@@ -12,8 +12,9 @@ from roci.store import Store
 from ._util import Clock, FakeClaude, T0, cli_out, later
 
 
-def runner(*replies, per_hour=40):
+def runner(test, *replies, per_hour=40):
     store = Store.open(":memory:")
+    test.addCleanup(store.close)
     cfg = parse_config(f'state_dir = "/tmp/roci-test"\n[agents]\nmodel = "m-1"\neffort = "low"\n'
                        f'max_usd_per_turn = 0.5\nturns_per_hour = {per_hour}\ntimeout_s = 77\n')
     fake = FakeClaude(*replies)
@@ -88,7 +89,7 @@ class ParseTest(unittest.TestCase):
 
 class RunTest(unittest.TestCase):
     def test_one_turn(self):
-        tr, fake, store, _ = runner({"actions": [{"type": "none"}]})
+        tr, fake, store, _ = runner(self, {"actions": [{"type": "none"}]})
         res = tr.run("frontdoor", "SYS", "PROMPT", schema(["none"]), ref="said:1")
         self.assertTrue(res.ok)
         self.assertEqual(res.out, {"actions": [{"type": "none"}]})
@@ -101,7 +102,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(ev.key, "said:1:turn:1")
 
     def test_failed_turn_retries_once(self):
-        tr, fake, store, _ = runner("garbage", {"actions": [{"type": "none"}]})
+        tr, fake, store, _ = runner(self, "garbage", {"actions": [{"type": "none"}]})
         res = tr.run("manager", "S", "P", ref="k")
         self.assertTrue(res.ok)
         self.assertEqual(res.attempts, 2)
@@ -110,7 +111,7 @@ class RunTest(unittest.TestCase):
         self.assertNotIn("error", evs[1].body)
 
     def test_timeout_is_not_retried(self):
-        tr, fake, store, _ = runner(RuntimeError("timed out after 77 s"), {"actions": [{"type": "none"}]})
+        tr, fake, store, _ = runner(self, RuntimeError("timed out after 77 s"), {"actions": [{"type": "none"}]})
         res = tr.run("manager", "S", "P", ref="k")
         self.assertFalse(res.ok)
         self.assertEqual(len(fake.calls), 1)
@@ -119,7 +120,7 @@ class RunTest(unittest.TestCase):
     def test_budget_stop_is_not_retried(self):
         out = json.dumps({"type": "result", "subtype": "error_max_budget_usd", "is_error": True,
                           "total_cost_usd": 0.5})
-        tr, fake, store, _ = runner(out, {"actions": [{"type": "none"}]})
+        tr, fake, store, _ = runner(self, out, {"actions": [{"type": "none"}]})
         res = tr.run("manager", "S", "P", ref="k")
         self.assertFalse(res.ok)
         self.assertEqual((len(fake.calls), res.cost_usd), (1, 0.5))
@@ -148,6 +149,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual((s.model, s.strict_mcp, s.cwd, s.tools), ("m", True, "/s", ["Read", "Grep", "Glob"]))
         self.assertIn("Bash", s.deny)
         store, fake = Store.open(":memory:"), FakeClaude()
+        self.addCleanup(store.close)
         tr = TurnRunner(store, cfg, backend=fake, clock=Clock(T0))
         tr.run("frontdoor", "SYS", "P", schema(["none"]), ref="said:1")
         tr.run("manager", "SYS", "P", schema(["none"]), ref="G-1:manager:agent:1")
@@ -174,7 +176,7 @@ class RunTest(unittest.TestCase):
         self.assertIs(s.for_agent("triage"), s)
 
     def test_two_failures_give_up(self):
-        tr, fake, store, _ = runner(RuntimeError("boom"), HeadlessResult(3, "", "bad flag", 4))
+        tr, fake, store, _ = runner(self, RuntimeError("boom"), HeadlessResult(3, "", "bad flag", 4))
         res = tr.run("manager", "S", "P", ref="k")
         self.assertFalse(res.ok)
         self.assertEqual(len(fake.calls), 2)
@@ -182,7 +184,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(store.events(type="agent.turn")), 2)
 
     def test_hourly_limit(self):
-        tr, fake, store, clock = runner(per_hour=2)
+        tr, fake, store, clock = runner(self, per_hour=2)
         tr.run("frontdoor", "S", "P", ref="a")
         tr.run("frontdoor", "S", "P", ref="b")
         res = tr.run("frontdoor", "S", "P", ref="c")
@@ -198,14 +200,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(fake.calls), 3)
 
     def test_limit_counts_turns_not_attempts(self):
-        tr, fake, store, _ = runner("garbage", {"actions": [{"type": "none"}]}, per_hour=2)
+        tr, fake, store, _ = runner(self, "garbage", {"actions": [{"type": "none"}]}, per_hour=2)
         self.assertTrue(tr.run("manager", "S", "P", ref="a").ok)
         self.assertEqual((len(fake.calls), tr.turns_last_hour(T0)), (2, 1), "two attempts, one turn")
         self.assertTrue(tr.run("manager", "S", "P", ref="b").ok)
         self.assertTrue(tr.run("manager", "S", "P", ref="c").limited)
 
     def test_limit_stopping_a_retry_is_reported_limited(self):
-        tr, fake, store, clock = runner("garbage", {"actions": [{"type": "none"}]}, per_hour=1)
+        tr, fake, store, clock = runner(self, "garbage", {"actions": [{"type": "none"}]}, per_hour=1)
         res = tr.run("manager", "S", "P", ref="k")
         self.assertTrue(res.limited)
         self.assertEqual((res.attempts, len(fake.calls)), (1, 1))
@@ -219,7 +221,7 @@ class RunTest(unittest.TestCase):
                          ["k:turn:1", "k:turn:2"], "a rerun of the same ref keeps its own agent.turn")
 
     def test_error_text_is_scrubbed(self):
-        tr, fake, store, _ = runner(HeadlessResult(1, "", "token ghp_" + "Ab12" * 10, 1),
+        tr, fake, store, _ = runner(self, HeadlessResult(1, "", "token ghp_" + "Ab12" * 10, 1),
                                     HeadlessResult(1, "", "x", 1))
         tr.run("manager", "S", "P", ref="k")
         self.assertNotIn("ghp_Ab12", json.dumps([e.body for e in store.events(type="agent.turn")]))
@@ -231,6 +233,7 @@ class RunTest(unittest.TestCase):
         self.assertIn("CLI error", parse_agy_cli(json.dumps({"status": "FAILED", "error": "boom"}))[2])
 
         store = Store.open(":memory:")
+        self.addCleanup(store.close)
         cfg = parse_config(
             'state_dir = "/tmp/roci-test"\n'
             '[agents]\nmodel = "claude-opus-5-5"\neffort = "medium"\n'

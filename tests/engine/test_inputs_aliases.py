@@ -32,14 +32,14 @@ class InputsTest(unittest.TestCase):
                          "body": {"set": sets}})
 
     def test_merges_and_removes_inputs(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex", "stacked": True})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex", "stacked": True})
         self.inputs(sim, g, ai="claude", stacked=None)
         self.assertEqual(sim.goal(g)["inputs"], {"ai": "claude"})
         sim.store.rebuild()
         self.assertEqual(sim.goal(g)["inputs"], {"ai": "claude"})
 
     def test_only_the_allow_list_may_change(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         for sets in ({"allowed_paths": ["**"]}, {"auto_merge": "yes"}, {"ticket": "X-1"}, {"worker": "w2"},
                      {"machine": "other"}, {"repo": "r"}, {"ai": "gpt"}, {"stacked": "yes"}, {"mc": "Bad Slug"}):
             ev = sim.store.record({"type": "goal.inputs", "goal": g, "source": "cli", "body": {"set": sets}})
@@ -54,7 +54,7 @@ class InputsTest(unittest.TestCase):
                                                  "auto_merge": True})
 
     def test_auto_merge_may_change_while_a_job_runs(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]["id"]
         run(sim, job)
         ev = sim.store.record({"type": "goal.inputs", "goal": g, "source": "board", "actor": "you",
@@ -63,7 +63,7 @@ class InputsTest(unittest.TestCase):
         self.assertTrue(sim.goal(g)["inputs"]["auto_merge"])
 
     def test_no_worker_for_the_new_route_leaves_the_job_and_says_so_once(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]
         got = self.inputs(sim, g, mc="nowhere")
         said = [c for c in got if c["type"] == "RequestEffect" and c["kind"] == "telegram.send"]
@@ -72,7 +72,7 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(sim.store.get_job(job["id"])["worker"], "w")
 
     def test_a_ready_job_moves_to_the_new_route(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]
         self.assertEqual(job["worker"], "w")
         got = self.inputs(sim, g, ai="claude")
@@ -80,7 +80,7 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(sim.store.get_job(job["id"])["worker"], "w2")
 
     def test_refused_while_a_job_runs_and_the_job_keeps_its_worker(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]["id"]
         run(sim, job)
         ev = sim.store.record({"type": "goal.inputs", "goal": g, "source": "cli", "body": {"set": {"ai": "claude"}}})
@@ -89,7 +89,7 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(sim.store.get_job(job)["worker"], "w")
 
     def test_a_failed_job_is_retried_on_the_new_worker(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]["id"]
         run(sim, job, ("job.result", {"verdict": "failed", "summary": "broke"}))
         self.inputs(sim, g, ai="claude")
@@ -99,14 +99,14 @@ class InputsTest(unittest.TestCase):
         self.assertEqual(sim.store.get_job(job)["worker"], "w2")
 
     def test_job_worker_is_refused_on_a_running_job(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]["id"]
         run(sim, job)
         ev = sim.store.record({"type": "job.worker", "job": job, "source": "core", "body": {"worker": "w2"}})
         self.assertTrue(ev.body.get("_rejected"))
 
     def test_cleanup_keeps_the_worker_the_build_used(self):
-        sim, g = sim_for(self.reg, title="t", inputs={"ai": "codex"})
+        sim, g = sim_for(self, self.reg, title="t", inputs={"ai": "codex"})
         job = sim.store.list_jobs(goal=g)[0]["id"]
         run(sim, job, ("job.result", {"verdict": "ok", "summary": "done"}))
         self.inputs(sim, g, ai="claude")
@@ -164,6 +164,7 @@ class AliasCapTest(unittest.TestCase):
         reg = registry(routed_flow(), hooks={"route": route})
         reg.aliases["old-w"] = "w"
         sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
         g = sim.start_goal("flow", title="t", inputs={"ai": "codex"})
         apply(sim.store, [StartJob(key="k-alias", goal=g, step="build", worker="old-w")], sim.now, reg)
         self.assertEqual([j["worker"] for j in sim.store.list_jobs(goal=g)][-1], "w")
