@@ -437,11 +437,9 @@ class Api:
         if rec["job"] != jid:
             raise forbidden(f"this token is for {rec['job']}, not {jid}")
         j = self._job(jid)
-        if (j.get("attempt") or 1) != rec.get("attempt"):
-            raise forbidden(f"this token is for attempt {rec.get('attempt')} of {jid}; the job is at "
-                            f"attempt {j.get('attempt')}")
-        if j["state"] in ("cancelled", "cleaned"):
-            raise forbidden(f"{jid} is {j['state']}")
+        why = tokens.refusal(rec, j)
+        if why:
+            raise forbidden(why)
         return rec
 
     @staticmethod
