@@ -6,31 +6,51 @@ the other tickets use it.
 
 ## Layout and imports
 
+Paths here start at the repo root, and commands run from it. `CLAUDE.md` says where this repo sits
+inside an instance home.
+
 ```
-core/
-  roci/                 the package; `roci/core/` must be on sys.path to import it
-    model.py            Event, the 13 Command classes, GoalView, Workflow, Step, WorkerDef, Pack, shape checks
-    ids.py              G/J/Q/S/E/T ids from `counters`; time helpers (utc_now is the only clock reader)
-    config.py           roci.toml -> Config (parse_config is pure, load_config reads the file)
-    secrets.py          secret(name, env_var=None): Keychain, then env; never logged
-    packs.py            load_pack / load_packs -> Registry; LoadError names file and field
-    store/              Store: events + fold + projections + read queries, rebuild, backup
-    engine/             evaluate (pure), apply, Core.step, templates; engine/sim.py = simulator
-  tests/<area>/         unittest packages: store, engine, packs, base, …
-  tests/fixtures/pack_sample/   the sample pack other tickets test against
+roci/                 the package; the repo root must be on sys.path to import it
+  roci/agents/        agent turns (front door, manager, triage, brief), their action checker, routing of the owner's words
+  roci/api/           the HTTP API: routes, the server, job tokens, result files, the pack document store
+  roci/backends/      session backends that start, read, type into and stop terminals: hc, tmux, headless, fake
+  roci/board/         the web board: serves the static page, script, icons and service worker
+  roci/cli/           the `roci` command line: commands, the API client, text views, `roci doctor`
+  roci/engine/        evaluate (pure), apply, Core.step, templates, talk plans carried out, the simulator
+  roci/runner/        the per-machine runner: leases jobs, starts, watches, recovers and closes their sessions
+  roci/runtime/       the core process's loops: triggers, schedules, effects, timers, question routing, backup, restart
+  roci/store/         Store: events, fold, projections and read queries, rebuild, backup
+  roci/telegram/      the Telegram channel: the bot, message templates, the service, the `telegram.send` effect
+  roci/config.py      instance config file -> Config (parse_config is pure, load_config reads the file)
+  roci/daemon.py      the core process behind `roci serve`: wires the store, engine, API and services together
+  roci/ids.py         G/J/Q/S/E/T ids from `counters`; time helpers (utc_now)
+  roci/instance.py    which instance this process is; the terminal, label and space names that follow from it
+  roci/model.py       Event, the Command classes, GoalView, Workflow, Step, AgentDef, WorkerDef, Pack, shape checks
+  roci/packs.py       load_pack / load_packs -> Registry; LoadError names file and field
+  roci/quota.py       quota state per account and agent, the usage ledger, cost estimates, low-quota alerts
+  roci/router.py      picks the machine and agent for a job from capabilities, quota and policy
+  roci/scrub.py       the one secret scrubber (pure)
+  roci/secrets.py     secret(name, env_var=None): Keychain, then env; never logged
+  roci/sleep.py       when an idle session may sleep (pure)
+  roci/talk.py        the plan for where the owner's words to a goal go (pure)
+bin/                  the `roci` command and the start, stop and restart scripts
+packs/                the built-in packs: packs/core/, packs/jira/, packs/news-digest/
+tests/                unittest packages, one folder per area: tests/store/, tests/engine/, tests/packs/, …
+  tests/fixtures/pack_sample/   the sample pack the tests load
 ```
 
-There is no install step. Code puts `roci/core/` on `sys.path`:
+There is no install step. Run the tests with:
 
-- Tests: every test package's `__init__.py` inserts `roci/core` into `sys.path` (copy
-  `tests/store/__init__.py` into a new `tests/<area>/__init__.py`). So all of these work:
-  - from the repo root: `python3 -m unittest discover -s roci/core/tests -t roci/core`
-  - from the repo root: `python3 -m unittest discover -s roci/core/tests`
-  - from `roci/`: `python3 -m unittest discover -s core/tests -t core`
-- Inside a test package, share helpers with a relative import (`from ._util import …`); the
-  package is imported as `tests.store` or as `store` depending on `-t`, so never import
-  `tests.` by name.
-- Programs (`core/bin/roci`, the daemon) insert their own `roci/core` path before `import roci`.
+```
+python3 -m unittest discover -s tests -t .
+```
+
+- `tests/__init__.py` puts the repo root on `sys.path`. A new area folder needs its own
+  `__init__.py`, or discovery skips it; copy `tests/store/__init__.py`.
+- Inside a test package, share helpers with a relative import (`from ._util import …`). To use
+  another area's helpers, import them by full name (`from tests.api._util import …`).
+- Programs (`bin/roci`, `roci/daemon.py`) put the repo root on `sys.path` themselves before they
+  import `roci`.
 
 ## The store (`roci.store.Store`)
 
