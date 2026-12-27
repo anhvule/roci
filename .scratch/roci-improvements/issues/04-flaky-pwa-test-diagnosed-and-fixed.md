@@ -8,10 +8,14 @@ Diagnose before changing the test. If the board briefly treats cached data as li
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] The pull request states the cause of the failure and how it was confirmed
-- [ ] If the board showed cached data as live, the board is fixed and a test covers it
-- [ ] The test passes 50 runs in a row locally
-- [ ] The rest of the board's browser tests still pass
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] The pull request states the cause of the failure and how it was confirmed
+- [x] If the board showed cached data as live, the board is fixed and a test covers it
+- [x] The test passes 50 runs in a row locally
+- [x] The rest of the board's browser tests still pass
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+The board was right; the test's stopped core was not really stopped. `ApiServer.stop()` closes only the listening socket, so its handler threads went on answering over connections Chrome kept open. Those live answers cleared the stale flag, and could also load the Events view where the test expected an error. The board tests' server now closes its open connections on `stop()`, as a core's process does when it exits. No cached data was shown as live, so the board is unchanged.
