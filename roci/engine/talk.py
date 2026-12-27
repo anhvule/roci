@@ -10,7 +10,8 @@
   saved goal messages stranded behind a sleeping session. Each move withdraws and requeues the
   input once. A cutover skips input from before the first run. When a move fails, the owner is told.
 - `tell_unsure(store, registry, events, now)`: tells the owner once about each message that a talk job
-  could not confirm (`unsure_inputs` in its result).
+  could not confirm (`unsure_inputs` in its result) or that may not have reached the session of a done
+  job (`session.input.unconfirmed`).
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -259,18 +260,23 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
 
 
 def tell_unsure(store, registry, events, now: str) -> list:
-    """For each talk job result among `events` that names messages which may not have reached the
-    agent (`unsure_inputs`: their seqs, from the runner): one `telegram.send` problem per message,
-    keyed by it, with its words. Nothing is queued again: they may have arrived. Returns the seqs told
-    now. A result without the field (an older runner) and any other job's tell nothing."""
+    """For each message that `events` name as one which may not have reached the agent: one
+    `telegram.send` problem, keyed by it, with its words. A talk job's result names them in
+    `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a done run or talk
+    job, told only when the owner wrote it (workflow input is not his to send again). Both come from the
+    runner; an older one sends neither. Nothing is queued again: they may have arrived. Returns the seqs
+    told now."""
     from .core import apply
+    owners = {getattr(store, "owner_actor", "owner"), "you"}
     out = []
     for ev in events:
-        seqs = (ev.body or {}).get("unsure_inputs")
-        if ev.type != "job.result" or ev.rejected or not ev.job or not isinstance(seqs, list):
+        b = ev.body or {}
+        late = ev.type == "session.input.unconfirmed"
+        seqs = [b.get("input_seq")] if late else b.get("unsure_inputs")
+        if not (late or ev.type == "job.result") or ev.rejected or not ev.job or not isinstance(seqs, list):
             continue
         job = store.get_job(ev.job)
-        if not talk.is_talk(job):
+        if job is None or not (late or talk.is_talk(job)):
             continue
         gid = job["goal"]
         for seq in seqs:
@@ -278,6 +284,8 @@ def tell_unsure(store, registry, events, now: str) -> list:
                 continue
             q = store.get_event(seq)
             if q is None or q.type != "session.input.queued" or q.job != ev.job:
+                continue
+            if late and (q.body or {}).get("from") not in owners:
                 continue
             done = apply(store, [RequestEffect(key=f"inbox:{seq}:unsure:told", goal=gid, kind="telegram.send", payload={
                 "kind": "problem", "goal": gid,

@@ -9,7 +9,7 @@
   active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
   jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
-  messages may not have arrived (`engine.talk.tell_unsure`).
+  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`).
   No threads; the runtime loop (T4) calls `step` on a wake-up or every 30 s.
 - `goal_created_event(...)` builds a `goal.created` event the way the engine would (workflow,
   start step, space); the API, the CLI and agents use it to start goals.
@@ -329,7 +329,7 @@ class Core:
             return []
 
     def tell_unsure(self, events, now: str) -> list:
-        """The owner hears of each message a talk job could not confirm (`engine.talk.tell_unsure`).
+        """The owner hears of each message that may not have reached its agent (`engine.talk.tell_unsure`).
         Never stops the step."""
         try:
             return talk_apply.tell_unsure(self.store, self.registry, events, now)

@@ -38,7 +38,7 @@ from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import SessionSleeper
 from .sweep import sweep
-from .talking import TalkJobs, unsure_inputs
+from .talking import UNCONFIRMED, UNSURE, TalkJobs, unsure_inputs
 
 BLOCKED_SCREEN_MAX = 1500
 WAKE_MIN_S = 2.0            # at most one terminal-change tick per this many seconds
@@ -212,6 +212,7 @@ class Runner:
         self._finished_inbox: set = set()
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
+        self._unsure: dict = {}             # input seq -> (job, goal, since): typed into a done job, may be lost
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
         self._live_rows: dict = {}          # per pass: backend -> [SessionInfo] | None (shared with sweep)
@@ -1836,20 +1837,59 @@ class Runner:
                 self.emit("session.input.queued", again, job=jid, key=f"inbox:{seq}:again")
             else:
                 # at most once: it is not typed again, but the board says it may be lost
-                self.emit("job.progress", {"text": f"Queued input {seq} may not have reached the "
-                                                   f"agent: typing it failed ({e.kind or 'error'})."},
-                          job=jid, key=f"inbox:{seq}:unsure")
+                self._note_unsure(job, seq, body, e.kind or "error")
             return False
         return True
+
+    def _note_unsure(self, job, seq: int, sent: dict, error: str) -> None:
+        """Typing input `seq` failed and it may have arrived: a progress note on an active job. A done
+        job takes no note (it may also have ended during the typing): `session.input.unsure`, which
+        `_settle_unsure` follows up."""
+        jid = job["id"]
+        if job.get("state") != "done":
+            ev = self.emit("job.progress", {"text": f"Queued input {seq} may not have reached the "
+                                                    f"agent: typing it failed ({error})."},
+                           job=jid, key=f"inbox:{seq}:unsure")
+            if not (ev.get("body") or {}).get("_rejected") or \
+                    (self.client.get_job(jid) or {}).get("state") != "done":
+                return
+        self.emit(UNSURE, {**sent, "error": error}, job=jid, key=f"inbox:{seq}:unsure:done")
+        # the clock, not this pass's time: the failed call itself can take longer than the wait
+        self._unsure[seq] = (jid, job["goal"], self.clock())
+
+    def _seed_unsure(self) -> None:
+        """After a restart: this machine's unsure inputs with no outcome stored wait again."""
+        over = {(e.get("body") or {}).get("input_seq") for e in self.client.events(type=UNCONFIRMED, all_pages=True)}
+        for e in self.client.events(type=UNSURE, all_pages=True):
+            seq = (e.get("body") or {}).get("input_seq")
+            if e.get("source") == self.source and isinstance(seq, int) and seq not in over:
+                self._unsure.setdefault(seq, (e.get("job"), e.get("goal"), self.now))
+
+    def _settle_unsure(self) -> None:
+        """Each input that may not have reached a done job's session, once the start grace has passed
+        since: `session.input.unconfirmed` unless the agent was seen to act on it
+        (`talking.unsure_inputs`). The core tells the owner about his own."""
+        for seq, (jid, gid, since) in sorted(self._unsure.items()):
+            if ids.seconds_between(self.now, since) < self.resume_wait_s:
+                continue
+            try:
+                if seq in unsure_inputs(self.client.events(goal=gid, all_pages=True), jid)[0]:
+                    self.emit(UNCONFIRMED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:unconfirmed")
+            except ClientError as e:
+                self.log(f"{jid}: whether input {seq} arrived is not settled, again next tick: {e}")
+                continue
+            del self._unsure[seq]
 
     def _tend_finished_inputs(self) -> None:
         """A `done` run job of an active goal keeps its session watched: its `session.status` is
         still appended (a workflow may wait for the run to be at rest), and input queued for it
         (a workflow asking a delivered run to act again) is typed while the session is open,
-        alive and at rest on this machine. A gone session keeps its input unsent."""
+        alive and at rest on this machine. A gone session keeps its input unsent. Input whose typing
+        failed is followed up (`_settle_unsure`) after the sessions' status of this pass is stored."""
         self._snaps = {}
         self._live_rows = {}
         if not self._finished_seeded:
+            self._seed_unsure()
             self._finished_seeded = True
             for st in ("done", "failed", "lost"):
                 for j in self.client.list_jobs(state=st):
@@ -1859,6 +1899,7 @@ class Runner:
                             self._finished_inbox.add(j["id"])
         for jid in sorted(self._finished):
             self._watch_finished(jid)
+        self._settle_unsure()
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
         for e in evs:
             self._inq_seq = max(self._inq_seq, int(e.get("seq") or 0))
