@@ -20,6 +20,8 @@ TALK_SILENT_S = 600             # a talk agent that reports no status this long 
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
 _NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
+UNSURE = "session.input.unsure"             # typing into a done job's session failed: it may have arrived
+UNCONFIRMED = "session.input.unconfirmed"   # and no sign came that it did: the core tells the owner
 
 
 def _hc_reported(info) -> bool:
@@ -33,8 +35,9 @@ def _hc_reported(info) -> bool:
 
 
 def unsure_inputs(events, jid: str) -> tuple:
-    """`(unsure, typed, since)` of talk job `jid`, from its goal's events in order: the seqs of the
-    inputs that may not have reached the agent (typing them failed, the `:unsure` note), how many
+    """`(unsure, typed, since)` of job `jid`, from its goal's events in order: the seqs of the inputs
+    that may not have reached the agent (typing them failed: the `:unsure` note of an active job, the
+    `session.input.unsure` event of a done one), how many
     inputs were typed or tried, and when the last one failed while it is the last one, else None.
 
     An unsure input counts as arrived once the agent is seen busy or on a later turn. That says
@@ -47,6 +50,8 @@ def unsure_inputs(events, jid: str) -> tuple:
         m = _NOTED.fullmatch(str(e.get("key") or ""))
         if m:
             noted[m[2]][int(m[1])] = e.get("ts")
+        elif e.get("type") == UNSURE:
+            noted["unsure"][(e.get("body") or {}).get("input_seq")] = e.get("ts")
     unsure, typed = [], 0
     last, alone = None, False       # the last input while it is unsure; whether a sign is about it
     waits, turn = False, 0          # an input is not answered yet; the turn it was typed on

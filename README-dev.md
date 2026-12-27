@@ -217,7 +217,8 @@ goals are in the core:
 - Runner: input queued for a `done` run job (a workflow asking a delivered run to act again) is
   typed into that job's session when it is still open, alive and at rest on this machine
   (`Runner._tend_finished_inputs`, fed by `session.input.queued` events after a cursor; the
-  clients' `events()` take `after=`). A gone session keeps the input unsent.
+  clients' `events()` take `after=`). A gone session keeps the input unsent. Typing that fails: see
+  "Done run and talk jobs" below.
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.
@@ -973,7 +974,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   {rehomed_from: <seq>})`, so it applies once; after a reboot (sessions marked gone) his words still
   arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
   `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words. `tell_unsure`
-  does the same for words that may not have arrived (runner side, "Delivery").
+  does the same for words that may not have arrived (runner side, "Delivery" and "Done run and talk jobs").
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.
@@ -1026,6 +1027,16 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
   `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped
   and `session.closed {reason: "agent exited"}` so the core rehomes them; workflow input is left.
+  Input whose typing failed with anything but `status_mismatch` is never typed again. A done job takes no
+  progress note and sends no new result, so the runner stores `session.input.unsure {job, input_seq, session,
+  turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended during the typing. Once the start
+  grace has passed it stores `session.input.unconfirmed {job, input_seq}` (key `inbox:<seq>:unconfirmed`),
+  unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). After a
+  restart the runner reads its own unsure inputs with no outcome back from the events (`_seed_unsure`), and
+  the wait starts again. On `session.input.unconfirmed` `engine.talk.tell_unsure` tells the owner, with the
+  text and the key of a talk job's unsure words, so once per message; workflow input (and an answer to a
+  question, `from = "answer:<Q>"`) is stored the same way but not told. The fold has no handler for either
+  kind: the job keeps its state and result.
 - `runner/session_ids.py`: after a start or a fresh resume of an agent with `session = "lookup"`
   (Codex), the threads file (`$CODEX_HOME` or `~/.codex/state_5.sqlite`, read-only, `SessionIds(codex_db=…)`
   in tests) is matched each tick for 5 minutes; exactly one id no other Roci session holds →
