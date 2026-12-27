@@ -364,6 +364,14 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   queued input. The new terminal is still started by the runner's `_resume`. Each argument is a
   function that asks the runner at the call, so what is set on a running runner counts at once. A test
   can build one with no `Runner` and no store (`tests/runner/test_sleeping.py`).
+- Talk jobs live in `roci/runner/talking.py`: `TalkJobs`, built once by `Runner` as `runner.talking`.
+  `start()` calls `new_pass()` (always a new count of talk starts), `tick()` calls `begin_tick()` (a new
+  count only when the clock moved on). `start_job()` calls `start_talk(…)` and `tend()` calls
+  `tend_talk(…)` for a job of mode `talk`; `_start_session` asks `talk_tab(…)`, and `_resume` uses
+  `talk_retry(…)`, `talk_worked(…)` and `fresh_note(…)`. Starting, resuming and typing into the terminal
+  stay on the runner, and `memory()` still rebuilds a talk job's memory after a restart. Each argument
+  is a function that asks the runner at the call, as for `SessionSleeper`. A test can build one with no
+  `Runner` and no store (`tests/runner/test_talking.py`).
 - Inbox order: items go in by `seq`. When `hc send --if idle` refuses an item
   (`status_mismatch`, nothing typed) it is queued again with `order` = the original item's place,
   and the runner delivers by `(order, seq)`, so it still goes before items queued after it.
@@ -993,14 +1001,14 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
 ## Prompt any goal: the runner side (round 3, part C)
 
 - Lease with `talk=True`; a held talk job never counts in `_capacity`.
-- `start_job` for `mode = "talk"` (`_start_talk`): never the kickoff, never a harness command typed.
+- `start_job` for `mode = "talk"` (`TalkJobs.start_talk`): never the kickoff, never a harness command typed.
   `inputs.resume.id` on an agent that resumes by id (`session` assign/lookup) → that agent resumed by
   id in `inputs.resume.cwd` (else the worker cwd), no first message. Else a fresh agent in the worker
   cwd (a new id when the agent assigns one), no first message, and `job.progress` "Fresh <Agent>
   session (no session id found). To reload the run, type: <resume command>". Always the goal's own
   space `roci-g<n>` (named by the naming loop), tab `<goal> <ticket or short title> <agent>`; the
   terminal name stays the § 11 form.
-- Delivery (`_tend_talk`): the owner's queued words are typed only at rest, into a terminal carrying
+- Delivery (`TalkJobs.tend_talk`): the owner's queued words are typed only at rest, into a terminal carrying
   this job's `roci.job` label (`_may_type` checks the label for every job now). End: `job.result
   {verdict: ok, summary: "talk turn delivered"}` once nothing is pending and the agent is at rest on a
   turn after the last typed input (or was busy since); with nothing typed (keep/open), at rest after

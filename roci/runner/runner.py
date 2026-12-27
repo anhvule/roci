@@ -38,6 +38,7 @@ from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import SessionSleeper
 from .sweep import sweep
+from .talking import TalkJobs
 
 BLOCKED_SCREEN_MAX = 1500
 WAKE_MIN_S = 2.0            # at most one terminal-change tick per this many seconds
@@ -69,11 +70,7 @@ TAP_BY = "you"
 TALK = "talk"
 # a done job's session is watched (status, later input) for these modes
 WATCHED_MODES = ("run", TALK)
-TALK_DELIVERED = "talk turn delivered"
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
-TALK_SILENT_S = 600             # a talk agent that reports no status this long is lost
-TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
-TALK_STARTS_PER_TICK = 2
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
 
 
@@ -114,16 +111,6 @@ def _same_reading(status: str, turn, s: dict) -> bool:
     if status == "gone":
         return s.get("status") == "gone"
     return (status, turn) == (s.get("status"), s.get("turn") or 0)
-
-
-def _hc_reported(info) -> bool:
-    """hc reported a status for the terminal (`status.state` present, `working` included). A
-    backend without raw readings (the fake) counts an agent as reporting."""
-    raw = info.raw or {}
-    if not raw:
-        return bool(info.agent)
-    st = raw.get("status")
-    return bool(st.get("state") if isinstance(st, dict) else st)
 
 
 def _continue_key(jid: str, att: int) -> str:
@@ -252,9 +239,6 @@ class Runner:
         # agent session ids looked up after a start (`session = "lookup"`; session_ids.py)
         self.session_ids = session_ids if session_ids is not None else SessionIds()
         self._lookups: dict = {}            # session id -> {job, goal, agent, cwd, first, since, …}
-        self._talk_starts = 0               # talk starts this tick (TALK_STARTS_PER_TICK at most)
-        self._talk_tick: str | None = None
-        self._talk_fails: dict = {}         # (job, start | resume) -> failed tries (BackendError)
         self._continue_wait: dict = {}      # job -> when it first waited for the session it continues
         self._kept_seen: dict = {}          # session id -> first time it was seen as a kept shell
         self._dialog_logged: set = set()    # dialog cards already logged (a refused pick or close)
@@ -273,6 +257,19 @@ class Runner:
             drop_live_row=lambda *a: self._drop_live_row(*a), pending=lambda job: self._pending(job),
             preflight_ok=lambda *a: self._preflight_ok(*a), resume=lambda *a, **kw: self._resume(*a, **kw),
             watching_stop=lambda jid: self._watching_stop(jid))
+        self.talking = TalkJobs(
+            now=lambda: self.now, mem=lambda: self.mem, usage_reported=lambda: self._usage_reported,
+            max_resumes=lambda: self.max_resumes, error_wait_s=lambda: self.error_wait_s,
+            resume_wait_s=lambda: self.resume_wait_s, talk_error_wait_s=lambda: self.talk_error_wait_s,
+            one_shot_backends=lambda: ONE_SHOT_BACKENDS,
+            emit=lambda *a, **kw: self.emit(*a, **kw), log=lambda msg: self.log(msg),
+            adapter=lambda worker: self.adapter(worker), agent_def=lambda name: self._agent_def(name),
+            heartbeat=lambda **kw: self._heartbeat(**kw),
+            start_session=lambda *a, **kw: self._start_session(*a, **kw),
+            lost=lambda *a, **kw: self._lost(*a, **kw), delivered=lambda jid: self._talk_delivered(jid),
+            pending=lambda job: self._pending(job), may_type=lambda *a: self._may_type(*a),
+            type_input=lambda *a: self._type_input(*a), session_usage=lambda *a: self._session_usage(*a),
+            workdir_ok=lambda s: self._workdir_ok(s), do=lambda *a: self._do(*a))
         self.now = clock()
 
     # --- plumbing ----------------------------------------------------------------
@@ -427,7 +424,7 @@ class Runner:
 
     def start(self, now: str | None = None) -> None:
         self.now = now or self.clock()
-        self._talk_tick, self._talk_starts = self.now, 0
+        self.talking.new_pass()
         self.emit("runner.online", {"machine": self.machine, "runner": self.runner_id})
         jobs = {j["id"]: j for j in self.client.list_jobs()}
         mine = [j["id"] for j in jobs.values()
@@ -454,8 +451,7 @@ class Runner:
         self.now = now or self.clock()
         self._snaps = {}
         self._live_rows = {}
-        if self._talk_tick != self.now:     # `start()` and its first tick are one pass
-            self._talk_tick, self._talk_starts = self.now, 0
+        self.talking.begin_tick()
         self.check_preflight()
         self._maybe_probe()
         if not self.paused:
@@ -1352,7 +1348,7 @@ class Runner:
         if job.get("mode") == "cleanup":
             return self._start_cleanup(job, worker, goal)
         if job.get("mode") == TALK:
-            return self._start_talk(job, worker, goal)
+            return self.talking.start_talk(job, worker, goal)
         try:
             ad = self.adapter(worker)
             before = getattr(ad, "before_start", None)
@@ -1426,86 +1422,6 @@ class Runner:
                 return {"id": rid, "cwd": b.get("cwd"), "job": pj, "goal": gid, "open": open_rows}
         return None
 
-    def _start_talk(self, job, worker, goal) -> None:
-        """A talk job (the owner's words to a goal, or a goal's session kept open; `roci.talk`)
-        never runs the kickoff and never types a harness command. With a session id to resume
-        (`inputs.resume.id`) on an agent that resumes by id, that agent session is resumed in a new
-        terminal; else a fresh agent is opened in the worker's folder (a new session id when the
-        agent assigns one) and the job's progress says which command reloads the run. Either way
-        with NO first message: the agent is at rest within seconds and only the owner's own words
-        (if any wait) are typed through the inbox."""
-        if worker.backend in ONE_SHOT_BACKENDS:
-            return self._lost(job, f"talk: worker {worker.name} runs one-shot sessions; there is "
-                                   "no terminal to talk to", key_part="start")
-        if self._talk_starts >= TALK_STARTS_PER_TICK:
-            return              # stays leased: started on a later tick (many goals after a reboot)
-        if self._talk_fails.get((job["id"], "start"), (0, None))[1] == self.now:
-            return              # failed in this pass: tried again on the next tick
-        if self._talk_starts:
-            self._heartbeat(force=True)
-        self._talk_starts += 1
-        resume = (job.get("inputs") or {}).get("resume")
-        resume = resume if isinstance(resume, dict) else {}
-        agent = self._agent_def(worker.host)
-        rid = resume.get("id") if isinstance(resume.get("id"), str) and resume.get("id") else None
-        by_id = rid and naming.resumable(agent, rid) and resume.get("agent") in (None, "", agent.name)
-        wake = (job.get("inputs") or {}).get("wake")
-        try:
-            if by_id:
-                cwd = resume.get("cwd") if isinstance(resume.get("cwd"), str) else None
-                cwd = os.path.expanduser(cwd) if cwd and "{" not in cwd else None
-                self._start_session(job, worker, goal, "", resume_id=rid, cwd=cwd)
-            elif isinstance(wake, str) and wake.strip():
-                # a sleeping goal woken (`roci.sleep`): the fresh agent reloads the run from its folder
-                self._start_session(job, worker, goal, wake.strip())
-                self.emit("job.progress", {"text": f"Woke the sleeping session: a fresh agent typed `{wake.strip()}`."},
-                          job=job["id"], key=f"{job['id']}:a{int(job.get('attempt') or 1)}:woke")
-            else:
-                self._start_session(job, worker, goal, "")
-                self._fresh_note(job, worker)
-        except BackendError as e:
-            if self._talk_retry(job, "start", e):
-                return
-            self._lost(job, f"start: {e}"[:300], key_part="start")
-        except Exception as e:  # noqa: BLE001 — a bad template loses the job, not the runner
-            self._lost(job, f"start: {type(e).__name__}: {e}"[:300], key_part="start")
-        else:
-            self._talk_fails.pop((job["id"], "start"), None)
-
-    def _talk_retry(self, job, what: str, e) -> bool:
-        """A talk start or resume that failed in the backend is tried again on the next ticks,
-        TALK_START_TRIES in all; True while a try is left."""
-        k = (job["id"], what)
-        n = self._talk_fails.get(k, (0, None))[0] + 1
-        self._talk_fails[k] = (n, self.now)
-        if n >= TALK_START_TRIES:
-            self._talk_fails.pop(k, None)
-            return False
-        self.log(f"{job['id']}: talk {what} failed (try {n} of {TALK_START_TRIES}), again next tick: {e}")
-        return True
-
-    def _fresh_note(self, job, worker) -> None:
-        """A fresh talk session: say how the owner reloads the run himself (nothing is typed)."""
-        agent = self._agent_def(worker.host)
-        try:
-            cmd = self.adapter(worker).resume_text(job)
-        except Exception as e:  # noqa: BLE001 — a note only
-            cmd = ""
-            self.log(f"{job['id']}: resume command not rendered: {type(e).__name__}: {e}")
-        who = agent.shown if agent is not None else "agent"
-        text = f"Fresh {who} session (no session id found)."
-        if cmd.strip():
-            text += f" To reload the run, type: {cmd.strip()}"
-        self.emit("job.progress", {"text": text}, job=job["id"],
-                  key=f"{job['id']}:a{int(job.get('attempt') or 1)}:fresh:{self.now}")
-
-    def _talk_tab(self, job, goal, agent) -> str:
-        """A talk terminal's readable tab: `<goal> <ticket or short title> <agent>`."""
-        inputs = job.get("inputs") or {}
-        what = inputs.get("ticket") if isinstance(inputs.get("ticket"), str) and inputs.get("ticket") \
-            else " ".join(str(goal.get("title") or "").split()[:4])
-        return " ".join(f"{goal['id']} {what} {agent.name if agent is not None else ''}".split())[:60]
-
     def _start_session(self, job, worker, goal, first_message: str, *, resume_id: str | None = None,
                        cwd: str | None = None, extra_args: list | None = None) -> dict:
         """Start the job's terminal. `resume_id`: resume that agent session instead of a new one
@@ -1521,7 +1437,7 @@ class Runner:
         if job.get("mode") == TALK:
             # a talk job sits in the goal's work-type space (its own only for a per_goal kind)
             space = talk_plan.own_space(goal, self.registry)
-            tab = self._talk_tab(job, goal, agent)
+            tab = self.talking.talk_tab(job, goal, agent)
         labels = naming.worker_labels(goal=goal["id"], job=jid, worker=worker.name, pack=pack,
                                       space=space, tab=tab)
         run_dir = os.path.join(self.state_dir, "results", jid)
@@ -2173,7 +2089,7 @@ class Runner:
         self._queue_answers(job, s)
         mem = self.memory(job, s, prev_status)
         if job.get("mode") == TALK:
-            return self._tend_talk(job, s, ref, info, backend, worker, mem)
+            return self.talking.tend_talk(job, s, ref, info, backend, worker, mem)
         pending = self._pending(job)
         if not dialog_open and self.sleeping.maybe_rotate_context(job, s, ref, info, backend, worker,
                                                                   pending):
@@ -2205,93 +2121,6 @@ class Runner:
         for a in actions:
             if a.kind == "ask_blocked" and dialog_open:
                 continue        # blocked on a card the owner already has in Roci: no second question
-            self._do(a, job, s, ref, info, backend, worker)
-
-    # --- talk jobs (the owner's words to a goal; roci.talk) -------------------------------
-
-    def _talk_ready(self, mem, info) -> bool:
-        """The talk agent takes typed input now: at rest, and after a fresh start only once its
-        first (resume command) turn is over: it was seen busy, its turn passed the start's, or
-        the start grace ran out while it sat at rest."""
-        if not (info.exists and info.alive and info.agent and recovery.at_rest(info.status, info.agent)):
-            return False
-        if mem.talk_wait_first:
-            since = mem.talk_since or self.now
-            if mem.busy_seen or info.turn > mem.talk_base or \
-                    ids.seconds_between(self.now, since) >= self.resume_wait_s:
-                mem.talk_wait_first = False
-            else:
-                return False
-        return True
-
-    def _talk_over(self, mem, info) -> bool:
-        """Nothing pending and the agent at rest: done once it is on a turn after the last typed
-        input (or was busy since), or with nothing typed here, once the start grace is over."""
-        grace = ids.seconds_between(self.now, mem.talk_since or self.now) >= self.resume_wait_s
-        if mem.restarted:
-            return grace        # after a runner restart: at rest, nothing pending, once the grace passed
-        if mem.typed_here:
-            return info.turn > mem.input_turn or mem.busy_seen
-        return grace
-
-    def _tend_talk(self, job, s, ref, info, backend, worker, mem) -> None:
-        """A talk job: type the owner's queued words when the agent is at rest, end the job once
-        they are answered, recover a lost terminal (by id, with no first message). Never nudged,
-        never sent to the manager for being at rest, no adapter observe; blocked asks as ever."""
-        jid, att = job["id"], int(job.get("attempt") or 1)
-        if info.exists and info.alive and info.agent and info.status in ("working", "blocked", "error"):
-            mem.busy_seen = True
-        if info.exists and info.alive and _hc_reported(info):
-            mem.reported = True
-        if info.exists and info.alive and not mem.reported and \
-                ids.seconds_between(self.now, mem.talk_since or self.now) >= TALK_SILENT_S:
-            self.emit("job.progress", {"text": f"hc reported no status for {s.get('terminal_name')} "
-                                               f"for {TALK_SILENT_S // 60} minutes; this talk job ends lost."},
-                      job=jid, key=f"{jid}:a{att}:talk:silent")
-            return self._lost(job, "talk: the agent never reported a status", key_part="silent")
-        pending = self._pending(job)
-        if pending and self._may_type(job, backend, info, pending[0]) and self._talk_ready(mem, info):
-            if self._type_input(job, backend, ref, info, pending[0], s):
-                mem.input_turn, mem.busy_seen = info.turn, False
-                mem.typed_here += 1
-            return
-        if not pending and job["state"] == "running" and (info.labels or {}).get("roci.job") == jid \
-                and self._talk_ready(mem, info) and self._talk_over(mem, info):
-            rbody = {"verdict": "ok", "summary": TALK_DELIVERED}
-            usage = self._session_usage(job, s)
-            if usage:
-                rbody["usage"] = usage
-                self._usage_reported.add((jid, att))
-            self.emit("job.result", rbody, job=jid,
-                      key=f"{jid}:a{att}:talk:result")
-            self.held.pop(jid, None)
-            self._finished.add(jid)
-            self._finished_inbox.add(jid)
-            self.log(f"{jid}: talk turn delivered; its session stays open")
-            return
-        obs = recovery.Observation(exists=info.exists, alive=info.alive, agent=info.agent,
-                                   status=info.status, turn=info.turn, address=info.address,
-                                   workdir_ok=self._workdir_ok(s))
-        actions, new_mem = recovery.decide(
-            job, s, obs, mem, self.now,
-            resumable=naming.resumable(self._agent_def(s.get("agent_host")), s.get("agent_session")),
-            pending_input=bool(pending), max_resumes=self.max_resumes, error_wait_s=self.error_wait_s,
-            resume_wait_s=self.resume_wait_s, talk=True, talk_error_wait_s=self.talk_error_wait_s)
-        self.mem[(jid, att)] = new_mem
-        for a in actions:
-            if a.kind == "manager":
-                # the manager never sees talk jobs: a talk job that cannot go on is lost (the core
-                # tells the owner his words were not delivered)
-                if a.reason == "agent error":
-                    if not info.alive:
-                        note = f"Talk agent in {s.get('terminal_name')} exited with error; ending talk job."
-                    else:
-                        note = (f"Talk agent in {s.get('terminal_name')} stayed in error for "
-                                f"{self.talk_error_wait_s}s; ending talk job.")
-                    self.emit("job.progress", {"text": note}, job=jid, key=f"{jid}:a{att}:talk:error")
-                return self._lost(job, f"talk: {a.reason}", key_part=a.reason.replace(" ", "-"))
-            if a.kind in ("in_place", "new_terminal") and new_mem.resume_failed:
-                return self._lost(job, "talk: the resumed agent did not come back", key_part="resume")
             self._do(a, job, s, ref, info, backend, worker)
 
     def _workdir_ok(self, s: dict) -> bool:
@@ -2791,6 +2620,12 @@ class Runner:
         self._finished.discard(jid)
         self._finished_inbox.discard(jid)
 
+    def _talk_delivered(self, jid: str) -> None:
+        """A talk job that ended: no longer held, its session watched like any finished job's."""
+        self.held.pop(jid, None)
+        self._finished.add(jid)
+        self._finished_inbox.add(jid)
+
     def _resume(self, a, job, s, ref, info, backend, worker, first: str | None = None, *,
                 count_resume: bool = True, resume_reason: str | None = None,
                 before_emit=None) -> bool:
@@ -2862,7 +2697,7 @@ class Runner:
         except BackendError as e:
             self.log(f"{jid}: resume ({how}) failed: {e}")
             if talk:
-                if self._talk_retry(job, "resume", e):
+                if self.talking.talk_retry(job, "resume", e):
                     return False
                 self._lost(job, f"talk: resume failed: {e}"[:300], key_part="resume")
                 return False
@@ -2887,7 +2722,7 @@ class Runner:
         if not count_resume:
             m.resumes = mem.resumes
         if talk:
-            self._talk_fails.pop((jid, "resume"), None)
+            self.talking.talk_worked(jid, "resume")
             m.talk_since, m.busy_seen, m.typed_here = self.now, False, 0
             m.restarted, m.reported = False, False
             m.talk_wait_first = False   # nothing is typed at a resume, so no first turn to wait for
@@ -2905,5 +2740,5 @@ class Runner:
             self._lookups.pop(s["id"], None)
             self._look_up(job, s["id"], agent, s.get("cwd") or "", text)
             if talk:
-                self._fresh_note(job, worker)
+                self.talking.fresh_note(job, worker)
         return True
