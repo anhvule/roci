@@ -296,6 +296,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   capabilities, then `leasing.lease(…)` returns the response body. A test can build a `JobLeaser` with
   no server and no `Api` (`tests/api/test_leasing.py`). It reads the config through a function, so a
   config set on the `Api` later counts from the next lease on.
+  The pass over the ready jobs (`_lease_ready`) is a list of named steps, each with its own tests in
+  `tests/api/test_lease_steps.py`; `_Pass` holds what they count. Their order decides which skip reason
+  a job that breaks several rules gets.
 - `POST /v1/runner/lease` returns `{jobs, reclaimed, refused, skipped, lease_s}`; each item of
   `jobs` is the job row plus `token`, `until`, `reclaimed`, `goal_info`, `worker_def` and
   `env = {ROCI_JOB, ROCI_TOKEN, ROCI_URL}` (reclaimed jobs come first, with a fresh token).
