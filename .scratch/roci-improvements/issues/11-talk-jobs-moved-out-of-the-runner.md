@@ -10,7 +10,7 @@ Talk jobs already have their own runner test file. It should pass without edits.
 
 **Blocked by:** 10 (Sleeping sessions moved out of the runner)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Talk handling lives in its own class in the runner package, held by the runner
 - [ ] The existing talk-job runner tests pass unchanged
