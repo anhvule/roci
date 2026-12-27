@@ -6,7 +6,7 @@
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `ruff check` passes on the whole repo with only the `F` and `E9` rule sets enabled
 - [ ] The lint check runs in the CI workflow and fails the build on a finding
