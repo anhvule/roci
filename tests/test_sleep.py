@@ -1,6 +1,7 @@
 """Sleeping sessions (`roci.sleep`), pure: the worker table, which session may sleep, the
 asleep marker, and what the talk plan, keep and rehome do with an asleep session."""
 
+import os
 import unittest
 
 from roci import sleep, talk
