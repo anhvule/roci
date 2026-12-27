@@ -3,6 +3,8 @@
 Newest first. One dated line per change an instance would notice. **BREAKING** marks a change an
 instance must act on, with the steps.
 
+- 2026-12-27 — **BREAKING** (small): the core deletes the job-token records of `cancelled` and `cleaned` jobs and of older attempts, at start and then every 10 minutes (`api/tokens.py`, `daemon.py`); they used to stay for the life of the database. A late write with such a token is still refused, but once its record is gone as 401 `unauthorized` ("unknown job token") instead of 403 `forbidden`, and it can read another job's file, as a request with no token can. Nothing changes for active, `done`, `failed` and `lost` jobs, for the `roci` CLI, or for stored events. Steps for each home: search your packs and scripts for code that tells 403 from 401 on a job-token request, and let it take both; with no such code, nothing to do.
+
 - 2026-12-22 — `packs/jira` can answer mentions: with `[pack.jira] mentions = true`, a Jira comment that mentions you starts a `jira-mention` goal whose reader (read-only Jira tools through Atlassian's MCP server) drafts a reply, and `jira.comment` waits for your tap. Off by default; needs `claude mcp login atlassian` on the runner's machine (`BUILD-WORKFLOWS.md`, "Ticket tracker events").
 
 - 2026-12-22 — New opt-in pack `packs/jira` (Jira Cloud): a trigger that sends `jira.issue.changed` for the issues active goals link to, and the effects `jira.create` and `jira.comment` (both `tap`, dry runs until in `[effects] live`). Nothing changes for an instance that does not list it in `[packs] paths`. Setup: `BUILD-WORKFLOWS.md`, "Ticket tracker events". An instance whose own pack already declares one of these effect kinds must not load both.

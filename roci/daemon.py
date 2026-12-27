@@ -39,6 +39,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from roci import __version__, ids  # noqa: E402
+from roci.api import tokens  # noqa: E402
 from roci.config import Config, ConfigError, default_config_path, load_config, routing_config  # noqa: E402
 from roci.engine.core import Core  # noqa: E402
 from roci.model import Event  # noqa: E402
@@ -118,7 +119,8 @@ class Daemon:
         self.triggers = TriggerRunner(self.store, self.registry, self.ctx, clock=clock,
                                       log=self.log.getChild("triggers"))
         self.loop = CoreLoop(self.store, self.core, clock=clock, interval_s=loop_interval_s,
-                             after_step=[self.questions.run, self.scheduler.check, self.effects.wake],
+                             after_step=[self.questions.run, self.scheduler.check, self.effects.wake,
+                                         tokens.Sweep(self.store).run],
                              log=self.log.getChild("loop"))
         self.stopping = threading.Event()
         self.services: list = []

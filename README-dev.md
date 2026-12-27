@@ -279,7 +279,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   `jobs` is the job row plus `token`, `until`, `reclaimed`, `goal_info`, `worker_def` and
   `env = {ROCI_JOB, ROCI_TOKEN, ROCI_URL}` (reclaimed jobs come first, with a fresh token).
 - Job tokens (`api/tokens.py`): minted by the lease route, stored as a SHA-256 in
-  kv `api:token:*`, valid for one job attempt. Job-scoped routes need `Authorization: Bearer
+  kv `api:token:*`, valid for one job attempt. `tokens.Sweep` (the core loop's `after_step`: at
+  start, then every 10 min) deletes the records of a `cancelled` or `cleaned` job and of an older
+  attempt; a late request then gets 401 `unknown job token`, before the sweep 403. A `done`,
+  `failed` or `lost` job keeps its records, for its session may still write. Job-scoped routes need `Authorization: Bearer
   <token>`; `actor = worker:<worker>`, `source = runner:<machine>` come from the token. A
   request carrying a token may not use the owner's routes (answer, say, goals, effects, admin…).
   `POST /v1/events` with a token may append only `job.progress|handoff|waiting|resumed`, for its
