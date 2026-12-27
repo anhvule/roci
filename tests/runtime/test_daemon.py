@@ -1,5 +1,6 @@
 """The daemon: starts and stops cleanly with the sample pack, services, SIGTERM, the brief end to end."""
 
+import contextlib
 import os
 import signal
 import sqlite3
@@ -280,9 +281,9 @@ class SigtermTest(unittest.TestCase):
                 time.sleep(0.1)
                 if os.path.exists(db):
                     try:
-                        c = sqlite3.connect(db)
-                        started = c.execute("SELECT count(*) FROM events WHERE type='core.started'").fetchone()[0] == 1
-                        c.close()
+                        # the file exists before its tables do, so the query may raise: close it then too
+                        with contextlib.closing(sqlite3.connect(db)) as c:
+                            started = c.execute("SELECT count(*) FROM events WHERE type='core.started'").fetchone()[0] == 1
                     except sqlite3.Error:
                         pass
             self.assertTrue(started, "core.started was not written")

@@ -8,7 +8,7 @@ This touches something a pack can see (the HTTP interface), so the compatibility
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A test shows the token records of a job are gone after the job finishes
 - [ ] A test shows a late request with the old token gets the same status code and error kind as before the change
