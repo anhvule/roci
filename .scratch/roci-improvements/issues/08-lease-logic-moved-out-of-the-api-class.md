@@ -10,7 +10,7 @@ The existing tests reach leasing only through the HTTP route, so none of them sh
 
 **Blocked by:** 01 (CI runs the test suite), 03 (Lint check in CI)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Leasing lives in its own class in the API package, constructed by the API class
 - [ ] The lease route's responses are identical for every existing test
