@@ -8,6 +8,24 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # Pinned, so a new ruff release cannot turn a green branch red.
+      - name: Install ruff
+        run: python3 -m pip install ruff==0.16.9
+
+      # The rules are in ruff.toml.
+      - name: Check for lint findings
+        run: ruff check --output-format=github .
+
   tests:
     name: Python ${{ matrix.python }}
     runs-on: ubuntu-24.04

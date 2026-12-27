@@ -263,7 +263,7 @@ class CoreStep(unittest.TestCase):
             core.step(T0)
             self.assertEqual(s.get_goal("G-1")["state"], "dropped", scope)
             self.assertEqual(s.get_job(j["id"])["state"], "cancelled", scope)
-            self.assertIsNone(s.kv_get(f"fold:paused:G-1"), scope)
+            self.assertIsNone(s.kv_get("fold:paused:G-1"), scope)
             self.assertIsNone(s.kv_get(Core.HELD + "G-1"), scope)
 
     def test_heal_final_cleans_saved_dropped_goal_with_ready_job(self):

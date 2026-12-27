@@ -13,7 +13,7 @@ from roci import daemon as daemon_mod
 from roci.daemon import Daemon, main
 from roci.store import Store
 
-from ._util import CORE, CORE_PACK, NEWS_PACK, SAMPLE, T0, Clock, config, tmpdir
+from ._util import CORE, CORE_PACK, NEWS_PACK, SAMPLE, Clock, config, tmpdir
 
 
 class Svc:
@@ -44,7 +44,7 @@ class FakeTelegram:
 
 
 def cfg_text(state, packs, live=()):
-    lines = [f'machine = "test"', f'state_dir = "{state}"', "[api]", "port = 0",
+    lines = ['machine = "test"', f'state_dir = "{state}"', "[api]", "port = 0",
              "[packs]", "paths = [" + ", ".join(f'"{p}"' for p in packs) + "]",
              "[effects]", "live = [" + ", ".join(f'"{k}"' for k in live) + "]"]
     return "\n".join(lines) + "\n"
@@ -167,7 +167,7 @@ class DaemonTest(unittest.TestCase):
 
     def test_api_service_when_installed(self):
         try:
-            import roci.api  # noqa: F401
+            import roci.api  # noqa: F401 — only checks that it is there
         except ModuleNotFoundError:
             self.skipTest("roci.api (T2) is not there yet")
         import json

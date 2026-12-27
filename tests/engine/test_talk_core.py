@@ -94,9 +94,9 @@ class ViewFilterTest(Base):
         self.ev("session.input.sent", {"job": talk, "input_seq": q.seq, "session": s, "turn": 1}, job=talk)
         self.assertFalse(self.store.goal_view(gid).active_talk)
         # Idle keep talk job with no unsent inbox does not set active_talk
-        keep = self.ev("job.created", {"step": "talk", "kind": "talk", "mode": "talk", "worker": "app-north-codex",
-                                       "inputs": {"resume": None, "reason": "keep"}, "attempt": 1},
-                       goal=gid).job
+        self.ev("job.created", {"step": "talk", "kind": "talk", "mode": "talk", "worker": "app-north-codex",
+                                "inputs": {"resume": None, "reason": "keep"}, "attempt": 1},
+                goal=gid)
         self.assertFalse(self.store.goal_view(gid).active_talk)
         # Failed talk job with an unclosed working session does not stick active_talk forever
         bad = self.talk_job(gid)

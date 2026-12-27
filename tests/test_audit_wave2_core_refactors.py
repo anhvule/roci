@@ -32,12 +32,11 @@ from roci.config import parse_config
 from roci.model import Event
 from roci.packs import load_packs
 from roci.runner import hosts as H
-from roci.runner.runner import Runner
 from roci.store import Store
 
 from tests.agents._util import Clock as AgentClock, T0 as AGENT_T0, cli_out
 from tests.api._util import ServerCase
-from tests.runner._util import FakeBackend, RunnerCase
+from tests.runner._util import RunnerCase
 
 CORE_PACK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packs", "core")
 

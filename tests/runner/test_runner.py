@@ -879,7 +879,7 @@ class SweepTest(RunnerCase):
     def test_sweep_removes_only_cleaned_or_cancelled_job_terminals(self):
         g, j, s = self.started()
         g2 = self.goal(title="other")
-        j2 = self.job(g2)
+        self.job(g2)
         self.tick(5)
         self.backend.start(SessionSpec(name="roci-core", cwd="/", argv=["x"],
                                        labels={"roci": "1", "roci.role": "system"}))

@@ -10,11 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from roci.engine.templates import TemplateError
-from roci.model import Event
 from roci.runner import build, main
 from roci.runner.client import ApiClient, StoreClient
 from roci.runner.native import REPORT, NativeAdapter
-from roci.packs import load_packs
 
 from ._util import PACK, RunnerCase
 

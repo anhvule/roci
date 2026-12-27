@@ -11,7 +11,7 @@ import unittest
 from dataclasses import replace
 
 from roci import ids
-from roci.backends.base import BackendError, SessionInfo, SessionSpec
+from roci.backends.base import BackendError, SessionSpec
 from roci.packs import load_packs
 from roci.runner import hosts as H
 from roci.runner import recovery
@@ -282,7 +282,6 @@ class TalkErrorRecoveryTest(RunnerCase):
     def test_talk_ends_immediately_when_terminal_exits_with_error(self):
         g, j = self._talk_job()
         self.runner.start()
-        s = self.store.session_for_job(j)
         real_info = self.backend.info
         self.backend.info = lambda ref: (
             replace(real_info(ref), alive=False, agent=False, status="error")

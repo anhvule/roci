@@ -9,7 +9,7 @@ from roci.telegram import render as R
 from roci.telegram import samples as S
 from roci.telegram.bot import Bot, ConsoleBot, TelegramError, normalize
 
-from ._util import OWNER_ID, PEM, TOKEN_LIKE, World, config, private, tap
+from ._util import OWNER_ID, PEM, TOKEN_LIKE, World, private, tap
 
 ROCKET = "\U0001F680"
 BOARD = "https://board.example/roci/"

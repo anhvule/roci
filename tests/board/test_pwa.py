@@ -18,7 +18,6 @@ from roci import board
 from ._cdp import Browser, find_chrome
 from ._util import BoardCase
 from .test_browser import OVERFLOW, READY, view_name
-from .test_static import get
 
 CHROME = find_chrome()
 PREFIX = "/roci"

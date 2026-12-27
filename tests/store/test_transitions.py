@@ -4,7 +4,7 @@ import unittest
 
 from roci.store import Store
 
-from ._util import T0, ev, make_goal, make_job, new_store, run_job
+from ._util import ev, make_goal, make_job, new_store, run_job
 
 UNTIL = "2026-01-01T00:01:30Z"
 

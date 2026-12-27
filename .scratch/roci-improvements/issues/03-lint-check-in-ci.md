@@ -6,10 +6,14 @@
 
 **Blocked by:** 01 (CI runs the test suite)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `ruff check` passes on the whole repo with only the `F` and `E9` rule sets enabled
-- [ ] The lint check runs in the CI workflow and fails the build on a finding
-- [ ] No file was reformatted; the diff contains only real fixes and `noqa` comments with reasons
-- [ ] The full test suite still passes
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] `ruff check` passes on the whole repo with only the `F` and `E9` rule sets enabled
+- [x] The lint check runs in the CI workflow and fails the build on a finding
+- [x] No file was reformatted; the diff contains only real fixes and `noqa` comments with reasons
+- [x] The full test suite still passes
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+CI has a Lint job that runs a pinned `ruff` with the rules in `ruff.toml` (`F` and `E9` only). It also covers `bin/roci`, which `ruff` skips by default because it has no `.py` name. Of the 36 findings, 34 are fixed. Two are kept with `noqa`, because packs outside this repo may import the names: `GOAL_ACTIVE` in `roci/agents/frontdoor.py` and `load_packs` in `roci/daemon.py`. A throwaway branch with one unused import turned the Lint job red while the test jobs stayed green.

@@ -16,14 +16,12 @@ from roci.agents import frontdoor, intake
 from roci.agents.check import ALLOWED, FIELDS, State, check_one
 from roci.agents.service import FD_KV, RETRY_KV, SAID_KV, AgentService
 from roci.agents.turn import TurnResult, schema
-from roci.api.app import Api, Request
 from roci.cli.client import ClientError
 from roci.config import parse_config
 from roci.engine.core import goal_created_event
 from roci.model import Event
 from roci.store import Store
-from roci.telegram import render as R
-from roci.telegram.bot import ConsoleBot, normalize
+from roci.telegram.bot import ConsoleBot
 from roci.telegram.service import TelegramService
 
 from tests.agents._util import World as AgentWorld

@@ -42,7 +42,7 @@ from roci import __version__, ids  # noqa: E402
 from roci.config import Config, ConfigError, default_config_path, load_config, routing_config  # noqa: E402
 from roci.engine.core import Core  # noqa: E402
 from roci.model import Event  # noqa: E402
-from roci.packs import LoadError, load_packs, load_registry  # noqa: E402
+from roci.packs import LoadError, load_packs, load_registry  # noqa: E402, F401 — load_packs: outside packs may import it from here
 from roci.runtime.ctx import Ctx, Scrubber, ScrubFilter  # noqa: E402
 from roci.runtime.effects import EffectWorker  # noqa: E402
 from roci.runtime.loop import CoreLoop  # noqa: E402

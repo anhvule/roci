@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, ClassVar
+from typing import Any
 
 # --- states (CONTRACTS § 5) --------------------------------------------------
 

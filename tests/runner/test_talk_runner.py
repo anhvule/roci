@@ -325,7 +325,6 @@ class CodexLookupTest(TalkCase):
     def test_a_promptless_lookup_is_asked_at_most_once_a_minute(self):
         g, j = self.fresh_codex()
         self.runner.start()
-        s = self.session(j)
         calls = []
         real = self.runner.session_ids.matches
         self.runner.session_ids.matches = lambda *a, **kw: calls.append(1) or real(*a, **kw)
