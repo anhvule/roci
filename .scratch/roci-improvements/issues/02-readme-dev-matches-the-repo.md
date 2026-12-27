@@ -21,4 +21,4 @@ The old section's three test commands all failed, because they pointed at a `roc
 
 Checked with a throwaway script on a fresh clone: every path exists, every package has its line, and the test command passes. The same script fails on the old section. It is not in the repo, so nothing stops the section from going stale again.
 
-Left open: the title and intro above the section, and some later sections, still use the older `roci/core` and `core/` paths. The ticket rules out rewriting them.
+Left open: the title of `README-dev.md` and some later sections still use the older `roci/core` and `core/` paths. The ticket rules out rewriting them.
