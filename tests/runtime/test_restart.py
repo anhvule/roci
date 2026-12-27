@@ -74,6 +74,7 @@ class BlockersTest(unittest.TestCase):
         bl = restart.blockers(w.store, w.reg, "m5")
         self.assertEqual(len(bl), 2)
         self.assertIn(a, bl[0] + bl[1])
+        self.assertIn(b, bl[0] + bl[1])
         self.assertTrue(any("headless" in x for x in bl))
         self.assertTrue(any("starting" in x for x in bl))
 

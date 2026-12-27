@@ -14,16 +14,14 @@ import unittest
 from roci import ids
 from roci.api import ApiServer
 from roci.api.app import Api, Request
-from roci.backends.fake import FakeBackend
 from roci.backends.headless import HeadlessBackend
-from roci.cli.client import Client, ClientError
+from roci.cli.client import Client
 from roci.cli.main import main as cli_main
 from roci.config import parse_config
 from roci.engine.core import Core
-from roci.model import Event, Step, WorkerDef, Workflow
+from roci.model import Event, Step, Workflow
 from roci.packs import Pack, Registry, parse_worker, registry_without
-from roci.quota import CostEstimator, QuotaTracker, detect_rate_limit, format_countdown, job_role
-from roci.router import QuotaRouter
+from roci.quota import CostEstimator, detect_rate_limit, format_countdown, job_role
 from roci.runner.client import StoreClient
 from roci.runner.hosts import parse_claude_auth, parse_codex_rate_limits, read_codex_quota
 from roci.runner.runner import Runner

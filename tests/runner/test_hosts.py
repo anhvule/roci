@@ -7,7 +7,6 @@ import unittest
 import unittest.mock
 
 from roci.config import parse_config
-from roci.model import Event
 from roci.runner import for_machine
 from roci.runner import hosts as H
 from roci.runner.alert import NoToken, make_tell

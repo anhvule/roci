@@ -1,0 +1,8 @@
+# The lint check CI runs: `ruff check .` from the repo root. It looks for bugs only (pyflakes and
+# syntax errors): no style rules, and nothing here is formatted with ruff. ruff is a development
+# tool; the package never imports it.
+target-version = "py311"
+extend-include = ["bin/roci"]       # Python without a .py name, which ruff would skip
+
+[lint]
+select = ["E9", "F"]

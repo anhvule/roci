@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 
 from .. import ids
-from ..model import (GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, Ask, CreateGoal, Event, MessageGoal,
+from ..model import (GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, Ask, CreateGoal, Event, MessageGoal,  # noqa: F401 — GOAL_ACTIVE: outside packs may import it from here
                      RequestEffect, RetryJob, SendInput)
 from . import rules
 from .check import State, live_job

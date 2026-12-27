@@ -9,12 +9,9 @@ import tempfile
 import unittest
 
 from roci.api import ApiServer
-from roci.api.pack_store import ConflictError, PackStore
 from roci.cli.client import Client, ClientError
-from roci.cli.main import main as cli_main
 from roci.config import machine_priority, machine_worker_overrides, parse_config
 from roci.engine.core import Core
-from roci.engine.sim import Simulator
 from roci.model import Event, Step, WorkerDef, Workflow
 from roci.packs import Pack, Registry
 from roci.runner.runner import Runner

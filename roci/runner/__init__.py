@@ -59,7 +59,6 @@ def build(config, *, url: str | None = None, client=None, log=None, home: str | 
           hosts=None, tell=None):
     """A Runner for this machine from the instance config (packs, backends, API url)."""
     from ..backends import make_backend
-    from ..packs import load_packs
     from .alert import make_tell
     from .awake import Awake
     from .client import ApiClient
