@@ -43,6 +43,7 @@ class SessionSleeper:
         self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
         self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
+        self._ctx_waits: dict = {}          # session id -> the agent session whose rotation waits (logged once)
         self._refused: set = set()          # keys of the events whose refusal is logged
         self._start_fails: dict = {}        # key of a wake -> (its starts that failed, when the last one did)
 
@@ -325,11 +326,20 @@ class SessionSleeper:
 
     CONTEXT_CHECK_S = 60
 
+    def _rotation_waits(self, s, msg: str) -> None:
+        """Logged for the first try of this agent's rotation only."""
+        if self._ctx_waits.get(s["id"]) != s.get("agent_session"):
+            self._ctx_waits[s["id"]] = s.get("agent_session")
+            self.log(msg)
+
     def maybe_rotate_context(self, job, s, ref, info, backend, worker, pending) -> bool:
         """Close or rotate an at-rest session whose worker sets `[sleep] max_context_tokens` with
         `wake = "fresh"` once its context window reaches that cap. With pending words (or a running
         job), spawns a fresh session immediately; while waiting quietly on listed waits, puts the
-        session to sleep so the next event wakes a fresh session."""
+        session to sleep so the next event wakes a fresh session. True: the terminal changed, or may have,
+        and this pass of the job is over. A rotation that cannot go ahead (the runner is paused, the agent
+        cannot start, the old terminal does not stop) is tried again at a later check; until then the job is
+        tended as if it were under the cap, so its words go into the terminal that runs."""
         if worker is None:
             return False
         cfg = sleep_rules.config(worker)
@@ -361,12 +371,16 @@ class SessionSleeper:
         if tokens is None or tokens < limit:
             return False
         if pending or job.get("state") == "running" or on not in cfg["while_waiting"]:
-            self._ctx_checked.pop(sid, None)
+            if not self._preflight_ok(worker, s.get("agent_host") or worker.host):
+                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} waits: the runner is "
+                                        "paused or its agent cannot start now")
+                return False
             ok = self._resume(recovery.Action(kind="new_terminal", reason="context_limit", fresh=True),
                               job, s, ref, info, backend, worker, count_resume=False, resume_reason="context_limit")
             if not ok:
-                self.log(f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
+                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
                 return True
+            self._ctx_checked.pop(sid, None)
             self.emit("job.progress", {
                 "text": f"Rotated {s.get('terminal_name')} to a fresh session "
                         f"(context {tokens // 1000}k >= {limit // 1000}k tokens)."},

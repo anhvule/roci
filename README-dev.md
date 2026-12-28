@@ -383,7 +383,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   10 minutes. Once the wake and `max_resumes` (3) more starts failed (`gave_up(…)`, counted in memory),
   `tend()` hands the job to `recovery.decide`, which asks the manager. When such a job is cancelled, failed or
   lost and not retried within `resume_wait_s`, the runner withdraws the owner's own words and stores
-  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). The
+  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). A
+  context rotation that cannot go ahead (the preflight fails, or the old terminal does not stop) keeps the
+  mark of its context check, so it is tried again with the next check (`CONTEXT_CHECK_S`, or after a new turn)
+  and logged once; `tend()` goes on with the job, and waiting words are typed into the old terminal. The
   new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
   resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
@@ -1030,7 +1033,10 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
 - Undelivered answers: `engine.talk.undelivered` runs in `Core.step` after the workflow rounds and before the
   keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
-  `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
+  `<Q>:typed` event. Of those it reads only the ones answered since its last pass (`Store.answered_after`) and the
+  ones that still waited then: kv `core:settled:answers` keeps both (`_unqueued`), so a settled answer costs a step
+  nothing. `presses.give_up` does the same for key presses with kv `core:settled:keys`. `Store.rebuild` drops both
+  keys, and the next step looks at everything once. `_never_typed` says why one can never be typed: its job failed, was
   lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
   not asleep; or a retry started a new session after the question, whether the answer was queued before it
   or not (`_of_earlier_attempt`; the runner types neither: `_stale_question`, `_without_stale_answers`). A queued

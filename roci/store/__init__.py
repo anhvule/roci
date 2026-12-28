@@ -177,7 +177,7 @@ class Store:
         with self.tx() as c:
             for t in PROJECTIONS:
                 c.execute(f"DELETE FROM {t}")
-            c.execute("DELETE FROM kv WHERE key LIKE 'fold:%'")
+            c.execute("DELETE FROM kv WHERE key LIKE 'fold:%' OR key LIKE 'core:settled:%'")
             n = 0
             rows = c.execute("SELECT * FROM events ORDER BY seq").fetchall()
             cols = [d[0] for d in c.execute("SELECT * FROM events LIMIT 0").description]
@@ -298,16 +298,31 @@ class Store:
         return self._list("questions", _ORDER_ID, since=since, state=state, goal=goal, job=job,
                           asked_of=asked_of)
 
+    def answered_after(self, seq: int) -> tuple:
+        """`(ids, last)`: the questions that an event after `seq` answered (or tried to), and the newest such event."""
+        evs = self.events(after=seq, type=["question.answered", "you.tapped"])
+        found = {e.question or (e.body or {}).get("ref") for e in evs}
+        return {q for q in found if ids.is_id(q, "Q")}, evs[-1].seq if evs else seq
+
     def unqueued_answers(self, after: int) -> list:
         """Answered questions of a job, asked after event `after`, whose answer was never
-        queued for typing (no event with the key `<Q>:typed`), in the order they were asked."""
+        queued for typing (no event with the key `<Q>:typed`), in the order they were asked. The core no longer
+        calls it (`answered_after` reads only what is new); it stays for packs."""
         return self._rows("questions", (
             "SELECT q.* FROM events a JOIN questions q ON q.id = a.question WHERE a.type = 'question.asked'"
             " AND a.seq > ? AND q.state = 'answered' AND q.job IS NOT NULL"
             " AND NOT EXISTS (SELECT 1 FROM events t WHERE t.key = q.id || ':typed') ORDER BY a.seq"), (after,))
 
+    def unclaimed_keys_after(self, after: int) -> tuple:
+        """`(events, last)`: the `session.keys.queued` events after event `after` that nobody has claimed or given up
+        yet (`roci.keypress`), in order, and the newest one looked at."""
+        evs = self.events(after=after, type="session.keys.queued")
+        return ([e for e in evs if not e.rejected and self.event_by_key(f"keys:{e.seq}:claim") is None],
+                evs[-1].seq if evs else after)
+
     def unclaimed_keys(self) -> list:
-        """The `session.keys.queued` events that nobody has claimed or given up yet (`roci.keypress`), in order."""
+        """The `session.keys.queued` events that nobody has claimed or given up yet (`roci.keypress`), in order. The
+        core no longer calls it (`unclaimed_keys_after` reads only what is new); it stays for packs."""
         with self.read() as c:
             seqs = [r[0] for r in c.execute(
                 "SELECT q.seq FROM events q WHERE q.type = 'session.keys.queued' AND NOT EXISTS"
