@@ -219,7 +219,10 @@ goals are in the core:
   typed into that job's session when it is still open, alive and at rest on this machine
   (`Runner._tend_finished_inputs`, fed by `session.input.queued` events after a cursor; the
   clients' `events()` take `after=`). A gone session keeps the input unsent. Typing that fails: see
-  "Done run and talk jobs" below.
+  "Done run and talk jobs" below. Each finished job is handled on its own, when it is watched and
+  when its input is typed: one that raises is left for a later pass and its line logged once while
+  it lasts; only a core that does not answer (or answers 5xx) ends the pass. A job whose status
+  was not read is not judged by `_settle_open` / `_settle_unsure` in that pass.
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.

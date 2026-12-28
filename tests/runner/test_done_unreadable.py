@@ -149,8 +149,8 @@ class OneTerminalCannotBeReadTest(DoneCase):
         self.tick(PASS_S)
         reads.clear()
         self.tick(KEPT_SHELL_S + 1)
-        if self.store.get_session(s["id"])["closed"]:
-            self.assertIsNone(self.term(s), "a session is closed only with its terminal")
+        self.assertIsNotNone(self.store.get_session(s["id"])["closed"], self.logs)
+        self.assertIsNone(self.term(s), "a session is closed only with its terminal")
 
 
 class AnotherStepFailsTest(DoneCase):
@@ -193,7 +193,6 @@ class AnotherStepFailsTest(DoneCase):
         mend = self.fail_for("append", j, ValueError("no such field"), type_="session.status")
         self.tick(PASS_S)
         mend()
-        self.runner.sleeping.tend_sleep = lambda: None
         self.tick(PASS_S)
         self.assertEqual(self.store.get_session(s["id"])["status"], "gone", self.logs)
 
@@ -201,10 +200,7 @@ class AnotherStepFailsTest(DoneCase):
         pairs = self.waiting_words()
         self.listing_works()
         self.unreadable(pairs[0][1])
-        send = self.backend.send
-
         def lost(ref, text, only_if=None):
-            send(ref, text, only_if=only_if)
             raise BackendError("hc send timed out", "timeout")
 
         self.backend.send = lost
@@ -212,6 +208,28 @@ class AnotherStepFailsTest(DoneCase):
             self.tick(PASS_S)
         [unconfirmed] = self.store.events(type="session.input.unconfirmed")
         self.assertEqual(unconfirmed.job, pairs[1][0])
+
+    def test_an_unread_job_is_not_judged_on_an_old_status(self):
+        for acted in (True, False):
+            with self.subTest(acted=acted):
+                self.setUp()
+                [(j, s)] = self.waiting_words(1)
+
+                def lost(ref, text, only_if=None):
+                    raise BackendError("hc send timed out", "timeout")
+
+                self.backend.send = lost
+                self.tick(PASS_S)
+                self.unreadable(s)
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual(self.store.events(type="session.input.unconfirmed"), [])
+                if acted:
+                    self.backend.set_status(s["terminal_name"], "done", turn=4)
+                self.errors.clear()
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual(len(self.store.events(type="session.input.unconfirmed")), int(not acted), self.logs)
 
     def test_the_core_answers_with_an_error_for_one_job(self):
         for name in ("get_job", "inbox", "sessions"):
