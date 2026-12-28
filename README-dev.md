@@ -380,6 +380,12 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   such words to the terminal at its start: they are not typed again (`tend_asleep`, `typed_before`). Each argument is a
   function that asks the runner at the call, so what is set on a running runner counts at once. A test
   can build one with no `Runner` and no store (`tests/runner/test_sleeping.py`).
+- A terminal that `_resume` starts outside a wake (a context rotation, a crash recovery) has the labels
+  `roci.resumed` (the key of its `session.resumed`, new for each terminal) and `roci.agent_session` (the
+  agent's id, when known). When that event is not stored (no answer, a start that timed out, a runner that
+  stopped), `tend()` finds it by the label, stores it and keeps the terminal (`_store_resumed`). While the
+  core does not take it, the pass reads the new agent's id from the label, never the row's. `_locate` gives
+  a `ref` with the address the terminal has now, so a stop reaches it although the row has an old one.
 - Talk jobs live in `roci/runner/talking.py`: `TalkJobs`, built once by `Runner` as `runner.talking`.
   `start()` calls `new_pass()` (always a new count of talk starts), `tick()` calls `begin_tick()` (a new
   count only when the clock moved on). `start_job()` calls `start_talk(…)` and `tend()` calls
