@@ -504,11 +504,11 @@ class ActiveTalkOutcomeTest(OutcomeCase):
 
 
 class ActiveRunOutcomeTest(OutcomeCase):
-    """An active run job gets the note of a known failure and no message."""
+    """An active run job gets the note of a known failure, and the owner is told once."""
 
     def noted(self, j, *texts):
         self.assertEqual(self.notes(j), [f"inbox:{self.seq(j, t)}:unsure" for t in texts])
-        self.assertEqual((self.told(), self.seqs(UNSURE)), ([], []))
+        self.assertEqual((self.told(), self.seqs(UNSURE)), (list(texts), [self.seq(j, t) for t in texts]))
         self.assertEqual(self.runner._open, {})
 
     def test_a_stop_before_the_words_are_typed_is_noted_once(self):

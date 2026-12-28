@@ -20,9 +20,10 @@ TALK_SILENT_S = 600             # a talk agent that reports no status this long 
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
 _NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
-SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too
+SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too;
+#                                             `nudged`: into an active run job, true while a nudge is unanswered
 TYPED = "session.input.typed"               # the typing worked, or (`seen`) the agent was seen to act on it
-UNSURE = "session.input.unsure"             # typing into a done job's session failed: it may have arrived
+UNSURE = "session.input.unsure"             # typing into a run job or a done job failed: it may have arrived
 UNCONFIRMED = "session.input.unconfirmed"   # and no sign came that it did: the core tells the owner
 
 
@@ -43,13 +44,18 @@ def _mine(events, jid: str) -> list:
 def open_inputs(events, jid: str) -> set:
     """The seqs of job `jid`'s inputs with no stored outcome: the runner stopped before it knew whether
     typing them worked, or the core did not take what it stored. Only a `session.input.sent` marked
-    `tracked` promises an outcome; one without (an older runner's) is never open. Pure."""
-    sent, known = set(), set()
+    `tracked` promises an outcome; one without (an older runner's) is never open. One with `nudged` (an
+    active run job's) promises more than the note: `session.input.unsure`. Pure."""
+    sent, known, followed = set(), set(), set()
     for e in _mine(events, jid):
         t, b = e.get("type"), e.get("body") or {}
         m = _NOTED.fullmatch(str(e.get("key") or ""))
         if t == SENT and b.get("tracked") is True:
             sent.add(b.get("input_seq"))
+            if "nudged" in b:
+                followed.add(b.get("input_seq"))
+        elif m and m[2] == "unsure" and int(m[1]) in followed:
+            pass
         elif m:
             known.add(int(m[1]))
         elif t in (TYPED, UNSURE):
@@ -62,13 +68,13 @@ def open_inputs(events, jid: str) -> set:
 def unsure_inputs(events, jid: str) -> tuple:
     """`(unsure, typed, since)` of job `jid`, from its goal's events in order: the seqs of the inputs
     that may not have reached the agent (typing them failed: the `:unsure` note of an active job, the
-    `session.input.unsure` event of a done one; or it has no stored outcome: `open_inputs`), how many
+    `session.input.unsure` event of a run or done one; or it has no stored outcome: `open_inputs`), how many
     inputs were typed or tried, and when the last one failed while it is the last one, else None.
 
     An unsure input counts as arrived once the agent is seen busy or on a later turn. That says
     something about it only while nothing else could be the cause: no input typed before it is still
-    unanswered, none was typed after it, and its terminal was not started again. Read from the stored
-    events, so a runner restart loses nothing. Pure."""
+    unanswered (a nudge neither: `nudged`), none was typed after it, and its terminal was not started
+    again. Read from the stored events, so a runner restart loses nothing. Pure."""
     mine = _mine(events, jid)
     unknown = open_inputs(mine, jid)
     noted: dict = {"unsure": {}, "again": {}}
@@ -90,7 +96,7 @@ def unsure_inputs(events, jid: str) -> tuple:
             if seq in noted["again"]:
                 continue            # refused by the status check: queued again under a new seq
             typed += 1
-            last, alone = (seq, not waits) if seq in noted["unsure"] else (None, False)
+            last, alone = (seq, not waits and b.get("nudged") is not True) if seq in noted["unsure"] else (None, False)
             if last is not None:
                 unsure.append(seq)
             waits, turn = True, int(b.get("turn") or 0)
