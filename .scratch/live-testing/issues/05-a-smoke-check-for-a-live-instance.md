@@ -61,6 +61,17 @@ Rules:
 | `tests/rehearsal`, 5 runs under `tests.leakcheck`, its modules side by side | all pass; the 2 expected failures of ticket 02 each time |
 | The whole suite under `tests.leakcheck`, in parts, 3 at a time | 2,342 tests: 2 expected failures, 6 skipped (`tests/e2e`, as before), the rest pass |
 
+**In any time zone (ro-y31):** CI, in UTC, failed `test_only_tracebacks_since_the_start_count_also_in_rotated_files`. The script was right: it reads the core's log as local time and the runner's as UTC. Two tests were wrong, and passed only in a zone some hours east of UTC or in the machine's own:
+
+- The runner's part of that test, with fixed UTC times, still had the core's rotated file of the first part beside it, with local times. In UTC and west of it that old entry was later than the fixed start. The runner's part now has its own file, and the test runs in UTC, Asia/Singapore and America/Los_Angeles, whatever the machine's zone. A new test checks the time of one line of each log against a known epoch in the three.
+- With `TZ` set, `test_a_traceback_in_a_log_since_the_start_fails` wrote its log line in that zone, while the rehearsal instance ran in the machine's. The rehearsal home now passes `TZ` on, and nothing else of the person's environment.
+
+| Check | Result |
+| --- | --- |
+| The script changed to read the core's log as UTC | both tests of the log times fail in Singapore and Los Angeles |
+| `tests/rehearsal` under `tests.leakcheck`, with `TZ=UTC`, no `TZ` (UTC+8) and `TZ=America/Los_Angeles`, side by side | all pass; the 2 expected failures of ticket 02 each time |
+| The whole suite under `tests.leakcheck`, in parts | 2,362 tests: 2 expected failures, 6 skipped (`tests/e2e`, as before), the rest pass |
+
 Left open:
 
 - Not run against a live instance; that box is the overseer's. No Telegram message was sent, so the live bot path of `--tell` is not tested.
@@ -71,3 +82,5 @@ Left open:
 - The runner's log holds errors as one line without a traceback, so for the runner that check finds little.
 - Not run on Linux or in CI. `ruff` is not installed here; unused imports were checked with a small script.
 - `roci doctor` does not look at `[runner.workers] <worker> = { enabled = false }`: it asks for the login of an agent that only a worker turned off on this machine uses. The runner does not. Not changed here.
+- The script takes its own time zone for the core's. Run with another `TZ` than the core was started with, it reads the core's log some hours off. The core's log lines do not name their zone.
+- In the hour that a clock change repeats, a time in the core's log is ambiguous, so an entry can be taken for one an hour earlier or later.

@@ -212,6 +212,9 @@ class PlainCopyTest(RehearsalCase):
         self.assertEqual((code, failed(lines)), (1, ["core", "runner", "doctor", "api"]), out)
 
 
+ZONES = ("UTC", "Asia/Singapore", "America/Los_Angeles")
+
+
 class RulesTest(unittest.TestCase):
     """What the check decides, without an instance."""
 
@@ -269,11 +272,38 @@ class RulesTest(unittest.TestCase):
         self.assertIs(judge(["x"], None, ["a"])[0], False)
         self.assertIsNone(judge(["a"], {"a"}, [])[0])
 
+    def in_zone(self, zone):
+        """The rest of the test runs in this time zone."""
+        def use(value):
+            if value is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = value
+            time.tzset()
+        self.addCleanup(use, os.environ.get("TZ"))
+        use(zone)
+
+    def test_the_time_of_a_log_line_in_any_time_zone(self):
+        ten = 1798452000.0                          # 2026-12-28T10:00:00Z
+        for zone, local in (("UTC", "2026-12-28 10:00:00"), ("Asia/Singapore", "2026-12-28 18:00:00"),
+                            ("America/Los_Angeles", "2026-12-28 02:00:00")):
+            with self.subTest(zone):
+                self.in_zone(zone)
+                self.assertEqual(smoke.log_time(f"{local},123 ERROR roci: x"), ten)      # the core
+                self.assertEqual(smoke.log_time("2026-12-28T10:00:00Z x"), ten)          # the runner
+                self.assertIsNone(smoke.log_time("ValueError: x"))
+
     def test_only_tracebacks_since_the_start_count_also_in_rotated_files(self):
+        for zone in ZONES:
+            with self.subTest(zone):
+                self.in_zone(zone)
+                self.only_tracebacks_since_the_start()
+
+    def only_tracebacks_since_the_start(self):
         tmp = tempfile.mkdtemp(prefix="roci-smoke-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         path = os.path.join(tmp, "rocid.log")
-        start = time.mktime((2026, 12, 28, 12, 0, 0, 0, 0, -1))
+        start = 1798452000.0                        # 2026-12-28T10:00:00Z
 
         def entry(t, text):
             return (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
@@ -287,10 +317,11 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(smoke.tracebacks(path, start + 0.5),
                          ["ERROR roci: one (ValueError: one)", "ERROR roci: two (ValueError: two)"])
         # the runner's log has UTC times
+        path = os.path.join(tmp, "runner.log")
         with open(path, "w", encoding="utf-8") as f:
             f.write(f"2026-12-28T10:00:00Z a\n{smoke.TRACEBACK}:\nE: 1\n2026-12-28T10:00:09Z b\n{smoke.TRACEBACK}:\nE: 2\n")
-        os.remove(path + ".1")
-        self.assertEqual(smoke.tracebacks(path, 1798452005.0), ["b (E: 2)"])
+        os.utime(path, (start + 10, start + 10))
+        self.assertEqual(smoke.tracebacks(path, start + 5), ["b (E: 2)"])
 
 
 if __name__ == "__main__":

@@ -31,7 +31,8 @@ The home is one temp folder, and the instance reads and writes nothing outside i
     tmux-<uid>/      the private tmux server's socket (TMUX_TMPDIR is the home)
 
 The instance's environment is built here from nothing, so a `ROCI_CONFIG`, `ROCI_MACHINE`, `HC`,
-`TMUX` or proxy of the person who runs the tests never reaches it. Each home has its own instance
+`TMUX` or proxy of the person who runs the tests never reaches it. Only `TZ` is passed on, so the
+instance and the test that reads its logs are in one time zone. Each home has its own instance
 name, port and tmux socket, so two rehearsals can run side by side.
 
 When the test ends, however it ends, `close()` stops the tmux server, ends every process that
@@ -183,8 +184,10 @@ class Home:
             ""])
 
     def env(self) -> dict:
-        """The whole environment of everything the home runs. Nothing is taken from the person's."""
-        return {"PATH": os.pathsep.join([self.bin, os.path.dirname(TMUX or "/usr/bin/tmux"),
+        """The whole environment of everything the home runs. Only `TZ` is taken from the person's."""
+        zone = {"TZ": os.environ["TZ"]} if "TZ" in os.environ else {}
+        return {**zone,
+                "PATH": os.pathsep.join([self.bin, os.path.dirname(TMUX or "/usr/bin/tmux"),
                                          "/usr/bin", "/bin"]),
                 "HOME": os.path.join(self.root, "user"), "TMPDIR": self.tmp,
                 "TMUX_TMPDIR": self.root, "HC": os.path.join(self.bin, "hc"),
