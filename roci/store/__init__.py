@@ -304,12 +304,30 @@ class Store:
         found = {e.question or (e.body or {}).get("ref") for e in evs}
         return {q for q in found if ids.is_id(q, "Q")}, evs[-1].seq if evs else seq
 
-    def unclaimed_keys(self, after: int = 0) -> tuple:
+    def unqueued_answers(self, after: int) -> list:
+        """Answered questions of a job, asked after event `after`, whose answer was never
+        queued for typing (no event with the key `<Q>:typed`), in the order they were asked. The core no longer
+        calls it (`answered_after` reads only what is new); it stays for packs."""
+        return self._rows("questions", (
+            "SELECT q.* FROM events a JOIN questions q ON q.id = a.question WHERE a.type = 'question.asked'"
+            " AND a.seq > ? AND q.state = 'answered' AND q.job IS NOT NULL"
+            " AND NOT EXISTS (SELECT 1 FROM events t WHERE t.key = q.id || ':typed') ORDER BY a.seq"), (after,))
+
+    def unclaimed_keys_after(self, after: int) -> tuple:
         """`(events, last)`: the `session.keys.queued` events after event `after` that nobody has claimed or given up
         yet (`roci.keypress`), in order, and the newest one looked at."""
         evs = self.events(after=after, type="session.keys.queued")
         return ([e for e in evs if not e.rejected and self.event_by_key(f"keys:{e.seq}:claim") is None],
                 evs[-1].seq if evs else after)
+
+    def unclaimed_keys(self) -> list:
+        """The `session.keys.queued` events that nobody has claimed or given up yet (`roci.keypress`), in order. The
+        core no longer calls it (`unclaimed_keys_after` reads only what is new); it stays for packs."""
+        with self.read() as c:
+            seqs = [r[0] for r in c.execute(
+                "SELECT q.seq FROM events q WHERE q.type = 'session.keys.queued' AND NOT EXISTS"
+                " (SELECT 1 FROM events t WHERE t.key = 'keys:' || q.seq || ':claim') ORDER BY q.seq").fetchall()]
+        return [e for e in map(self.get_event, seqs) if not e.rejected]
 
     def get_effect(self, ident):
         return self._one("effects", ident)

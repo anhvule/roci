@@ -42,13 +42,13 @@ Measured with 1,000 settled answers and 1,000 settled presses; an instruction is
 | whole step: instructions | 88,370 | 464 | 445 |
 | whole step with 1,000 typed answers instead: instructions | 39,370 | 445 | 445 |
 
-`tests/engine/test_settled_reads.py` has 13 tests. 5 fail on main (the cost of each pass and of a whole step); the others guard what must stay. No existing test was changed. All of 13 deliberate breaks of the fix are caught. 400 random histories (answers, taps, presses, ends, retries, sleeps, core restarts, rebuilds, another owner actor) gave the same events, messages and inbox on main and here. The whole suite passes in parts under `tests.leakcheck` (2,382 tests: 6 skipped in `tests/e2e`, 2 expected failures in `tests/rehearsal`). `roci test` prints the same as on main for the three built-in packs, and so does `roci replay` for a goal with an answer and a key press.
+`tests/engine/test_settled_reads.py` has 15 tests. 5 fail on main (the cost of each pass and of a whole step); the others guard what must stay, two of them the results of the two kept `Store` methods. No existing test was changed. All of 13 deliberate breaks of the fix are caught. 400 random histories (answers, taps, presses, ends, retries, sleeps, core restarts, rebuilds, another owner actor) gave the same events, messages and inbox on main and here. The whole suite passes in parts under `tests.leakcheck` (2,403 tests: 6 skipped in `tests/e2e`, 2 expected failures in `tests/rehearsal`). `roci test` prints the same as on main for the three built-in packs, and so does `roci replay` for a goal with an answer and a key press.
 
-No new event kind or field. `Store.unqueued_answers` is gone and `Store.unclaimed_keys` takes a start and returns a pair; nothing else in this repo used them.
+No new event kind or field. `Store.unqueued_answers` and `Store.unclaimed_keys` stay as they were, because a home's pack may call them; the core calls neither any more. It uses two new methods, `Store.answered_after` and `Store.unclaimed_keys_after`, which take a start and also return how far they looked.
 
 Left open:
 
-- The homes' pack suites, CI and the pull request. A home's pack that calls one of those two `Store` methods would have to change; none is known.
+- The homes' pack suites, CI and the pull request.
 - While an answer of his waits in the inbox, each step still reads the `question.asked` events of that one goal (`_typed_for_him`). It ends when the answer is typed or withdrawn.
 - An answer whose pass raises on every step still stops the ones after it, as before.
 - The two reads the ticket leaves for later: the runner's start-up, and the token records.

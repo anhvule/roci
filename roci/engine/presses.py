@@ -49,7 +49,7 @@ def give_up(store, now: str) -> list:
     the runner's to settle. Only presses after the mark `SETTLED` are read; one that still waits holds it back,
     for `WAIT_S` at most."""
     out, mark = [], int(store.kv_get(SETTLED, 0))
-    waiting, last = store.unclaimed_keys(mark)
+    waiting, last = store.unclaimed_keys_after(mark)
     for ev in waiting:
         why = _why_over(store, ev, now)
         if why:

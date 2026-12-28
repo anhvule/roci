@@ -217,6 +217,33 @@ class SettledTest(Base):
             self.step()
         self.assertEqual((len(self.told("Mine?")), self.store.event_by_key(claim_key(press)).type), (1, MISSED))
 
+    def test_unqueued_answers_gives_what_it_always_gave(self):
+        """The core does not call it any more, a pack may: settled answers are in it, however often a step ran."""
+        self.answer(self.ask(self.job, "Too early?"))
+        start = self.store.last_seq()
+        first, second = self.ask(self.job), self.ask(self.job)
+        self.answer(second)
+        self.answer(first)
+        blocked = self.answer(self.ask(self.job, body={"tags": ["blocked"]}))
+        typed = self.answer(self.ask(self.job))
+        self.ev("session.input.queued", {"job": self.job, "text": "v2", "from": f"answer:{typed}"}, job=self.job,
+                key=f"{typed}:typed")
+        self.ask(self.job, "Still open?")
+        self.answer(self.ev("question.asked", {"text": "Of no job?"}, goal=self.gid).question)
+        for _ in range(2):
+            self.step()
+        self.assertEqual(self.store.unqueued_answers(start), [self.store.get_question(q) for q in
+                                                              (first, second, blocked)])
+
+    def test_unclaimed_keys_gives_what_it_always_gave(self):
+        """The core does not call it any more, a pack may: no argument, and a list of events."""
+        self.assertEqual(self.store.unclaimed_keys(), [])
+        first = self.press()
+        self.settled_presses(2)
+        second = self.press()
+        self.step()
+        self.assertEqual(self.store.unclaimed_keys(), [self.store.get_event(s) for s in (first, second)])
+
 
 if __name__ == "__main__":
     unittest.main()
