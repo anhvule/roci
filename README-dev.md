@@ -234,7 +234,9 @@ goals are in the core:
 - Peer rows also carry `sessions` (open sessions of their jobs: id, job, status, turn).
 - `SendInput.only_at = "<step>"` (in the `session.input.queued` body): the runner types it only
   while the job's goal is at that step, else appends `session.input.withdrawn{job, input_seq,
-  reason}` (the inbox row is closed, never typed).
+  reason}` (the inbox row is closed, never typed). When the core does not take that, the item is only left
+  out (`Runner._withdraw`, as for an old key press and the line of a closed dialog) and tried again on the
+  next pass, also on a done job.
 - The runner keeps watching the open session of a `done` run job while its goal is active: it
   still appends `session.status` (a workflow may wait for the run to be at rest) and types queued
   input. It never types when the session was used after the result: hc's `turn` counts finished
@@ -372,7 +374,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - Sleeping sessions live in `roci/runner/sleeping.py`: `SessionSleeper`, built once by `Runner` as
   `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups. There a session that goes
   wrong (its terminal cannot be read, say) is left as it is and tried again on a later pass, and the others
-  go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. `tend()` calls
+  go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. Words cancel a
+  sleep only when they would be typed into the session: `would_type(job)` is `Runner._pending(job,
+  withdraw=False)`, which leaves out the same words as the pass that types and stores nothing. `tend()` calls
   `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
   queued input. The event is always stored before the terminal changes (`session.slept` before the stop,
   `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in

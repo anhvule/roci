@@ -29,14 +29,16 @@ class SessionSleeper:
 
     Every argument is a function that asks the runner when it is called. The first five return what the
     runner has at that moment (a pass sets its `now`; a client or context reader can be set on a running
-    runner); the others call the runner's method of the same name, which its other code uses too."""
+    runner); the others call the runner's method of the same name, which its other code uses too.
+    `would_type` is `pending` for a look only: the words it leaves out are not withdrawn."""
 
     def __init__(self, *, now, client, backends, machine, context_reader, emit, log, adapter, locate,
-                 drop_live_row, pending, preflight_ok, resume, watching_stop):
+                 drop_live_row, pending, would_type, preflight_ok, resume, watching_stop):
         self._now, self._client, self._backends = now, client, backends
         self._machine, self._context_reader = machine, context_reader
         self.emit, self.log, self.adapter = emit, log, adapter
         self._locate, self._drop_live_row, self._pending = locate, drop_live_row, pending
+        self._would_type = would_type
         self._preflight_ok, self._resume, self._watching_stop = preflight_ok, resume, watching_stop
         self._sleep_at: str | None = None   # when `tend_sleep` last ran
         self._slept_seq = 0                 # last `session.slept` handled (`tend_sleep`)
@@ -105,8 +107,9 @@ class SessionSleeper:
     def tend_sleep(self) -> None:
         """Carry out the core's `session.slept` marks for terminals on this machine: close one that
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
-        `session.woke` when the agent turned busy or words wait for it. One whose terminal is gone already is
-        closed even when words wait: they wake it like any sleeping session. When it went while the agent was
+        `session.woke` when the agent turned busy or words wait for it, only such that would be typed into it
+        (`would_type`: looking withdraws nothing). One whose terminal is gone already is closed even when
+        words wait: they wake it like any sleeping session. When it went while the agent was
         at work (`crashed`), the mark is cancelled and the runner recovers it like any other crash. A session
         that goes wrong (its terminal cannot be read, say) stays as it is until a later pass, and the others
         go on. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
@@ -144,7 +147,7 @@ class SessionSleeper:
                     continue
                 ref, info = self._locate(backend, s, jid)
                 busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
-                pending = info.exists and bool(self.client.inbox(jid))
+                pending = info.exists and bool(self._would_type(job))
                 crashed = not info.exists and self.crashed(s, job)
                 if busy or pending or crashed:
                     why = "the agent turned busy" if busy else "words wait for it" if pending \

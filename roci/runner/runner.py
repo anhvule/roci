@@ -204,6 +204,7 @@ class Runner:
         self._named: set = set()            # (backend, space) named or being named by this runner
         self._inq_seq = 0                   # last `session.input.queued` seen for finished jobs
         self._finished_inbox: set = set()
+        self._not_withdrawn: set = set()    # jobs with left-out input whose withdrawal the core did not take
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
         self._unsure: dict = {}             # input seq -> (job, goal, since): stored as unsure, may be lost
@@ -262,6 +263,7 @@ class Runner:
             emit=lambda *a, **kw: self.emit(*a, **kw), log=lambda msg: self.log(msg),
             adapter=lambda worker: self.adapter(worker), locate=lambda *a: self._locate(*a),
             drop_live_row=lambda *a: self._drop_live_row(*a), pending=lambda job: self._pending(job),
+            would_type=lambda job: self._pending(job, withdraw=False),
             preflight_ok=lambda *a: self._preflight_ok(*a), resume=lambda *a, **kw: self._resume(*a, **kw),
             watching_stop=lambda jid: self._watching_stop(jid))
         self.talking = TalkJobs(
@@ -1794,9 +1796,12 @@ class Runner:
                    and str(e.get("actor") or "").startswith("worker:")
                    and e.get("source") != self.observe_source for e in evs)
 
-    def _pending(self, job) -> list:
-        """The job's unsent inbox in delivery order. A re-queued item (`order` in its
-        `session.input.queued` body) keeps the place of the item it replaces (§ 12)."""
+    def _pending(self, job, withdraw: bool = True) -> list:
+        """The job's unsent inbox in delivery order, without what is never typed into its session. A re-queued
+        item (`order` in its `session.input.queued` body) keeps the place of the item it replaces (§ 12).
+        What is left out is withdrawn, unless the caller only looks (`withdraw=False`: nothing is stored)."""
+        if withdraw:
+            self._not_withdrawn.discard(job["id"])
         pending = self.client.inbox(job["id"])
         if not pending:
             return pending
@@ -1814,25 +1819,35 @@ class Runner:
             item["order"] = order.get(item["seq"], item["seq"])
             item["only_at"] = only.get(item["seq"])
             item["body"] = bodies.get(item["seq"]) or {}
-        pending = self._without_old_presses(job, pending, bodies)
+        pending = self._without_old_presses(job, pending, bodies, withdraw)
         pending = self._without_stale_answers(job, pending)
-        pending = self._without_other_sessions_lines(job, pending, bodies, keys)
+        pending = self._without_other_sessions_lines(job, pending, bodies, keys, withdraw)
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
             keep = []
             for i in pending:
                 if i.get("only_at") and i["only_at"] != g.get("step"):
-                    self.emit("session.input.withdrawn",
-                              {"job": job["id"], "input_seq": i["seq"],
-                               "reason": f"the goal left {i['only_at']} (now {g.get('step')})"},
-                              job=job["id"], key=f"inbox:{i['seq']}:withdrawn")
+                    if withdraw:
+                        self._withdraw(job, i["seq"], f"the goal left {i['only_at']} (now {g.get('step')})",
+                                       f"input {i['seq']} for another step")
                     continue
                 keep.append(i)
             pending = keep
         return pending
 
-    def _without_old_presses(self, job, pending: list, bodies: dict) -> list:
+    def _withdraw(self, job, seq: int, reason: str, what: str) -> None:
+        """Withdraw input that is never typed. When the core does not answer, it stays in the inbox, only left
+        out, and is looked at again on the next pass (`_not_withdrawn`: also for a done job)."""
+        jid = job["id"]
+        try:
+            self.emit("session.input.withdrawn", {"job": jid, "input_seq": seq, "reason": reason},
+                      job=jid, key=f"inbox:{seq}:withdrawn")
+        except ClientError as e:
+            self._not_withdrawn.add(jid)
+            self._log_once(f"{jid}: {what} not withdrawn yet: {e}")
+
+    def _without_old_presses(self, job, pending: list, bodies: dict, withdraw: bool) -> list:
         """A key press that a core before `session.keys.queued` stored as input is never typed. One the core
         does not take the withdrawal of is only left out, and looked at again on the next pass."""
         keep = []
@@ -1840,12 +1855,8 @@ class Runner:
             if not old_press(bodies.get, i["seq"]):
                 keep.append(i)
                 continue
-            try:
-                self.emit("session.input.withdrawn", {"job": job["id"], "input_seq": i["seq"],
-                                                      "reason": "a key press stored by an older version"},
-                          job=job["id"], key=f"inbox:{i['seq']}:withdrawn")
-            except ClientError as e:
-                self.log(f"{job['id']}: old key press {i['seq']} not withdrawn yet: {e}")
+            if withdraw:
+                self._withdraw(job, i["seq"], "a key press stored by an older version", f"old key press {i['seq']}")
         return keep
 
     def _without_stale_answers(self, job, pending: list) -> list:
@@ -1861,7 +1872,8 @@ class Runner:
                  if q["id"] in asked and self._stale_question(job, s, q)}
         return [i for i in pending if i.get("sender") not in stale]
 
-    def _without_other_sessions_lines(self, job, pending: list, bodies: dict, keys: dict) -> list:
+    def _without_other_sessions_lines(self, job, pending: list, bodies: dict, keys: dict,
+                                      withdraw: bool) -> list:
         """The line Roci queued when it closed a dialog (`_dialog_close`) is for the session that had the
         dialog: the job's newest one started before the line (`talk.session_before`). Once the job has a
         newer session, or the line was moved to another job, it is never typed, and it is withdrawn so that it
@@ -1885,13 +1897,9 @@ class Runner:
                                  and (bodies.get(first) or {}).get("job", jid) == jid):
                 keep.append(i)
                 continue
-            try:
-                self.emit("session.input.withdrawn", {
-                    "job": jid, "input_seq": i["seq"],
-                    "reason": "not delivered: the session that had the dialog is not this one"},
-                    job=jid, key=f"inbox:{i['seq']}:withdrawn")
-            except ClientError as e:
-                self.log(f"{jid}: the line of a closed dialog ({i['seq']}) is not withdrawn yet: {e}")
+            if withdraw:
+                self._withdraw(job, i["seq"], "not delivered: the session that had the dialog is not this one",
+                               f"the line of a closed dialog ({i['seq']}) is")
         return keep
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
@@ -2232,7 +2240,8 @@ class Runner:
         if self._held_back(jid, pending):
             return
         if not pending:
-            self._finished_inbox.discard(jid)
+            if jid not in self._not_withdrawn:
+                self._finished_inbox.discard(jid)
             return
         sessions = self.client.sessions(jid)
         if not sessions:
@@ -3140,7 +3149,8 @@ class Runner:
 
     def _watching_stop(self, jid: str) -> None:
         self._finished.discard(jid)
-        self._finished_inbox.discard(jid)
+        if jid not in self._not_withdrawn:      # else the core would send on what is still to be withdrawn
+            self._finished_inbox.discard(jid)
 
     def _talk_unsure(self, job) -> tuple:
         """What of a talk job's words may not have arrived (`talking.unsure_inputs`)."""
