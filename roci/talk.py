@@ -507,6 +507,38 @@ def format_answer(q: dict, owner: str = "Owner", actor: str = "owner") -> str:
 
 # --- rehome ----------------------------------------------------------------------------------
 
+# --- the line Roci queues when it closes a dialog ----------------------------------------------
+
+DIALOG_LINE_FROM = "roci"       # `from` of that line (`Runner._dialog_close`)
+_DIALOG_LINE_KEY = re.compile(r"dialog:.+:closed")
+
+
+def closed_dialog_line(get, seq) -> int | None:
+    """The seq of the line Roci queued when it closed a dialog whose card was answered in Roci, when the input
+    with event `seq` is that line or stands for it (queued again: `order`; moved on: `rehomed_from`), else
+    None. `get(seq)` gives `(key, body)` of a `session.input.queued`, or None. The line is for the agent
+    that had the dialog and for no other (`session_before`). Pure."""
+    seen = set()
+    while isinstance(seq, int) and not isinstance(seq, bool) and seq not in seen:
+        seen.add(seq)
+        key, body = get(seq) or (None, None)
+        body = body or {}
+        if body.get("from") != DIALOG_LINE_FROM:
+            return None
+        if _DIALOG_LINE_KEY.fullmatch(str(key or "")):
+            return seq
+        seq = body.get("rehomed_from", body.get("order"))
+    return None
+
+
+def session_before(started, seq: int) -> str | None:
+    """The session that had the dialog of the line queued as event `seq`: the job's newest session that
+    was started before it. `started` holds `(seq, session id)` of the job's `session.started` events. The
+    runner queues the line only for the session it tends, which is the job's newest then. Pure."""
+    before = [(n, sid) for n, sid in started if isinstance(n, int) and n < seq and sid]
+    return max(before)[1] if before else None
+
+
 def rehome_items(goal: dict, jobs: list, sessions: list, inbox: list, owner_actors, *,
                  cutover: int = 0, hopped=(), goal_messages=()) -> list:
     """`[(item, None | why)]` in inbox order: unsent owner input, queued after `cutover`, that can no

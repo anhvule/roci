@@ -11,7 +11,9 @@
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
   jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
   messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`). After
-  the rounds, the owner hears of his answers that can never be typed (`engine.talk.undelivered`).
+  the rounds, the owner hears of his answers that can never be typed (`engine.talk.undelivered`). Before the
+  rehome pass and after the rounds, the line of a closed dialog is withdrawn when the session that had the dialog
+  can never take it (`engine.talk.closed_dialogs`).
   No threads; the runtime loop (T4) calls `step` on a wake-up or every 30 s.
 - `goal_created_event(...)` builds a `goal.created` event the way the engine would (workflow,
   start step, space); the API, the CLI and agents use it to start goals.
@@ -378,6 +380,20 @@ class Core:
             self.store.kv_set("core:error:undelivered", f"{type(e).__name__}: {e}"[:1000])
             return []
 
+    def closed_dialogs(self, now: str) -> list:
+        """A line for the agent of a closed dialog never waits for another session (`engine.talk.closed_dialogs`).
+        Never stops the step."""
+        if not self.tell_undelivered:       # without a runner no dialog is ever closed
+            return []
+        try:
+            return talk_apply.closed_dialogs(self.store, now)
+        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
+            if self.strict:
+                raise
+            _log.exception("withdrawing the lines of closed dialogs failed")
+            self.store.kv_set("core:error:dialog-lines", f"{type(e).__name__}: {e}"[:1000])
+            return []
+
     def keep(self, now: str) -> list:
         """Every unfinished goal keeps its agent session open (`engine.talk.keep`). Never stops
         the step."""
@@ -427,6 +443,7 @@ class Core:
         rep = StepReport()
         talk_apply.mark_answers(self.store)
         self.key_presses(now)       # before `rehome`: an old one must not move on as words
+        self.closed_dialogs(now)    # nor the line of a dialog whose session is gone
         self.rehome(now)
         self._heal_final(now, rep)
         prev_defer = self._defer_leases
@@ -463,6 +480,7 @@ class Core:
             self._defer_leases = prev_defer
         # after the workflow rounds: they may have started a lost job again
         self.undelivered(now)
+        self.closed_dialogs(now)
         # and a goal they just finished or started a job for needs no keep job
         self.keep(now)
         return rep
