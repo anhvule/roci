@@ -526,7 +526,7 @@ class VersionsTest(RetryCase):
         for bad in ({"at": 5}, {"at": "garbage"}, {"at": {}}, {"at": True}, {"tries": -1000}, {"tries": True}):
             with self.subTest(bad=bad):
                 self.setUp()
-                j = self.open("choice")
+                self.open("choice")
                 self.steps = ["stop"]
                 self.stopped(5)
                 path = os.path.join(self.tmp, "dialogs.json")
