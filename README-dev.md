@@ -1020,7 +1020,8 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   ends `{verdict: partial, summary, unsure_inputs: [<input seq>, …]}`, also when other input was answered.
   `talking.unsure_inputs` (pure) reads all of this from the stored events (the `inbox:<seq>:unsure` note),
   so a restart loses nothing. Input with no stored outcome (below) is unsure too. For each seq `engine.talk.tell_unsure` (in `Core.step`) sends one
-  `telegram.send` problem, key `inbox:<seq>:unsure:told`, quoting the words. Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
+  `telegram.send` problem, key `inbox:<seq>:unsure:told`, quoting the words (an answer to a question: see the last
+  part of "Done run and talk jobs" below). Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
   `lost`), no adapter observe; blocked asks as ever. A lost terminal is resumed like a run job's, by
   id with no first message; a resume that fails (or fails to come back) ends it `lost`.
 - The outcome of typing (`Runner._type_input`): `session.input.sent` is stored before the text is typed and
@@ -1055,9 +1056,13 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). After a
   restart the runner reads its own unsure inputs with no outcome back from the events (`_seed_unsure`), and
   the wait starts again. On `session.input.unconfirmed` `engine.talk.tell_unsure` tells the owner, with the
-  text and the key of a talk job's unsure words, so once per message; workflow input (and an answer to a
-  question, `from = "answer:<Q>"`) is stored the same way but not told. The fold has no handler for either
-  kind: the job keeps its state and result.
+  text and the key of a talk job's unsure words, so once per message; workflow input is stored the same way
+  but not told. An answer to a question (`from = "answer:<Q>"`) is told, on every kind of job, only when the
+  owner gave it himself (`answered_by` of the question is the owner actor or `you`), with the same key and
+  a text of its own that quotes the question and his answer. An answer of the manager, a worker or a lookup is
+  not told. The first core step with this code stores kv `core:answers:cutover` (the newest seq then,
+  `talk.mark_answers`); an answer whose `session.input.sent` is not newer never causes a message. The fold
+  has no handler for either kind: the job keeps its state and result.
 - `runner/session_ids.py`: after a start or a fresh resume of an agent with `session = "lookup"`
   (Codex), the threads file (`$CODEX_HOME` or `~/.codex/state_5.sqlite`, read-only, `SessionIds(codex_db=…)`
   in tests) is matched each tick for 5 minutes; exactly one id no other Roci session holds →

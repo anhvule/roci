@@ -11,7 +11,8 @@
   input once. A cutover skips input from before the first run. When a move fails, the owner is told.
 - `tell_unsure(store, registry, events, now)`: tells the owner once about each message that a talk job
   could not confirm (`unsure_inputs` in its result) or that may not have reached the session of a run
-  job or a done job (`session.input.unconfirmed`).
+  job or a done job (`session.input.unconfirmed`), and about each such answer he gave to a job's question.
+- `mark_answers(store)`: at the first core step with this code, where the answers he is told about begin.
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -25,6 +26,8 @@ from .. import ids, talk
 from ..model import GOAL_ACTIVE, Event, RequestEffect
 
 CUTOVER = "core:rehome:cutover"
+ANSWERS_CUTOVER = "core:answers:cutover"
+_ANSWER = "answer:"             # `from` of a typed answer: `answer:<Q>` (`Runner._queue_answers`)
 _log = logging.getLogger("roci.engine.talk")
 
 
@@ -259,11 +262,38 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
         "text": f"{gid}: your words were not delivered ({why}). They were: {shown}"})], now, registry)
 
 
+def mark_answers(store) -> None:
+    """The first core step with this code stores a cutover (kv `core:answers:cutover` = the newest event
+    seq then): an answer typed at or before it never causes a message."""
+    if store.kv_get(ANSWERS_CUTOVER) is None:
+        store.kv_set(ANSWERS_CUTOVER, store.last_seq())
+
+
+def _lost_answer(store, gid: str, qid: str, seq: int, owners) -> str | None:
+    """What the owner is told when his answer to question `qid`, typed as input `seq`, may not have
+    arrived. None when he did not give it himself (the manager, a worker, or a lookup that used an
+    earlier answer of his) or when it was typed before the cutover (`mark_answers`)."""
+    q = store.get_question(qid)
+    if q is None or q.get("answered_by") not in owners:
+        return None
+    cutover, sent = store.kv_get(ANSWERS_CUTOVER), store.event_by_key(f"inbox:{seq}:sent")
+    if cutover is None or sent is None or sent.seq <= int(cutover):
+        return None
+    answer, option = q.get("answer"), q.get("option")
+    if option:
+        label = next((o.get("label") for o in q.get("options") or [] if o.get("id") == option), None)
+        answer = f"{option}: {label}" if label and label != option else option
+    return (f"{gid}: your answer to {qid} may not have reached the agent. Roci could not confirm it and did not "
+            "type it again. Look at the session, and send it again if it is missing.\n"
+            f"The question was: {_shown(q.get('text'))}\nYour answer was: {_shown(answer)}")
+
+
 def tell_unsure(store, registry, events, now: str) -> list:
     """For each message that `events` name as one which may not have reached the agent: one
     `telegram.send` problem, keyed by it, with its words. A talk job's result names them in
     `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a run job or of a
-    done talk job, told only when the owner wrote it (workflow input is not his to send again). Both come from the
+    done talk job, told only when the owner wrote it (workflow input is not his to send again). An answer to
+    a question is told only when he gave it, with the question (`_lost_answer`). Both come from the
     runner; an older one sends neither. Nothing is queued again: they may have arrived. Returns the seqs
     told now."""
     from .core import apply
@@ -285,13 +315,19 @@ def tell_unsure(store, registry, events, now: str) -> list:
             q = store.get_event(seq)
             if q is None or q.type != "session.input.queued" or q.job != ev.job:
                 continue
-            if late and (q.body or {}).get("from") not in owners:
+            sender = (q.body or {}).get("from")
+            if isinstance(sender, str) and sender.startswith(_ANSWER):
+                text = _lost_answer(store, gid, sender[len(_ANSWER):], seq, owners)
+            elif late and sender not in owners:
+                text = None
+            else:
+                text = (f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
+                        "type it again. Look at the session, and send it again if it is missing. It was: "
+                        f"{_shown((q.body or {}).get('text'))}")
+            if text is None:
                 continue
             done = apply(store, [RequestEffect(key=f"inbox:{seq}:unsure:told", goal=gid, kind="telegram.send", payload={
-                "kind": "problem", "goal": gid,
-                "text": f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
-                        "type it again. Look at the session, and send it again if it is missing. It was: "
-                        f"{_shown((q.body or {}).get('text'))}"})], now, registry)
+                "kind": "problem", "goal": gid, "text": text})], now, registry)
             out += [seq] if done else []
     return out
 
