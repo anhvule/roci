@@ -38,7 +38,7 @@ import threading
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from roci import __version__, ids  # noqa: E402
+from roci import __version__, commit, ids  # noqa: E402
 from roci.api import tokens  # noqa: E402
 from roci.config import Config, ConfigError, default_config_path, load_config, routing_config  # noqa: E402
 from roci.engine.core import Core  # noqa: E402
@@ -195,7 +195,8 @@ class Daemon:
     def start(self) -> None:
         self.scrub_handlers()
         os.makedirs(self.config.results_dir, exist_ok=True)
-        self.store.append(Event("core.started", {"version": __version__, "machine": self.config.machine},
+        self.store.append(Event("core.started", {"version": __version__, "machine": self.config.machine,
+                                                 "commit": commit.at_start()},
                                 source="core", actor="core", ts=self.clock()))
         # Services first: they register effect kinds (`telegram.send`). The effect worker started
         # before them failed a waiting effect at boot as "no implementation" (G-82, 2026-11-24).
