@@ -115,6 +115,84 @@ class DoneOutcome:
         self.wait()
         self.ends(j, WORDS)
 
+    def lost_unsure(self, how="lost", stored=True, down=0):
+        """Typing failed, and the core's reply to `session.input.unsure` is lost; then the core answers
+        nothing for `down` passes."""
+        j = self.done((WORDS, how))
+        self.queue(j)
+        back = self.refuse(UNSURE, answer_lost=stored)
+        self.down_tick(2)
+        back()
+        if down:
+            del self.client.append          # what `refuse` left, so that `core_down` can replace it
+            back = self.core_down()
+            for _ in range(down):
+                self.down_tick(2)
+            back()
+        return j
+
+    def test_a_lost_reply_to_unsure_is_told_once_after_the_wait(self):
+        for stored in (True, False):
+            for down in (0, 40):
+                with self.subTest(stored=stored, down=down):
+                    if not stored or down:
+                        self.setUp()
+                    j = self.lost_unsure(stored=stored, down=down)
+                    self.assertEqual(self.told(), [])
+                    self.tick(2)
+                    self.tick(57)
+                    self.assertEqual(self.told(), [], "it waits for a sign")
+                    self.wait()
+                    self.ends(j, WORDS)
+                    self.restart()
+                    self.wait()
+                    self.ends(j, WORDS)
+
+    def test_a_lost_reply_to_unsure_for_words_that_arrived(self):
+        for turn in (1, 2):
+            with self.subTest(turn=turn):
+                if turn > 1:
+                    self.setUp()
+                j = self.lost_unsure("late")
+                self.tick(2)                        # at work on them
+                self.at_rest(j, turn, "done")
+                self.wait()
+                self.ends(j)
+
+    def test_words_that_arrived_and_a_core_that_was_down_meanwhile(self):
+        j = self.lost_unsure("late", down=40)
+        self.at_rest(j, 2, "done")
+        self.wait()
+        self.ends(j)
+
+    def test_a_lost_reply_to_unsure_and_a_restart(self):
+        j = self.lost_unsure()
+        self.restart()
+        self.wait()
+        self.ends(j, WORDS)
+
+    def test_a_lost_reply_to_unsure_and_to_what_follows(self):
+        for stored in (True, False):
+            with self.subTest(stored=stored):
+                if not stored:
+                    self.setUp()
+                j = self.lost_unsure()
+                self.tick(2)
+                back = self.refuse(UNCONFIRMED, answer_lost=stored)
+                self.down_tick(61)
+                back()
+                self.wait()
+                self.ends(j, WORDS)
+
+    def test_a_job_that_was_settled_is_not_followed_up_again(self):
+        """The runner looks at the words only after another process settled them."""
+        j = self.lost_unsure()
+        self.record(UNCONFIRMED, {"job": j, "input_seq": self.seq(j, WORDS)}, job=j,
+                    key=f"inbox:{self.seq(j, WORDS)}:unconfirmed", source=self.runner.source)
+        self.tick(2)
+        self.assertEqual(self.runner._unsure, {})
+        self.ends(j, WORDS)
+
     def test_words_that_arrived_before_the_stop_are_not_told(self):
         j = self.done()
         self.queue(j)
@@ -357,6 +435,32 @@ class DoneOutcome:
 
 class DoneRunOutcomeTest(DoneOutcome, OutcomeCase):
     make = DoneCase.done_run
+
+
+class EndedOutcomeTest(OutcomeCase):
+    def test_a_job_that_is_cancelled_during_the_typing_and_a_lost_reply_to_unsure(self):
+        for make in (self.active_talk, self.active_run):
+            with self.subTest(make=make.__name__):
+                if make != self.active_talk:
+                    self.setUp()
+                self.fails = {WORDS: "lost"}
+                j = make()
+                send = self.backend.send
+
+                def cancelled(ref, text, only_if=None):
+                    if text == WORDS:
+                        self.record("job.cancelled", {"reason": "stop"}, job=j)
+                    return send(ref, text, only_if)
+                self.backend.send = cancelled
+                self.queue(j)
+                back = self.refuse(UNSURE, answer_lost=True)
+                self.down_tick(2)
+                back()
+                self.wait()
+                self.assertEqual((self.told(), self.tried.count(WORDS)), ([WORDS], 1))
+                self.restart()
+                self.wait()
+                self.assertEqual((self.told(), self.tried.count(WORDS)), ([WORDS], 1))
 
 
 class DoneTalkOutcomeTest(DoneOutcome, OutcomeCase):
