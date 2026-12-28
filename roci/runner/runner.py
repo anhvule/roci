@@ -76,6 +76,7 @@ TALK = "talk"
 # a done job's session is watched (status, later input) for these modes
 WATCHED_MODES = ("run", TALK)
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
+FINISHED_LINES = 5              # different errors logged for one finished job until it goes well again
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
 
 
@@ -2146,9 +2147,10 @@ class Runner:
                         if st == "done":
                             self._finished_inbox.add(j["id"])
         failed: set = set()
+        self._finished_unread = set()
         for jid in sorted(self._finished):
             self._finished_step(self._watch_finished, jid, failed)
-        unread = failed & self._finished_unread     # they are not judged on an old status
+        unread = failed & self._finished_unread     # not judged on an old status, nor read again below
         self._settle_open(skip=unread)
         self._settle_unsure(skip=unread)
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
@@ -2156,7 +2158,7 @@ class Runner:
             self._inq_seq = max(self._inq_seq, int(e.get("seq") or 0))
             if e.get("job"):
                 self._finished_inbox.add(e["job"])
-        for jid in sorted(self._finished_inbox):
+        for jid in sorted(self._finished_inbox - unread):
             self._finished_step(self._type_finished, jid, failed)
         # a job that went well again, or is not looked at any more: what goes wrong with it next is new
         self._finished_said = {jid: said for jid, said in self._finished_said.items() if jid in failed}
@@ -2164,7 +2166,7 @@ class Runner:
     def _finished_step(self, step, jid: str, failed: set) -> None:
         """`step(jid)` for one finished job. When it goes wrong (its terminal cannot be read, say) the job
         stays as it is until a later pass, and the others go on; each distinct line is logged once while it
-        lasts. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
+        lasts, at most `FINISHED_LINES` of them. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
         self._finished_terminal = None
         try:
             step(jid)
@@ -2175,7 +2177,7 @@ class Runner:
             line = (f"{jid}: finished-job input for {self._finished_terminal or 'its session'} failed, "
                     f"tried again later: {type(e).__name__}: {e}")
             said = self._finished_said.setdefault(jid, set())
-            if line not in said:
+            if line not in said and len(said) < FINISHED_LINES:
                 said.add(line)
                 self.log(line)
 

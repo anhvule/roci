@@ -33,7 +33,7 @@ A finished job that goes wrong is left as it is and tried again on a later pass.
 
 - **Both loops:** `_tend_finished_inputs` runs each job through `_finished_step`, which catches its error. The job stays in `_finished` and `_finished_inbox`. The body of the typing loop is now `_type_finished`, unchanged but for `return` in place of `continue`.
 - **The core:** as in ticket 24, a `ClientError` with no `code` or with a 5xx ends the method. Any other code is an answer about one job.
-- **The log:** `<job>: finished-job input for <terminal> failed, tried again later: <type>: <message>`. Each distinct line is written once while it lasts, also when both loops meet it, and again after a pass in which the job went well. When the error comes before the terminal's name is known, the line says `its session`.
+- **The log:** `<job>: finished-job input for <terminal> failed, tried again later: <type>: <message>`. Each distinct line is written once while it lasts, at most five per job, also when both loops meet it, and again after a pass in which the job went well. When the error comes before the terminal's name is known, the line says `its session`.
 - **Outcome steps:** they still run. A job whose status was not stored in this pass is left out of them, so that `_settle_unsure` keeps its promise to judge after this pass's status. Without this, the owner could be told that words may be lost although the agent had acted on them.
 
 | What goes wrong with one job | That job | The others |
@@ -56,6 +56,6 @@ Left open:
 - Tested with the fake backend, not with live agents.
 - While a terminal cannot be read, the owner is not told that words typed into it earlier may be lost. It was so before.
 - `finished sessions: listing failed: …` is still written on every pass while the listing fails. It names no job.
-- A pass now waits for every terminal that cannot be read, not only for the first. When `hc` itself hangs, each one takes up to its timeout. Read in the code, not reproduced.
+- A pass now waits for every terminal that cannot be read, not only for the first. Each is read once by the watching and not again for the typing; the listing before it may read it too. When `hc` itself hangs, each one takes up to its timeout. Read in the code, not reproduced.
 - A core that does not answer during the first pass's seeding of the watched jobs: the seeding is not tried again. Read in the code, filed as a bead.
 - A kept shell that `hc` refuses to stop: its words leave the typing queue until the next restart or queued input. As before; read in the code, not reproduced.

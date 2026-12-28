@@ -9,6 +9,7 @@ from roci.runner.runner import KEPT_SHELL_S
 
 from .test_sleep_runner import WORDS
 from .test_sleep_unreadable import UnreadableCase
+from .test_typing_outcome import Stopped
 
 PASS_S = 20
 ERRORS = (BackendError("hc get timed out", "timeout"), OSError("no such pipe"))
@@ -116,6 +117,21 @@ class OneTerminalCannotBeReadTest(DoneCase):
         for _ in range(3):
             self.tick(PASS_S)
         self.assertEqual(self.typed(pairs), [[WORDS], [WORDS]], self.logs)
+
+    def test_it_is_not_read_again_for_the_typing(self):
+        """A read that times out takes a minute: the listing and the watching have one each, no more."""
+        pairs = self.waiting_words()
+        self.unreadable(pairs[0][1])
+        reads = []
+
+        def info(ref):
+            if self.in_pass and ref.terminal_name == pairs[0][1]["terminal_name"]:
+                reads.append(1)
+            return self.info(ref)
+
+        self.backend.info = info
+        self.tick(PASS_S)
+        self.assertEqual((len(reads), self.typed(pairs)), (2, [[], [WORDS]]), self.logs)
 
     def test_a_listing_that_fails_in_another_way_is_asked_once_a_pass(self):
         pairs = self.waiting_words()
@@ -231,6 +247,59 @@ class AnotherStepFailsTest(DoneCase):
                     self.tick(PASS_S)
                 self.assertEqual(len(self.store.events(type="session.input.unconfirmed")), int(not acted), self.logs)
 
+    def test_only_a_job_whose_status_is_not_stored_waits_for_its_outcome(self):
+        """Its dialog step comes after the status, so a job that fails there is judged as always."""
+        for step in ("status", "dialog"):
+            with self.subTest(step=step):
+                self.setUp()
+                [(j, s)] = self.waiting_words(1)
+
+                def lost(ref, text, only_if=None):
+                    raise BackendError("hc send timed out", "timeout")
+
+                self.backend.send = lost
+                self.tick(PASS_S)
+                self.assertEqual(len(self.store.events(type="session.input.sent")), 1, self.logs)
+                if step == "status":
+                    self.backend.set_status(s["terminal_name"], "done", turn=4)     # the agent did act on them
+                    self.fail_for("append", j, ValueError("no such field"), type_="session.status")
+                else:
+                    def dialogs(*a):
+                        raise ValueError("bad card")
+
+                    self.runner._tend_dialogs = dialogs
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual(len(self.store.events(type="session.input.unconfirmed")), int(step == "dialog"),
+                                 self.logs)
+
+    def test_words_cut_short_by_a_stop_are_not_judged_while_it_is_unread(self):
+        """The runner stopped while it typed: whether they arrived is told from the status, so that is read first."""
+        [(j, s)] = self.waiting_words(1)
+        send = self.backend.send
+
+        def stops(ref, text, only_if=None):
+            send(ref, text, only_if)
+            raise Stopped
+
+        self.backend.send = stops
+        with self.assertRaises(Stopped):
+            self.tick(PASS_S)
+        self.backend.send = send
+        self.unreadable(s)
+        self.restart()
+        self.watch_pass()
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertEqual(self.store.events(type="session.input.unsure"), [], self.logs)
+        self.backend.set_status(s["terminal_name"], "done", turn=4)
+        self.errors.clear()
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertEqual(self.store.events(type="session.input.unsure"), [], self.logs)
+        self.assertEqual(len(self.store.events(type="session.input.typed")), 1, self.logs)
+        self.assertEqual(self.typed([(j, s)]), [[WORDS]])
+
     def test_the_core_answers_with_an_error_for_one_job(self):
         for name in ("get_job", "inbox", "sessions"):
             with self.subTest(name=name):
@@ -275,6 +344,13 @@ class LogTest(DoneCase):
                     self.assertIn(s["terminal_name"], line)
                     self.assertIn(str(error), line)
                     self.assertEqual(self.said(pairs[1][0]), [])
+
+    def test_an_error_whose_text_always_changes_is_not_logged_for_ever(self):
+        [(j, s)] = self.done_sessions(1)
+        for n in range(30):
+            self.unreadable(s, BackendError(f"hc get timed out, request {n}", "timeout"))
+            self.tick(PASS_S)
+        self.assertEqual(len(self.said(j)), 5)
 
     def test_a_new_error_and_a_later_one_are_logged(self):
         [(j, s)] = self.done_sessions(1)
