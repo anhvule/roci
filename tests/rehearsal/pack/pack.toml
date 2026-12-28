@@ -1,0 +1,8 @@
+# The rehearsal pack: what a rehearsal instance runs (tests/rehearsal). One workflow with one
+# worker. No triggers, no schedules and no effects of its own, so nothing leaves the machine.
+# Not an intake kind: a test starts it with POST /v1/goals {kind: "rehearsal"}.
+name = "rehearsal"
+title = "Rehearsal"
+description = "One job on the stub agent, for a rehearsal instance. No AI, nothing outside the machine."
+version = "0.1.0"
+space = "shared"
