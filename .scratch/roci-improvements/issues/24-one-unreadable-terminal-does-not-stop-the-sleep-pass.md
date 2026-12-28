@@ -27,7 +27,7 @@ Rules:
 A session that goes wrong in the sleep pass is left as it is and tried again on the next pass (15 s later at the earliest). The sessions after it are handled in the same pass.
 
 - **The loop:** `tend_sleep` catches an error per session. The session is not closed or woken, and its mark stays in `_slept_todo`. After a runner restart the mark is read again from the stored events, as before.
-- **The core:** a `ClientError` with no `code` means that the core did not answer. It ends the pass, as today, because every other session would wait for the core too. A `ClientError` with a code is an answer about one session, so the others go on.
+- **The core:** a `ClientError` with no `code`, or with a 5xx, means that the core did not answer (the client counts it the same way). It ends the pass, as today, because every other session would wait for the core too. A `ClientError` with any other code is an answer about one session, so the others go on.
 - **The log:** `<job>: sleep of <terminal> failed, tried again later: <type>: <message>`. Each distinct line is written once per sleep of a session, and again if the session sleeps again later. When the error comes before the terminal's name is known, the line has the session id instead.
 
 | What goes wrong with one session | That session | The others |

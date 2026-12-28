@@ -76,7 +76,7 @@ class SessionSleeper:
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
         `session.woke` when the agent turned busy or words wait for it. A session that goes wrong (its
         terminal cannot be read, say) stays as it is until a later pass, and the others go on. Only a core
-        that does not answer ends the pass: the others would wait for it too."""
+        that does not answer (or answers 5xx) ends the pass: the others would wait for it too."""
         last = self._sleep_at
         if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
             return
@@ -135,7 +135,7 @@ class SessionSleeper:
                 self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
                          f"terminal closed (wakes {b.get('wake') or 'fresh'})")
             except Exception as err:  # noqa: BLE001 — one bad session must not stop the others
-                if isinstance(err, ClientError) and err.code is None:
+                if isinstance(err, ClientError) and (err.code is None or err.code >= 500):
                     raise
                 self._log_once(sid, f"{jid}: sleep of {name} failed, tried again later: {type(err).__name__}: {err}")
 

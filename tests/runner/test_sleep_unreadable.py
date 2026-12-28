@@ -209,7 +209,7 @@ class AnotherErrorTest(UnreadableCase):
 
     def test_the_core_answers_with_an_error_for_one_session(self):
         pairs = self.done_sessions(2)
-        mend = self.fail_for("sessions", pairs[0][0], ClientError("GET /v1/sessions: 500 bad row", 500))
+        mend = self.fail_for("sessions", pairs[0][0], ClientError("GET /v1/sessions: 400 bad row", 400))
         self.mark(pairs)
         self.tick(PASS_S)
         self.assertEqual(self.closed(pairs), [False, True], self.logs)
@@ -219,17 +219,21 @@ class AnotherErrorTest(UnreadableCase):
         self.assertEqual(self.closed(pairs), [True, True], self.logs)
 
     def test_the_core_does_not_answer(self):
-        """The pass ends there, as nothing else would get an answer either, and nothing is dropped."""
-        pairs = self.done_sessions(2)
-        mend = self.fail_for("sessions", pairs[0][0], ClientError("GET /v1/sessions: timed out"))
-        self.mark(pairs)
-        self.tick(PASS_S)
-        self.assertEqual(self.closed(pairs), [False, False])
-        for _, s in pairs:
-            self.assert_left_alone(s)
-        mend()
-        self.tick(PASS_S)
-        self.assertEqual(self.closed(pairs), [True, True], self.logs)
+        """The pass ends there, as nothing else would get an answer either, and nothing is dropped. The client
+        takes a 5xx for no answer too (`ApiClient._answered`)."""
+        for error in (ClientError("GET /v1/sessions: timed out"), ClientError("GET /v1/sessions: 502 bad gateway", 502)):
+            with self.subTest(code=error.code):
+                self.setUp()
+                pairs = self.done_sessions(2)
+                mend = self.fail_for("sessions", pairs[0][0], error)
+                self.mark(pairs)
+                self.tick(PASS_S)
+                self.assertEqual(self.closed(pairs), [False, False])
+                for _, s in pairs:
+                    self.assert_left_alone(s)
+                mend()
+                self.tick(PASS_S)
+                self.assertEqual(self.closed(pairs), [True, True], self.logs)
 
     def test_the_core_does_not_answer_once_the_terminal_is_stopped(self):
         pairs = self.done_sessions(2)
