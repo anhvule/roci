@@ -1,0 +1,37 @@
+# One ticket from the hand-over (`roci build REH-1`) to done: a build job that reports a PR, a wait
+# for the merge, a cleanup job. Each step reports a ticket status through the pack's own effect.
+name = "rehearsal-ticket"
+title = "Rehearsal ticket"
+description = "Build, review and cleanup of a made-up ticket, for the end-to-end tests."
+starts = "Only by hand (`roci build` with a REH ticket)."
+handles = ["ticket"]
+start = "build"
+
+[step.build]
+type = "job"
+worker = "@route"
+inputs = { ticket = "{goal.inputs.ticket}" }
+enter = ["linear.status:started"]
+on.ok = "review"
+on.partial = "review"
+on.failed = "end.dropped"
+on.lost = "end.dropped"
+
+[step.review]
+type = "wait"
+note = "Waits for the PR to be merged."
+enter = ["linear.status:review"]
+for = ["github.pr.merged", "github.pr.closed"]
+on."github.pr.merged" = "cleanup"
+on."github.pr.closed" = "end.dropped"
+
+[step.cleanup]
+type = "job"
+mode = "cleanup"
+worker = "@route"
+inputs = { ticket = "{goal.inputs.ticket}" }
+enter = ["linear.status:done"]
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.done"
+on.lost = "end.done"

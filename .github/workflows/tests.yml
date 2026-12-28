@@ -40,12 +40,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # The tmux tests skip without it.
+      # The tmux tests skip without it, and a skipped test fails the run below.
       - name: Install tmux
         run: sudo apt-get update && sudo apt-get install -y tmux
 
       # The runner image ships Chrome. The browser tests skip when they find none, so a missing
-      # Chrome must fail here instead of passing with those tests skipped.
+      # Chrome fails here, before the suite runs.
       - name: Check that the browser tests will find Chrome
         run: |
           python3 -c "from tests.board._cdp import find_chrome; import sys; sys.exit(None if find_chrome() else 'no Chrome found: the board browser tests would skip')"
@@ -53,5 +53,6 @@ jobs:
 
       # The flag alone lets a leak pass: Python raises these while it frees an object, where it can
       # only print them. tests/leakcheck.py turns each one, and each unclosed store, into a failure.
-      - name: Run the test suite, with resource warnings as errors
-        run: python3 -W error::ResourceWarning -m tests.leakcheck discover -s tests -t .
+      # --no-skips: a skipped test fails the run too.
+      - name: Run the test suite, with resource warnings as errors and no test skipped
+        run: python3 -W error::ResourceWarning -m tests.leakcheck --no-skips discover -s tests -t .

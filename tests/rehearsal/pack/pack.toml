@@ -1,9 +1,22 @@
-# The rehearsal pack: what a rehearsal instance runs (tests/rehearsal). Two workflows of one job on
-# the stub agent: `rehearsal` on the tmux backend, and `rehearsal-open`, whose goal stays open, on the
-# hc backend. No triggers, no schedules and no effects of its own, so nothing leaves the machine.
-# Not an intake kind: a test starts one with POST /v1/goals {kind: "rehearsal"}.
+# The rehearsal pack: what a rehearsal instance runs (tests/rehearsal), and what the end-to-end
+# tests (tests/e2e) run when no dev pack is beside the repo. No triggers, no schedules, and its one
+# effect does nothing, so nothing leaves the machine. No intake kinds: a test starts each goal, as
+# with POST /v1/goals {kind: "rehearsal"}.
+#
+#   rehearsal        one job on the worker `stub` (the stub agent on the tmux backend)
+#   rehearsal-open   one job on the worker `stub-hc` (the hc backend); its goal stays open
+#   ticket           build, review, cleanup on the worker `builder`; its questions go to `answerer` first
+#
+# `builder` and `answerer` are not live here: a rehearsal instance never starts them, and a question
+# passes the answerer by. tests/e2e/_world.py switches both on in its own copy of this pack.
 name = "rehearsal"
 title = "Rehearsal"
-description = "One job on the stub agent, for a rehearsal instance. No AI, nothing outside the machine."
+description = "Stand-in jobs for tests. No AI, nothing outside the machine."
 version = "0.1.0"
-space = "shared"
+space = { ticket = "builds", default = "shared" }
+answerer = "answerer"
+
+[[effect]]
+kind = "linear.status"
+class = "adapters.status.TicketStatus"
+policy = "auto"

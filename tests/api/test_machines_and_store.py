@@ -18,6 +18,8 @@ from roci.runner.runner import Runner
 from roci.backends.fake import FakeBackend
 from roci.store import Store
 
+from ._util import STOP_POLL_S
+
 
 class FakeClock:
     def __init__(self, ts="2026-11-23T12:00:00Z"):
@@ -64,7 +66,8 @@ class MachineCapabilityTests(unittest.TestCase):
         )
         self.srv = ApiServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "results"),
                              state_dir=self.tmp, port=0, machine="m5", clock=self.clock,
-                             machines=["m5", "laptop"], config=self.cfg).start()
+                             machines=["m5", "laptop"], config=self.cfg,
+                             stop_poll_s=STOP_POLL_S).start()
         self.c = Client(self.srv.url)
 
     def tearDown(self):
@@ -184,7 +187,8 @@ class PackStoreApiTests(unittest.TestCase):
         self.store = Store.open(":memory:")
         self.reg = _make_registry()
         self.srv = ApiServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "results"),
-                             state_dir=self.tmp, port=0, machine="m5", clock=self.clock).start()
+                             state_dir=self.tmp, port=0, machine="m5", clock=self.clock,
+                             stop_poll_s=STOP_POLL_S).start()
         self.c = Client(self.srv.url)
 
     def tearDown(self):

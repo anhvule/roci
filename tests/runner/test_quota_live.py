@@ -224,7 +224,7 @@ class RefreshRoute(unittest.TestCase):
         self.reg = load_packs([sample])
         self.probe = FakeProbe()
         self.srv = ApiServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "r"), port=0, machine="home",
-                             clock=lambda: NOW, quota_probe=self.probe).start()
+                             clock=lambda: NOW, quota_probe=self.probe, stop_poll_s=0.01).start()
         self.c = Client(self.srv.url)
 
     def tearDown(self):
