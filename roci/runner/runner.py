@@ -39,7 +39,7 @@ from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import WAKE_LABEL, SessionSleeper
 from .sweep import sweep
-from .talking import SENT, TYPED, UNCONFIRMED, UNSURE, TalkJobs, open_inputs, unsure_inputs
+from .talking import QUEUED, SENT, TYPED, UNCONFIRMED, UNSURE, TalkJobs, open_inputs, unsure_inputs
 
 BLOCKED_SCREEN_MAX = 1500
 NO_OUTCOME = "the runner stopped or the core did not answer"    # why typed input has no stored outcome
@@ -201,6 +201,8 @@ class Runner:
         self._no_sign: set = set()          # input seqs not settled before a nudge: the agent's turn is no sign
         self._open: dict = {}               # input seq -> [job, goal, since, error]: no outcome stored
         self._open_seeded = False
+        self._untyped: dict = {}            # input seq -> [job, goal, body to queue again, since]: `sent` was not
+        #                                     answered, so this runner never typed it
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
@@ -260,7 +262,7 @@ class Runner:
             pending=lambda job: self._pending(job), may_type=lambda *a: self._may_type(*a),
             type_input=lambda *a: self._type_input(*a), session_usage=lambda *a: self._session_usage(*a),
             workdir_ok=lambda s: self._workdir_ok(s), do=lambda *a: self._do(*a),
-            unsure=lambda job: self._talk_unsure(job))
+            unsure=lambda job: self._talk_unsure(job), held_back=lambda *a: self._held_back(*a))
         self.now = clock()
 
     # --- plumbing ----------------------------------------------------------------
@@ -1766,7 +1768,7 @@ class Runner:
         pending = self.client.inbox(job["id"])
         if not pending:
             return pending
-        order, only, keys = {}, {}, set()
+        order, only, bodies = {}, {}, {}
         for e in self.client.events(goal=job["goal"], type="session.input.queued", all_pages=True):
             b = e.get("body") or {}
             o = b.get("order")
@@ -1774,12 +1776,12 @@ class Runner:
                 order[e.get("seq")] = o
             if b.get("only_at"):
                 only[e.get("seq")] = b["only_at"]
-            if b.get("keys"):
-                keys.add(e.get("seq"))
+            bodies[e.get("seq")] = b
         for item in pending:
             item["order"] = order.get(item["seq"], item["seq"])
             item["only_at"] = only.get(item["seq"])
-            item["key_press"] = item["seq"] in keys
+            item["body"] = bodies.get(item["seq"]) or {}
+            item["key_press"] = bool(item["body"].get("keys"))
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
@@ -1797,7 +1799,8 @@ class Runner:
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
         """Type one queued input at most once: `session.input.sent` is stored before the text is
-        typed, and nothing is typed when storing it fails (§ 12)."""
+        typed, and nothing is typed when storing it fails (§ 12). Then the core may still have stored it: such
+        words are queued again (`_queue_untyped`)."""
         jid, seq = job["id"], item["seq"]
         host = (session or {}).get("agent_host")
         if self.sleeping.typed_before(job, session, item, self._job_worker(job, None if host in ("", "none") else host)):
@@ -1824,10 +1827,11 @@ class Runner:
             ev = self.emit(SENT, {**body, "tracked": True}, job=jid, key=f"inbox:{seq}:sent")
         except Exception as e:  # noqa: BLE001 — not recorded means not typed
             self.log(f"{jid}: input {seq} not typed: recording it failed: {type(e).__name__}: {e}")
-            # the core may have stored it and only its answer was lost: then it is never typed
-            self._open[seq] = [jid, job["goal"], None, "the core did not answer"]
+            self._untyped.setdefault(seq, [jid, job["goal"], self._again(job, item), None])
+            self._queue_untyped()
             return False
         self._open.pop(seq, None)
+        self._untyped.pop(seq, None)
         if (ev.get("body") or {}).get("_rejected"):
             self.log(f"{jid}: input {seq} not typed: {ev['body']['_rejected']}")
             return False
@@ -1837,11 +1841,7 @@ class Runner:
             self.log(f"{jid}: input {seq} recorded as sent but not typed: {e}")
             if e.kind == "status_mismatch":
                 # the check refused it, so nothing reached the terminal: queue it again
-                again = {"job": jid, "text": item["text"], "from": item.get("sender") or "runner",
-                         "order": item.get("order") or seq}
-                if item.get("only_at"):
-                    again["only_at"] = item["only_at"]
-                self._outcome(seq, "session.input.queued", again, job=jid, key=f"inbox:{seq}:again")
+                self._outcome(seq, QUEUED, self._again(job, item), job=jid, key=f"inbox:{seq}:again")
             else:
                 # at most once: it is not typed again, but the board says it may be lost
                 self._failed_typing(job, seq, body, e.kind or "error")
@@ -1852,6 +1852,61 @@ class Runner:
             return False
         self._outcome(seq, TYPED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:typed")
         return True
+
+    @staticmethod
+    def _again(job, item) -> dict:
+        """The body that queues an input which certainly was not typed again: as it was, in its old place."""
+        return {**(item.get("body") or {}), "job": job["id"], "text": item["text"],
+                "from": item.get("sender") or "runner", "order": item.get("order") or item["seq"]}
+
+    def _queue_untyped(self) -> None:
+        """Input this runner did not type because the core did not answer when it stored
+        `session.input.sent`. When the core did store it, it cannot be taken back, so the input is queued again
+        (`inbox:<seq>:again`; the key makes a second try harmless) and typed once. When it did not, the input
+        still waits in the inbox and is typed as usual; it is looked at until then, because the core may store
+        it late. A runner that stops first cannot know that nothing was typed (`_seed_open`)."""
+        for seq, item in sorted(self._untyped.items()):
+            jid, gid, body, since = item
+            try:
+                # the inbox is read first, so a `sent` the core stores in between is seen in the events
+                if any(i["seq"] == seq for i in self.client.inbox(jid)):
+                    continue
+                sent = next((e for e in self.client.events(goal=gid, type=SENT, all_pages=True)
+                             if e["body"].get("input_seq") == seq and not e["body"].get("_rejected")), None)
+                job = self.client.get_job(jid)
+                if sent is None or sent.get("source") != self.source or job is None:
+                    pass                    # withdrawn, or another machine's runner has it
+                elif not self._told_when_over(job, body):
+                    self.emit(QUEUED, body, job=jid, key=f"inbox:{seq}:again")
+                else:
+                    since = item[3] = since or self.now
+                    if ids.seconds_between(self.now, since) < self.resume_wait_s:
+                        continue            # the job may be retried at once: then they are typed
+                    self._no_sign.add(seq)  # nothing the agent did is about them
+                    self._open[seq] = [jid, gid, since, "the core did not answer"]
+            except Exception as e:  # noqa: BLE001 — kept, and nothing else is typed into its job until then
+                self.log(f"{jid}: untyped input {seq} is not queued again, again next tick: {type(e).__name__}: {e}")
+                continue
+            del self._untyped[seq]
+
+    def _told_when_over(self, job, body: dict) -> bool:
+        """Untyped input of a job that is cancelled, failed or lost, which is followed up like one that may be
+        lost instead of being queued again. That is the owner's own words, because nobody would tell him about
+        them in the inbox of such a job; a failed or lost talk job is the other way round (`rehome` tells him
+        about everything in it, as his words). His answers are told from the inbox (`undelivered`), and a
+        key press has no words."""
+        sender = str(body.get("from") or "")
+        if job.get("state") in JOB_ACTIVE or job.get("state") == "done" or body.get("keys") \
+                or sender.startswith("answer:"):
+            return False
+        return (sender in (self.owner_actor, TAP_BY)) != (job.get("mode") == TALK and job["state"] != "cancelled")
+
+    def _held_back(self, jid: str, pending: list) -> bool:
+        """Whether input of job `jid` that was not typed still has to be queued again: what waits behind it is
+        not typed first, and the job is neither nudged nor ended."""
+        here = {i["seq"] for i in pending}
+        return any(item[0] == jid and seq not in here for seq, item in self._untyped.items()) or \
+            any(type_ == QUEUED and kw.get("job") == jid for type_, _, kw in self._outbox.values())
 
     def _outcome(self, seq: int, type_: str, body: dict, **kw) -> None:
         """Store what typing input `seq` came to. What the core does not take is stored on a later
@@ -1873,8 +1928,9 @@ class Runner:
             self._open[seq] = [job["id"], job["goal"], None, error]
 
     def _store_outcomes(self) -> None:
-        """Before anything is typed in a pass: store the outcomes the core did not take, and after a
-        restart find this machine's inputs that have none, or that are unsure and not settled."""
+        """Before anything is typed in a pass: queue untyped input again, store the outcomes the core did not
+        take, and after a restart find this machine's inputs that have none, or that are unsure and not settled."""
+        self._queue_untyped()
         try:
             for seq, (type_, body, kw) in sorted(self._outbox.items()):
                 self.emit(type_, body, **kw)
@@ -1892,7 +1948,7 @@ class Runner:
         for e in self.client.events(type=SENT, all_pages=True):
             b = e.get("body") or {}
             if b.get("tracked") is True and e.get("source") == self.source and not b.get("_rejected") \
-                    and b.get("input_seq") not in typed:
+                    and b.get("input_seq") not in typed and b.get("input_seq") not in self._untyped:
                 self._open.setdefault(b["input_seq"], [e.get("job"), e.get("goal"), None, None])
 
     def _settle_open(self, only: str | None = None, last_look: bool = False) -> None:
@@ -2021,6 +2077,8 @@ class Runner:
                 self._finished_inbox.discard(jid)
                 continue
             pending = self._pending(job)
+            if self._held_back(jid, pending):
+                continue
             if not pending:
                 self._finished_inbox.discard(jid)
                 continue
@@ -2168,8 +2226,10 @@ class Runner:
                         and isinstance((e.get("body") or {}).get("turn"), int)), None)
         if base_ev is None:
             return False
+        again = {e.get("key") for e in evs if e.get("type") == QUEUED}      # not typed: queued again
         typed = sum(1 for e in evs if e.get("type") == "session.input.sent" and e.get("job") == job["id"]
-                    and e["seq"] > base_ev["seq"] and not (e.get("body") or {}).get("_rejected"))
+                    and e["seq"] > base_ev["seq"] and not (e.get("body") or {}).get("_rejected")
+                    and f"inbox:{e['body'].get('input_seq')}:again" not in again)
         return info.turn > base_ev["body"]["turn"] + typed
 
     def tend(self, jid: str) -> None:
@@ -2248,6 +2308,8 @@ class Runner:
         if job.get("mode") == TALK:
             return self.talking.tend_talk(job, s, ref, info, backend, worker, mem)
         pending = self._pending(job)
+        if self._held_back(jid, pending):
+            return
         if not dialog_open and self.sleeping.maybe_rotate_context(job, s, ref, info, backend, worker,
                                                                   pending):
             return
