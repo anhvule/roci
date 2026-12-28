@@ -11,7 +11,7 @@ from roci.daemon import Daemon
 from roci.model import JOB_STATES
 from roci.store import Store
 
-from ._util import ServerCase
+from ._util import STOP_POLL_S, ServerCase
 
 WRITES = {
     "result": lambda c: c.post("/v1/jobs/J-1/result", {"verdict": "ok", "summary": "late"}),
@@ -110,7 +110,7 @@ class TokenPrune(ServerCase):
         self.store.close()
         self.store = Store.open(self.db)
         self.srv = ApiServer(self.store, self.reg, results_dir=self.results, port=0, clock=self.clock,
-                             machine="test").start()
+                             machine="test", stop_poll_s=STOP_POLL_S).start()
         self.assertEqual(tokens.prune(self.store), 0)
         for job, tok in (("J-1", j1["token"]), ("J-2", self.tok["J-2"])):
             Client(self.srv.url, token=tok).post(f"/v1/jobs/{job}/progress", {"text": "still here"})

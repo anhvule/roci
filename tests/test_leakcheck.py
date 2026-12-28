@@ -1,4 +1,4 @@
-"""The leak check itself: a passing test that leaks must fail the run."""
+"""The leak check itself: a passing test that leaks must fail the run, and in CI a skipped one."""
 
 import os
 import subprocess
@@ -12,8 +12,8 @@ SAMPLE = os.path.join(CORE, "tests", "fixtures", "pack_sample")
 
 
 class LeakCheckTest(unittest.TestCase):
-    def run_body(self, body, flags=("-W", "error::ResourceWarning")):
-        """Run one passing test with `body` under the check: (exit code, stderr)."""
+    def run_body(self, body, flags=("-W", "error::ResourceWarning"), args=()):
+        """Run one test with `body` under the check, `args` before unittest's: (exit code, stderr)."""
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         with open(os.path.join(d.name, "test_it.py"), "w", encoding="utf-8") as f:
@@ -21,7 +21,7 @@ class LeakCheckTest(unittest.TestCase):
                     "from roci.store import Store\n\n\nclass T(unittest.TestCase):\n    def test_it(self):\n"
                     + textwrap.indent(textwrap.dedent(body), " " * 8))
         env = {k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"}
-        p = subprocess.run([sys.executable, *flags, "-m", "tests.leakcheck", "discover", "-s", d.name],
+        p = subprocess.run([sys.executable, *flags, "-m", "tests.leakcheck", *args, "discover", "-s", d.name],
                            cwd=CORE, env=env, capture_output=True, text=True, timeout=60)
         return p.returncode, p.stderr
 
@@ -55,6 +55,22 @@ class LeakCheckTest(unittest.TestCase):
         code, err = self.run_body(f"run_pack_tests({SAMPLE!r})\n")
         self.assertEqual(code, 0, err)
         self.assertIn("3 stores left open inside the package", err)
+
+    def test_a_skipped_test_passes_and_is_listed_with_its_reason(self):
+        code, err = self.run_body('self.skipTest("no such program")\n')
+        self.assertEqual(code, 0, err)
+        self.assertIn("SKIPPED: test_it.T.test_it: no such program", err)
+
+    def test_a_skipped_test_fails_with_no_skips(self):
+        code, err = self.run_body('self.skipTest("no such program")\n', args=("--no-skips",))
+        self.assertEqual(code, 1, err)
+        self.assertIn("SKIPPED: test_it.T.test_it: no such program", err)
+        self.assertIn("FAILED (skipped=1)", err)
+
+    def test_a_run_that_skips_nothing_passes_with_no_skips(self):
+        code, err = self.run_body("pass\n", args=("--no-skips",))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("SKIPPED", err)
 
     def test_it_refuses_to_run_without_the_flag(self):
         code, err = self.run_body("pass\n", flags=())

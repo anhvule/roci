@@ -1,8 +1,9 @@
 """One process: the real daemon (core loop, question router, effects, API, Telegram on the
-ConsoleBot, agents on a fake claude), a real runner on the fake backend over HTTP, and the dev
-pack. The dev pack is copied to a temp folder where its triggers are removed (no `gh`, no Linear)
-and two workers are switched live on the fake backend: one build harness worker and the
-answerer. The real pack and instance files are never changed.
+ConsoleBot, agents on a fake claude), a real runner on the fake backend over HTTP, and a pack that
+builds tickets: the dev pack of the home this core sits in, or the rehearsal pack
+(tests/rehearsal/pack) when there is none. The pack is copied to a temp folder where its triggers
+are removed (no `gh`, no Linear) and two workers are switched live on the fake backend: one build
+worker and the answerer. The real pack and instance files are never changed.
 
 Sessions are played by the test: it reads the job env (`ROCI_JOB`, `ROCI_TOKEN`, `ROCI_URL`) from
 the fake terminal and runs the real `roci ask` / `roci result` commands with it.
@@ -37,6 +38,7 @@ CORE = os.path.dirname(os.path.dirname(E2E))
 ROCI = os.path.dirname(CORE)
 CORE_PACK = os.path.join(CORE, "packs", "core")
 DEV_PACK = os.path.join(ROCI, "packs", "dev")
+REHEARSAL_PACK = os.path.join(CORE, "tests", "rehearsal", "pack")
 USER_ID = 4242
 SERVICES = ("roci.api", "roci.telegram.service", "roci.agents")
 TIMEOUT_S = 15
@@ -74,11 +76,14 @@ def _set(text: str, key: str, value: str) -> str:
 
 
 def prepare_pack(root: str, work: str) -> tuple[str, str, str, str]:
-    """Copy the dev pack, drop its triggers, switch one north worker and the answerer live on
-    the fake backend. Returns (pack dir, build worker, answerer worker, a ticket prefix the
-    pack routes to that build worker)."""
-    dst = os.path.join(root, "dev")
-    shutil.copytree(DEV_PACK, dst, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    """Copy the dev pack (without one, the rehearsal pack), drop its triggers, switch one build
+    worker (of the dev pack: a north worker) and the answerer live on the fake backend. Returns
+    (pack dir, build worker, answerer worker, a ticket prefix the pack routes to that build
+    worker)."""
+    dev = os.path.isdir(DEV_PACK)
+    name = "dev" if dev else "rehearsal"
+    dst = os.path.join(root, name)
+    shutil.copytree(DEV_PACK if dev else REHEARSAL_PACK, dst, ignore=shutil.ignore_patterns("tests", "__pycache__"))
     ptoml = os.path.join(dst, "pack.toml")
     with open(ptoml, encoding="utf-8") as f:
         text = f.read()
@@ -86,9 +91,9 @@ def prepare_pack(root: str, work: str) -> tuple[str, str, str, str]:
     with open(ptoml, "w", encoding="utf-8") as f:
         f.write(text)
     reg = load_packs([CORE_PACK, dst], import_adapters=True)
-    pack = reg.pack("dev")
+    pack = reg.pack(name)
     routed = [(p, w) for p, w in pack.hooks.ROUTE_BY_PREFIX.items()
-              if reg.worker(w) and str(reg.worker(w).adapter).endswith("NorthAdapter")]
+              if reg.worker(w) and (not dev or str(reg.worker(w).adapter).endswith("NorthAdapter"))]
     # a Claude worker when there is one: its lost session resumes by id (Codex restarts fresh)
     prefix, build = sorted(routed, key=lambda pw: reg.worker(pw[1]).host != "claude")[0]
     answerer = pack.answerer

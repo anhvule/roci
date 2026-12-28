@@ -17,6 +17,7 @@ TESTS = os.path.dirname(HERE)
 SAMPLE = os.path.join(TESTS, "fixtures", "pack_sample")
 TICKET = os.path.join(HERE, "fixtures", "pack_ticket")
 T0 = "2026-01-01T00:00:00Z"
+STOP_POLL_S = 0.01      # `ApiServer.stop()` waits for the serving thread's next look; an instance's is 0.2 s
 
 
 class Clock:
@@ -41,7 +42,7 @@ class ServerCase(unittest.TestCase):
         self.reg = load_packs(list(self.packs))
         self.clock = Clock()
         self.srv = ApiServer(self.store, self.reg, results_dir=self.results, port=0, clock=self.clock,
-                             machine="test").start()
+                             machine="test", stop_poll_s=STOP_POLL_S).start()
         self.core = Core(self.store, self.reg, strict=True)
         self.c = Client(self.srv.url)
 
