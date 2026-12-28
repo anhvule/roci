@@ -46,6 +46,7 @@ import re
 from dataclasses import asdict, dataclass
 
 from . import ids
+from .backends import NO_REST_STATUS
 from .model import GOAL_FINAL, JOB_ACTIVE
 
 TALK = "talk"
@@ -376,8 +377,11 @@ def plan(goal: dict, jobs: list, sessions: list, registry=None, worker_of_goal: 
         p.space = s.get("space") or space
         p.agent, p.agent_title = (agent.name, agent.title) if agent else (None, None)
         who, where = _who(agent, s), _where(s, p.space)
-        p.text = (f"{gid}: I will type this into the open {who}{where} of {j['id']} ({j.get('state')}) when it "
-                  "is at rest." if reason == "message" else f"{gid} is live: the open {who}{where} of {j['id']}.")
+        when = (f"unless it reported nothing since its last input: on {s['backend']} Roci cannot see whether it is "
+                "at rest. You are told if it is not typed." if s.get("backend") in NO_REST_STATUS
+                else "when it is at rest.")
+        p.text = (f"{gid}: I will type this into the open {who}{where} of {j['id']} ({j.get('state')}) {when}"
+                  if reason == "message" else f"{gid} is live: the open {who}{where} of {j['id']}.")
         return p
 
     # 4. a known agent session id (skipped for a sleeping session whose worker wakes fresh)

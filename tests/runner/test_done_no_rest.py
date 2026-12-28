@@ -5,6 +5,7 @@ own words are withdrawn and he is told once that they were not typed, and why.""
 
 import unittest
 
+from roci.backends import NAMES, NO_REST_STATUS, make_backend
 from roci.backends.fake import FakeBackend
 from roci.engine import talk as talk_apply
 from roci.runner.client import ClientError
@@ -115,6 +116,15 @@ class NoRestStatusTest(DoneCase):
         self.go(15)
         self.told_once(SECOND)
 
+    def test_the_wait_counts_from_the_last_input_too(self):
+        self.words(FIRST, SECOND)
+        self.go(300)
+        self.result()
+        self.go(50)
+        self.assertEqual((self.sent, self.waiting(), self.told()), ([FIRST], [SECOND], []))
+        self.go(20)
+        self.told_once(SECOND)
+
     def test_a_report_lets_the_next_words_in(self):
         self.result()
         self.words(FIRST, SECOND)
@@ -217,6 +227,14 @@ class NoRestStatusTest(DoneCase):
         self.assertEqual((self.sent, self.waiting(), self.told()), ([], [FIRST], []))
         self.assertTrue(self.store.get_session(self.s["id"])["closed"], "the core moves them (`rehome`)")
 
+    def test_words_behind_workflow_input_are_not_told_with_a_wrong_reason_when_the_agent_exited(self):
+        self.result()
+        self.backend.kill_agent(self.s["terminal_name"])
+        self.words(FIRST, sender="workflow")
+        self.words(SECOND)
+        self.go(120)
+        self.assertEqual((self.sent, self.waiting(), self.told()), ([], [FIRST, SECOND], []))
+
 
 class RestStatusTest(DoneCase):
     rest_status = True
@@ -234,6 +252,11 @@ class RestStatusTest(DoneCase):
         self.backend.set_status(self.s["terminal_name"], "idle", turn=2)
         self.go()
         self.assertEqual(self.sent, [FIRST, SECOND])
+
+
+class NamesTest(unittest.TestCase):
+    def test_the_core_knows_which_backends_show_no_rest(self):
+        self.assertEqual([n for n in NAMES if not make_backend(n, "m1").rest_status], list(NO_REST_STATUS))
 
 
 if __name__ == "__main__":

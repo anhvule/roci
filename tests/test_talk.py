@@ -91,7 +91,7 @@ class PlanTest(unittest.TestCase):
         s = {**session("S-1", "J-1", "working", agent_session=CODEX_ID), "backend": "tmux"}
         p = self.plan(goal(), [job("J-1", "done")], [s])
         self.assertEqual((p.how, p.job, p.session), ("live", "J-1", "S-1"))
-        self.assertNotIn("at rest.", p.text)
+        self.assertNotIn("when it is at rest", p.text)
         self.assertIn("You are told if it is not typed.", p.text)
         for backend in ("hc", "fake"):
             self.assertTrue(self.plan(goal(), [job("J-1", "done")], [{**s, "backend": backend}]).text.endswith(
