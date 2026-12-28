@@ -16,13 +16,39 @@ Rules:
 
 **Blocked by:** 15 (Lost words to an active run job are told)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] The owner is told once, with the question and his answer, on active and done run jobs and on talk jobs
-- [ ] He is told nothing when the agent was seen to act on it, or when he did not give the answer
-- [ ] Several answers with one lost, a restart and a nudge during the wait, and a job that ends, is lost or is cancelled are covered by tests
-- [ ] Answers typed before this cause no message
-- [ ] Only the one test the owner approved is changed
-- [ ] The full test suite still passes
+- [x] The owner is told once, with the question and his answer, on active and done run jobs and on talk jobs
+- [x] He is told nothing when the agent was seen to act on it, or when he did not give the answer
+- [x] Several answers with one lost, a restart and a nudge during the wait, and a job that ends, is lost or is cancelled are covered by tests
+- [x] Answers typed before this cause no message
+- [x] Only the one test the owner approved is changed
+- [x] The full test suite still passes
 - [ ] Each home's pack suites pass against the change
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+When the owner's answer to a job's question may not have arrived, he now gets one Telegram message with the question and his answer, on run and talk jobs, active or done, unless the agent was seen to act on it. Nothing is typed twice, and the job's state, result and nudges are the same.
+
+- **Core:** `engine.talk.tell_unsure` looks up the question named in the sender (`answer:<Q>`). `_lost_answer` writes the message when the owner is the one who answered, else nothing is told. The key is the one of his other words, so it comes once.
+- **Cutover:** the first core step with this version stores kv `core:answers:cutover` (`mark_answers`). An answer is told only when its `session.input.sent` is newer.
+- **Runner:** unchanged. It already followed answers up like his other words.
+
+Three things the ticket did not say:
+
+- The cutover counts for talk jobs too. An answer typed into one before the update and lost is not told, although the version before would have told it.
+- An answer queued before the update and typed after it is told, because it was lost after it.
+- The message has the question and the answer on lines of their own, because a question may end without a full stop.
+
+The tests for the gap failed on main first. One existing test was changed, as the owner approved: `test_workflow_input_and_an_answer_are_stored_but_not_told` used a question that did not exist; it now uses one the manager answered, and its name says so. 17 deliberate breaks of the fix are each caught. Pull request: #20.
+
+Left open:
+
+- The homes' pack suites were not run, because they are not in this repo. Run them before this is merged.
+- A nudge can follow one pass (10 s by default) after the failed typing. When the agent's status is that slow, he is told although the answer arrived.
+- Someone typing in the terminal during the wait looks like a sign that the answer arrived.
+- Bugs that were there before, not fixed here:
+  - When the session is gone before the answer is typed, the answer stays in the inbox and nobody is told. `rehome` moves only words whose sender is the owner (reproduced).
+  - An answer given after the job is done is never queued or typed, and nobody is told: `_queue_answers` runs only for active jobs (reproduced).
+  - The answer to a result card that is open as a dialog is queued with the sender `roci` (`Runner._dialog_close`), so nobody is told when it is lost (from reading the code).
