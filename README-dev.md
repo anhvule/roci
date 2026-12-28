@@ -361,7 +361,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   "worker not live" note, sweep. Session names, labels and spaces come from `runner.naming`.
   The env every session gets: `ROCI_JOB`, `ROCI_URL`, `ROCI_TOKEN` (from the lease).
 - Sleeping sessions live in `roci/runner/sleeping.py`: `SessionSleeper`, built once by `Runner` as
-  `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups; `tend()` calls
+  `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups. There a session that goes
+  wrong (its terminal cannot be read, say) is left as it is and tried again on a later pass, and the others
+  go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. `tend()` calls
   `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
   queued input. The new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
