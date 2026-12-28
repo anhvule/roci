@@ -34,7 +34,7 @@ Each event is stored first and the terminal changes after it. An event that the 
 - **Wake:** `Runner._resume` stores `session.woke` right before it starts the terminal, not after. When the core refuses it or does not answer, nothing was started and the session stays asleep. The next pass tries the event again.
 - **A wake whose terminal did not start:** `SessionSleeper.waking` finds it in the stored events: the session was opened again, and nothing is stored about its terminal since. The next pass starts it as the same wake, also after a restart, so the words are typed once and get no second resume command.
 - **A terminal that did start, although its start failed or the runner stopped:** it is kept (`found_started`), and `session.resumed` is stored for it.
-- **Context cap:** `session.slept` is stored, then the terminal is stopped, then `session.closed` is stored. When the runner stops in between, `tend_sleep` closes the session. A session marked asleep whose terminal is gone is not taken for a crash any more.
+- **Context cap:** `session.slept` is stored, then the terminal is stopped, then `session.closed` is stored. When the runner stops in between, `tend_sleep` closes the session. A session marked asleep whose terminal is gone is not taken for a crash any more, unless its agent was at work when the terminal went (its last stored status is not at rest, or words were typed after it): then the mark is cancelled and it is recovered as before.
 - **The log:** a refusal is named once, with the job and the terminal.
 
 | The core and the event | Wake: terminals started | Context cap |
@@ -50,7 +50,7 @@ Four things the ticket did not say:
 - A refused cancel of a sleep (`session.woke` when the agent is busy) dropped the mark in the runner although the core still had the session asleep. The mark is now kept, and the session closes once it is at rest.
 - When words wait for a session marked asleep whose terminal is gone already, it is closed and then woken by them, instead of cancelling the sleep.
 
-20 of the 27 new tests (`tests/runner/test_sleep_wake_order.py`) fail on the base; the other 7 guard what must stay. Each of 17 deliberate breaks of the fix is caught. In 3,000 runs with random faults at these events, starts and stops (none during a context rotation, see below), all words were typed exactly once. `roci test` prints the same as on the base for the three built-in packs.
+23 of the 32 new tests (`tests/runner/test_sleep_wake_order.py`) fail on the base; the other 9 guard what must stay. Each of 17 deliberate breaks of the fix is caught. In 3,000 runs with random faults at these events, starts and stops (none during a context rotation, see below), all words were typed exactly once. `roci test` prints the same as on the base for the three built-in packs.
 
 Four existing tests expected the terminal to change before the event is stored, and were changed:
 

@@ -368,7 +368,7 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   queued input. The event is always stored before the terminal changes (`session.slept` before the stop,
   `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in
   between leaves is read from the events: a session marked asleep whose terminal is gone is closed by
-  `tend_sleep()`, not recovered as a crash; one that was opened again with nothing stored about its terminal
+  `tend_sleep()`, not recovered as a crash (unless the agent was at work when it went: `crashed(…)`); one that was opened again with nothing stored about its terminal
   (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). The
   new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the

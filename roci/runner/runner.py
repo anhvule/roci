@@ -2379,7 +2379,7 @@ class Runner:
                 mem.start_since = self.now      # its agent may not have shown itself yet
             if self.sleeping.found_started(job, s, info, worker, waking):
                 return
-        if not info.exists and self.sleeping.asleep(s, job):
+        if not info.exists and self.sleeping.asleep(s, job) and not self.sleeping.crashed(s, job):
             return      # closed for its sleep, not crashed: `tend_sleep` stores that
         prev_status = s.get("status")
         observed, emitted = self._status(job, s, info, worker)

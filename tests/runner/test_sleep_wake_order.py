@@ -157,6 +157,8 @@ class WakeTest(OrderCase):
             self.backend.report(self.name, "idle")
             self.ends(READY)
             self.assertEqual(self.did(), (1, 0))
+            [woke], [resumed] = self.store.events(type=WOKE), self.store.events(type=RESUMED)
+            self.assertEqual(resumed.key, f"{woke.key}:resumed", "the same one from every runner")
 
     def test_a_kept_terminal_is_not_measured_by_the_agent_before_the_sleep(self):
         """That agent was over the context cap; with its id the new terminal would be replaced at once."""
@@ -366,6 +368,19 @@ class ContextCapTest(OrderCase):
         self.assertIn(self.j, line)
         self.assertIn(self.name, line)
 
+    def test_a_refused_mark_is_tried_again_once_a_minute(self):
+        self.waiting()
+        append, tries = self.client.append, []
+
+        def refuse(ev):
+            if ev["type"] != SLEPT:
+                return append(ev)
+            tries.append(self.clock())
+            return {**ev, "body": {**ev["body"], "_rejected": "409 no"}}
+        self.client.append = refuse
+        self.quick(36)                  # three minutes
+        self.assertIn(len(tries), (3, 4))
+
     def test_words_during_a_refusal_are_typed_once(self):
         self.waiting()
         self.fault(SLEPT, "refused")
@@ -449,6 +464,88 @@ class CancelTest(OrderCase):
         self.quick()
         self.assertEqual(self.did(), (0, 1))
         self.assertIsNotNone(self.row()["closed"])
+
+
+    def test_a_terminal_that_dies_in_its_work_is_recovered(self):
+        """The agent got words, or went on by itself, after the mark; then its terminal died before the sleep pass
+        saw that. It did not go to sleep: it is started again, also by a runner that did not see the crash. Once
+        that agent is at rest too it may sleep."""
+        for how, restart, late in self.each(*((h, r, w) for h in ("typed", "typed and seen", "by itself")
+                                              for r in (0, 1) for w in (0, 1))):
+            self.waits()
+            self.slept(self.j, self.row())
+            if how != "by itself":
+                self.queue(self.j, WORDS)
+                self.tick(3)
+                self.assertEqual(self.arrived, [WORDS])
+            if how != "typed":
+                self.backend.set_status(self.name, "working", turn=3)
+                self.tick(3)
+            self.assertEqual(self.store.events(type=WOKE), [], "the sleep pass did not run in between")
+            self.backend.lose(self.name)
+            self.arrived.clear()
+            if late:
+                self.clock.advance(20)      # the sleep pass is due, and comes before the job's own
+            if restart:
+                self.restart()
+            self.tick(3)
+            self.assertEqual(self.did()[0], 1, "on the next pass")
+            self.quick(20)
+            self.assertEqual((self.did()[0], self.arrived), (1, [CMD]), self.logs[-5:])
+
+    def test_the_sleep_pass_leaves_a_crash_to_the_runner(self):
+        """The job's own pass did not get to it, so the sleep pass sees the missing terminal first."""
+        self.waits()
+        self.slept(self.j, self.row())
+        self.queue(self.j, WORDS)
+        self.tick(3)
+        self.backend.lose(self.name)
+        self.runner.sleeping._sleep_at = None       # due
+        self.runner.sleeping.tend_sleep()
+        [woke] = self.store.events(type=WOKE)
+        self.assertIn("at work", woke.body["reason"])
+        self.assertIsNone(self.row()["closed"])
+        self.quick(20)
+        self.assertEqual(self.did(), (1, 0))
+
+    def test_a_terminal_that_dies_at_rest_stays_asleep(self):
+        """Also when words were typed after the mark and the agent was seen at rest again after them."""
+        for words in self.each(False, True):
+            self.waits()
+            self.slept(self.j, self.row())
+            if words:
+                self.queue(self.j, WORDS)
+                self.tick(3)
+                self.backend.set_status(self.name, "done", turn=3)
+                self.tick(3)
+            self.backend.lose(self.name)
+            self.quick(20)
+            self.assertEqual(self.did()[0], 0)
+            self.assertIsNotNone(self.row()["closed"])
+
+    def test_a_refused_close_is_tried_again(self):
+        self.waits()
+        self.slept(self.j, self.row())
+        over = self.fault(CLOSED, "refused")
+        self.quick(20)
+        self.assertEqual((self.did(), self.row()["closed"]), ((0, 1), None))
+        self.assertEqual(len([line for line in self.logs if "409 no" in line]), 1)
+        self.assertEqual([line for line in self.logs if "terminal closed" in line], [])
+        over()
+        self.quick()
+        self.assertIsNotNone(self.row()["closed"])
+        self.queue(self.j, READY)
+        self.ends(READY)
+        self.assertEqual(self.did(), (1, 1))
+
+    def waits(self):
+        self.g, self.j, s = self.started(worker="napper")
+        self.sid, self.name = s["id"], s["terminal_name"]
+        self.backend.set_status(self.name, "done", turn=2)
+        self.record("job.waiting", {"on": "parent"}, job=self.j)
+        self.tick(20)                   # a sleep pass: the next one is 15 s away
+        self.arrived.clear()
+        self.count_from_here()
 
 
 class WakingTest(SleeperCase):

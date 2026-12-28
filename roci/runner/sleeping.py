@@ -70,6 +70,18 @@ class SessionSleeper:
         evs.sort(key=lambda e: int(e.get("seq") or 0))
         return s["id"] in sleep_rules.asleep_ids(evs)
 
+    def crashed(self, s: dict, job: dict) -> bool:
+        """Whether session `s` of an active job, whose terminal is gone, was at work when it went: its last stored
+        status is not at rest, or words were typed into it after that status. Then it did not go to sleep, whatever
+        its mark says. The session of a job that is over is never recovered, so it just closes."""
+        if job.get("state") not in ("running", "waiting"):
+            return False
+        if s.get("status") not in recovery.AT_REST:
+            return True
+        sent = self._newest(job, s["id"], "session.input.sent")
+        status = self._newest(job, s["id"], "session.status")
+        return sent is not None and (status is None or int(sent["seq"]) > int(status["seq"]))
+
     def _log_once(self, sid: str, msg: str) -> None:
         """For what would come back every pass: each distinct line once per sleep of the session."""
         said = self._slept_logged.setdefault(sid, set())
@@ -89,9 +101,10 @@ class SessionSleeper:
         """Carry out the core's `session.slept` marks for terminals on this machine: close one that
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
         `session.woke` when the agent turned busy or words wait for it. One whose terminal is gone already is
-        closed even when words wait: they wake it like any sleeping session. A session that goes wrong (its
-        terminal cannot be read, say) stays as it is until a later pass, and the others go on. Only a core
-        that does not answer (or answers 5xx) ends the pass: the others would wait for it too."""
+        closed even when words wait: they wake it like any sleeping session. When it went while the agent was
+        at work (`crashed`), the mark is cancelled and the runner recovers it like any other crash. A session
+        that goes wrong (its terminal cannot be read, say) stays as it is until a later pass, and the others
+        go on. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
         last = self._sleep_at
         if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
             return
@@ -127,8 +140,10 @@ class SessionSleeper:
                 ref, info = self._locate(backend, s, jid)
                 busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
                 pending = info.exists and bool(self.client.inbox(jid))
-                if busy or pending:
-                    why = "the agent turned busy" if busy else "words wait for it"
+                crashed = not info.exists and self.crashed(s, job)
+                if busy or pending or crashed:
+                    why = "the agent turned busy" if busy else "words wait for it" if pending \
+                        else "its terminal went while the agent was at work"
                     key = f"{sid}:woke:cancel:{e.get('seq')}"
                     woke = self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
                                      job=jid, key=key)
@@ -145,8 +160,10 @@ class SessionSleeper:
                     self._drop_live_row(backend.name, info.name, info.address)
                 n = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
                          if (x.get("body") or {}).get("session") == sid])
-                self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid,
-                          key=f"{sid}:closed:sleep:{n}")
+                key = f"{sid}:closed:sleep:{n}"
+                closed = self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid, key=key)
+                if not self._taken(closed, key, f"{jid}: closing {name} for its sleep"):
+                    continue
                 self._slept_todo.pop(sid, None)
                 self._watching_stop(jid)
                 self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
