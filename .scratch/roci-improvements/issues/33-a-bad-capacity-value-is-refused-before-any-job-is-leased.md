@@ -10,7 +10,7 @@ Rules:
 
 **Blocked by:** live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A test first, failing on main: two jobs ready, a bad capacity for the second one's worker; no `job.leased` is stored
 - [ ] `tests/api/test_leasing.py` passes unchanged
