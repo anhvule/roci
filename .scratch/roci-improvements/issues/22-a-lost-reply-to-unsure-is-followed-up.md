@@ -23,7 +23,7 @@ Rules:
 
 `Runner._settle_open` already picked such words up again, but only those typed into a run job that was still active (`nudged` in their `session.input.sent`). That condition is gone, so words on a done job, and on a job that ended during the typing, get the usual wait and the usual one message.
 
-Three of the 7 new test methods fail on main; the others guard words that arrived, a restart, and words that another process settled. No existing test was changed. All 3 deliberate breaks are caught. Pull request: #PR.
+Three of the 7 new test methods fail on main; the others guard words that arrived, a restart, and words that another process settled. No existing test was changed. All 3 deliberate breaks are caught. Pull request: #26.
 
 Left open:
 
