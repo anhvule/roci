@@ -3,8 +3,9 @@
 - `apply(store, commands, now, registry)` inserts each command whose key is new into
   `commands` and appends its event(s) in the same transaction (table of § 6).
 - `expired_leases(jobs, now)` and `due_timers(timers, now)` are pure functions of `now`.
-- `Core(store, registry).step(now)`: first the rehome pass (owner input stuck on a finished job
-  with a closed or gone session goes on through the goal's talk plan, `engine/talk.py`) and the
+- `Core(store, registry).step(now)`: queued key presses that are old or late (`engine.presses`), then the
+  rehome pass (owner input stuck on a finished job with a closed or gone session goes on through the goal's talk
+  plan, `engine/talk.py`) and the
   final-goal heal pass (clears stale paused/held keys, withdraws open questions and cancels leftover
   active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
@@ -27,6 +28,7 @@ from ..model import (GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOL
                      CancelJob, Command, CreateGoal, Event, MessageGoal, ReframeQuestion, RequestEffect, RetryJob, RouteQuestion,
                      SendInput, SetFact, SetGoalState, SetJobWorker, SetTimer, StartJob, WithdrawQuestion,
                      goal_auto_merge, is_own_space)
+from . import presses
 from . import talk as talk_apply
 from .evaluate import EngineError, evaluate
 
@@ -345,6 +347,22 @@ class Core:
             self.store.kv_set("core:error:unsure", f"{type(e).__name__}: {e}"[:1000])
             return []
 
+    def key_presses(self, now: str, events=None) -> None:
+        """Queued key presses (`engine.presses`): before the rounds the old and the late ones, then for each
+        batch of `events` what the owner is told. Never stops the step."""
+        try:
+            if events is not None:
+                presses.tell(self.store, self.registry, events, now)
+                return
+            presses.withdraw_old(self.store, now)
+            if self.tell_undelivered:       # without a runner no key is ever pressed
+                presses.give_up(self.store, now)
+        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
+            if self.strict:
+                raise
+            _log.exception("following up queued key presses failed")
+            self.store.kv_set("core:error:keys", f"{type(e).__name__}: {e}"[:1000])
+
     def undelivered(self, now: str) -> list:
         """The owner hears of each answer of his that can never be typed (`engine.talk.undelivered`).
         Never stops the step."""
@@ -408,6 +426,7 @@ class Core:
     def step(self, now: str, *, defer_leases: bool = False) -> StepReport:
         rep = StepReport()
         talk_apply.mark_answers(self.store)
+        self.key_presses(now)       # before `rehome`: an old one must not move on as words
         self.rehome(now)
         self._heal_final(now, rep)
         prev_defer = self._defer_leases
@@ -421,6 +440,7 @@ class Core:
                     break
                 rep.events += len(events)
                 self.tell_unsure(events, now)
+                self.key_presses(now, events)
                 per_goal: dict = {}
                 for ev in events:
                     for g in self.store.touched_goals(ev):

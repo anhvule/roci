@@ -25,6 +25,7 @@ from .. import ids, instance, talk as talk_plan
 from ..backends.base import GONE, BackendError, SessionBackend, SessionRef, SessionSpec, ours
 from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_worker_overrides, worker_role_args
 from ..engine.templates import TemplateError
+from ..keypress import CARD_SCREEN, CARD_SCREEN_MAX, old_press, on_card
 from ..model import GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOLDS_LEASE, PICK_VIA, is_own_space
 from ..quota import detect_rate_limit, job_role
 from ..talk import format_answer
@@ -36,12 +37,13 @@ from .context import read_context_tokens
 from .ctx import AdapterCtx
 from .native import NativeAdapter, render_text
 from .scrub import scrub
+from .presses import KeyPresses
 from .session_ids import LOOKUP_S, SessionIds, pick
 from .sleeping import WAKE_LABEL, SessionSleeper
 from .sweep import sweep
 from .talking import QUEUED, SENT, TYPED, UNCONFIRMED, UNSURE, TalkJobs, open_inputs, unsure_inputs
 
-BLOCKED_SCREEN_MAX = 1500
+BLOCKED_SCREEN_MAX = CARD_SCREEN_MAX
 NO_OUTCOME = "the runner stopped or the core did not answer"    # why typed input has no stored outcome
 WAKE_MIN_S = 2.0            # at most one terminal-change tick per this many seconds
 QUIET_EVENT_TYPES = frozenset({"title"})
@@ -263,6 +265,10 @@ class Runner:
             type_input=lambda *a: self._type_input(*a), session_usage=lambda *a: self._session_usage(*a),
             workdir_ok=lambda s: self._workdir_ok(s), do=lambda *a: self._do(*a),
             unsure=lambda job: self._talk_unsure(job), held_back=lambda *a: self._held_back(*a))
+        self.presses = KeyPresses(
+            now=lambda: self.now, client=lambda: self.client, emit=lambda *a, **kw: self.emit(*a, **kw),
+            log=lambda msg: self.log(msg), secrets=lambda: self._secrets(), source=lambda: self.source,
+            wait_s=lambda: self.resume_wait_s)
         self.now = clock()
 
     # --- plumbing ----------------------------------------------------------------
@@ -451,6 +457,7 @@ class Runner:
             self._lease()
         self._heartbeat()
         self._store_outcomes()
+        self._key_presses(self.presses.load)
         for jid in list(self.held):
             try:
                 self.tend(jid)
@@ -464,6 +471,7 @@ class Runner:
             self.log(f"finished-job input: {e}")
         except Exception as e:  # noqa: BLE001
             self.log(f"finished-job input failed: {type(e).__name__}: {e}")
+        self._key_presses(self.presses.settle)
         self._tend_lookups()        # after every session's status of this pass is stored
         try:
             self.sleeping.tend_sleep()
@@ -481,6 +489,14 @@ class Runner:
             self._keep_awake()
         except ClientError as e:
             self.log(f"keep awake: {e}")
+
+    def _key_presses(self, step) -> None:
+        try:
+            step()
+        except ClientError as e:
+            self.log(f"key presses: {e}")
+        except Exception as e:  # noqa: BLE001 — the jobs must go on
+            self.log(f"key presses failed: {type(e).__name__}: {e}")
 
     def _log_once(self, msg: str) -> None:
         """For an error that would come back every tick: each distinct line is logged once."""
@@ -1781,7 +1797,7 @@ class Runner:
             item["order"] = order.get(item["seq"], item["seq"])
             item["only_at"] = only.get(item["seq"])
             item["body"] = bodies.get(item["seq"]) or {}
-            item["key_press"] = bool(item["body"].get("keys"))
+        pending = self._without_old_presses(job, pending, bodies)
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
@@ -1796,6 +1812,22 @@ class Runner:
                 keep.append(i)
             pending = keep
         return pending
+
+    def _without_old_presses(self, job, pending: list, bodies: dict) -> list:
+        """A key press that a core before `session.keys.queued` stored as input is never typed. One the core
+        does not take the withdrawal of is only left out, and looked at again on the next pass."""
+        keep = []
+        for i in pending:
+            if not old_press(bodies.get, i["seq"]):
+                keep.append(i)
+                continue
+            try:
+                self.emit("session.input.withdrawn", {"job": job["id"], "input_seq": i["seq"],
+                                                      "reason": "a key press stored by an older version"},
+                          job=job["id"], key=f"inbox:{i['seq']}:withdrawn")
+            except ClientError as e:
+                self.log(f"{job['id']}: old key press {i['seq']} not withdrawn yet: {e}")
+        return keep
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
         """Type one queued input at most once: `session.input.sent` is stored before the text is
@@ -1818,8 +1850,7 @@ class Runner:
             body = {"job": jid, "input_seq": seq, "turn": info.turn}
             if session and session.get("id"):
                 body["session"] = session["id"]     # typed input counts per session (talk.unused_fresh)
-            if job.get("state") in JOB_ACTIVE and job.get("mode") != TALK and item.get("text") \
-                    and not item.get("key_press"):
+            if job.get("state") in JOB_ACTIVE and job.get("mode") != TALK and item.get("text"):
                 # a lost one is followed up, not only noted; true: a nudge on this turn is not answered yet
                 mem = self.mem.get((jid, int(job.get("attempt") or 1)))
                 body["nudged"] = mem is not None and mem.nudge_turn == info.turn
@@ -1893,11 +1924,9 @@ class Runner:
         """Untyped input of a job that is cancelled, failed or lost, which is followed up like one that may be
         lost instead of being queued again. That is the owner's own words, because nobody would tell him about
         them in the inbox of such a job; a failed or lost talk job is the other way round (`rehome` tells him
-        about everything in it, as his words). His answers are told from the inbox (`undelivered`), and a
-        key press has no words."""
+        about everything in it, as his words). His answers are told from the inbox (`undelivered`)."""
         sender = str(body.get("from") or "")
-        if job.get("state") in JOB_ACTIVE or job.get("state") == "done" or body.get("keys") \
-                or sender.startswith("answer:"):
+        if job.get("state") in JOB_ACTIVE or job.get("state") == "done" or sender.startswith("answer:"):
             return False
         return (sender in (self.owner_actor, TAP_BY)) != (job.get("mode") == TALK and job["state"] != "cancelled")
 
@@ -2302,9 +2331,14 @@ class Runner:
         if info.exists and info.status == "error":
             self._capture_rate_limit(job, s, backend, ref)
 
+        # before the words: a key is for what the terminal shows now
+        if self.presses.tend(job, s, ref, info, backend):
+            return
         dialog_open = self._tend_dialogs(job, s, ref, info, backend, worker)
         self._queue_answers(job, s)
         mem = self.memory(job, s, prev_status)
+        if self.presses.new_dialog(jid):
+            mem.in_block = False        # asked about like a new block
         if job.get("mode") == TALK:
             return self.talking.tend_talk(job, s, ref, info, backend, worker, mem)
         pending = self._pending(job)
@@ -2821,11 +2855,11 @@ class Runner:
             screen = backend.read(ref, 0)
         except BackendError as e:
             screen = f"(screen not readable: {e})"
-        screen = scrub(screen, self._secrets()).strip()[-BLOCKED_SCREEN_MAX:]
+        screen = on_card(scrub(screen, self._secrets()))
         key = f"{jid}:a{att}:blocked:{seq}"
         q = self.emit("question.asked", {
             "text": f"{s.get('title') or s.get('terminal_name')} is blocked and needs you in its "
-                    f"terminal ({s.get('terminal_name')}). Its screen:\n{screen}",
+                    f"terminal ({s.get('terminal_name')}). {CARD_SCREEN}{screen}",
             "tried": "Roci never forces a blocked session.", "tags": ["approval", "blocked"],
             "blocking": True, "allow_text": False,
             "options": [{"id": "done", "label": "I handled it in the terminal"}]},

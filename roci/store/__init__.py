@@ -306,6 +306,14 @@ class Store:
             " AND a.seq > ? AND q.state = 'answered' AND q.job IS NOT NULL"
             " AND NOT EXISTS (SELECT 1 FROM events t WHERE t.key = q.id || ':typed') ORDER BY a.seq"), (after,))
 
+    def unclaimed_keys(self) -> list:
+        """The `session.keys.queued` events that nobody has claimed or given up yet (`roci.keypress`), in order."""
+        with self.read() as c:
+            seqs = [r[0] for r in c.execute(
+                "SELECT q.seq FROM events q WHERE q.type = 'session.keys.queued' AND NOT EXISTS"
+                " (SELECT 1 FROM events t WHERE t.key = 'keys:' || q.seq || ':claim') ORDER BY q.seq").fetchall()]
+        return [e for e in map(self.get_event, seqs) if not e.rejected]
+
     def get_effect(self, ident):
         return self._one("effects", ident)
 

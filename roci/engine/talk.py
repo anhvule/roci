@@ -26,6 +26,7 @@ import logging
 import re
 
 from .. import ids, talk
+from ..keypress import stored_old_press
 from ..model import GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, PICK_VIA, Event, RequestEffect
 
 CUTOVER = "core:rehome:cutover"
@@ -444,6 +445,8 @@ def tell_unsure(store, registry, events, now: str) -> list:
             q = store.get_event(seq)
             if q is None or q.type != "session.input.queued" or q.job != ev.job:
                 continue
+            if stored_old_press(store, seq):
+                continue            # a key press that an older runner typed as text
             sender = (q.body or {}).get("from")
             if isinstance(sender, str) and sender.startswith(_ANSWER):
                 text = _lost_answer(store, gid, sender[len(_ANSWER):], seq, owners)
