@@ -13,9 +13,9 @@ Rules:
 
 **Blocked by:** 31 (same files), live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
-- [ ] Reproduced on main first: transcript reads and log lines over 60 passes with the runner paused
+- [x] Reproduced on main first: transcript reads and log lines over 60 passes with the runner paused
 - [ ] Tests first, failing on main: paused runner, blocked agent, and each ending
 - [ ] No existing test is changed, or each change is listed with its reason
 - [ ] The full test suite still passes
