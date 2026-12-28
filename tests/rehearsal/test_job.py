@@ -210,7 +210,6 @@ class TmuxDeliveryTest(RehearsalCase):
     def typed(self, goal) -> list:
         return [e["body"]["input_seq"] for e in self.home.events("session.input.typed", goal=goal)]
 
-    @unittest.expectedFailure
     def test_words_sent_before_the_answer_do_not_hold_it_back(self):
         # the agent waits for the answer and so reports nothing: the words before it wait for ever
         self.assertIn(self.answer, self.typed(self.asking))

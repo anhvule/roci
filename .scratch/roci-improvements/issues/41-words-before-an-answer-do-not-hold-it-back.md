@@ -19,7 +19,7 @@ Rules:
 
 **Blocked by:** nothing in code; do it after 30 to 36 are slung or beside them, but not beside 32, 36 or 42 (the same code)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A unit test first, failing on main, on the fake backend with `rest_status = False`
 - [ ] The `expectedFailure` mark comes off the rehearsal test, and it passes
