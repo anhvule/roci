@@ -24,7 +24,7 @@ Rules:
 - [x] A failed terminal start after a stored wake is covered: it is tried again and the words are typed once
 - [x] No existing test is changed, or each change is listed with its reason
 - [x] The full test suite still passes
-- [ ] Each home's pack suites pass against the change
+- [x] Each home's pack suites pass against the change
 - [x] Lands as its own branch and pull request
 
 ## Answer
@@ -61,7 +61,7 @@ Four existing tests expected the terminal to change before the event is stored, 
 
 Left open:
 
-- The homes' pack suites were not run here; the overseer runs them. The 6 tests in `tests/e2e` skip, because they need a pack that is not in this repo.
+- The 6 tests in `tests/e2e` skip here, because they need a pack that is not in this repo. The home's pack suites were run against this branch: 9 of 9 pass, with the same output as on main.
 - Tested with the fake backend, not with live agents.
 - A context rotation with words waiting has a similar bug, not fixed here: when its `session.resumed` is not stored, every later pass fails with "name is taken" and the words are never typed. Reproduced on the base; filed as bead ro-7su.
 - A start that fails is tried again on every pass without a limit, as before.
