@@ -1022,7 +1022,10 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
 - Undelivered answers: `engine.talk.undelivered` runs in `Core.step` after the workflow rounds and before the
   keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
-  `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
+  `<Q>:typed` event. Of those it reads only the ones answered since its last pass (`Store.answered_after`) and the
+  ones that still waited then: kv `core:settled:answers` keeps both (`_unqueued`), so a settled answer costs a step
+  nothing. `presses.give_up` does the same for key presses with kv `core:settled:keys`. `Store.rebuild` drops both
+  keys, and the next step looks at everything once. `_never_typed` says why one can never be typed: its job failed, was
   lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
   not asleep; or a retry started a new session after the question, whether the answer was queued before it
   or not (`_of_earlier_attempt`; the runner types neither: `_stale_question`, `_without_stale_answers`). A queued

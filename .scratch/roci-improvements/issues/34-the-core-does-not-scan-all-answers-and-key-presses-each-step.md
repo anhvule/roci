@@ -15,10 +15,40 @@ Left for later, not in this ticket: the runner's start-up reads of every input a
 
 **Blocked by:** 30 (same files), live-testing 02
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Measured on main first: rows read per step with 1,000 settled answers and 1,000 settled key presses
-- [ ] A test that fails on main: the rows each pass looks at stay flat while settled ones are added
-- [ ] The tests of tickets 16, 17 and 20 pass unchanged
-- [ ] The full test suite still passes; `roci test` and `roci replay` print the same
+- [x] Measured on main first: rows read per step with 1,000 settled answers and 1,000 settled key presses
+- [x] A test that fails on main: the rows each pass looks at stay flat while settled ones are added
+- [x] The tests of tickets 16, 17 and 20 pass unchanged
+- [x] The full test suite still passes; `roci test` and `roci replay` print the same
 - [ ] Lands as its own branch and pull request
+
+## Answer
+
+A step no longer reads the answers and key presses that are settled. Each of the two passes keeps a mark of how far it has looked, and reads only the events after it. The filter is not in SQL: a `NOT EXISTS` on the `:typed` key still walks every row.
+
+- **Answers:** kv `core:settled:answers` holds the newest `question.answered` or `you.tapped` event that was looked at, and the questions whose answer still waited then (`talk._unqueued`, `Store.answered_after`). The waiting ones are looked at on each step until they are typed or told. All others are settled for good, because an answer never changes. It also holds the owner's actor name: another name in the config makes other answers his, so then all are looked at once more.
+- **Key presses:** kv `core:settled:keys` holds the event up to which every press is claimed or given up. A press that still waits holds the mark back, for 60 s at most.
+- **Typed answers:** each leaves a sent row in `inbox`, and a step read that whole table five times. The new partial index `inbox_unsent` ends that. It is one line in the DDL, and an older core works with it.
+- **After an error:** the mark moves only at the end of a pass, so a pass that fails is done again.
+- **An older database:** it has no marks, so the first step looks at everything once. `Store.rebuild` drops them for the same reason.
+
+Measured with 1,000 settled answers and 1,000 settled presses; an instruction is one step of SQLite's own program, so it also counts rows that are skipped:
+
+| | main | now | now, with none |
+| --- | --- | --- | --- |
+| answers pass: rows read / queries / instructions | 2,000 / 1,003 / 72,038 | 0 / 5 / 83 | 0 / 5 / 83 |
+| key press pass: instructions | 16,010 | 27 | 24 |
+| whole step: instructions | 88,370 | 464 | 445 |
+| whole step with 1,000 typed answers instead: instructions | 39,370 | 445 | 445 |
+
+`tests/engine/test_settled_reads.py` has 13 tests. 5 fail on main (the cost of each pass and of a whole step); the others guard what must stay. No existing test was changed. All of 13 deliberate breaks of the fix are caught. 400 random histories (answers, taps, presses, ends, retries, sleeps, core restarts, rebuilds, another owner actor) gave the same events, messages and inbox on main and here. The whole suite passes in parts under `tests.leakcheck` (2,382 tests: 6 skipped in `tests/e2e`, 2 expected failures in `tests/rehearsal`). `roci test` prints the same as on main for the three built-in packs, and so does `roci replay` for a goal with an answer and a key press.
+
+No new event kind or field. `Store.unqueued_answers` is gone and `Store.unclaimed_keys` takes a start and returns a pair; nothing else in this repo used them.
+
+Left open:
+
+- The homes' pack suites, CI and the pull request. A home's pack that calls one of those two `Store` methods would have to change; none is known.
+- While an answer of his waits in the inbox, each step still reads the `question.asked` events of that one goal (`_typed_for_him`). It ends when the answer is typed or withdrawn.
+- An answer whose pass raises on every step still stops the ones after it, as before.
+- The two reads the ticket leaves for later: the runner's start-up, and the token records.

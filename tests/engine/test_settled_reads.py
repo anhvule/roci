@@ -23,7 +23,9 @@ class SettledTest(Base):
     def new_job(self):
         gid = self.goal(ticket="APP-1")
         [jid] = [j["id"] for j in self.store.list_jobs(goal=gid)]
-        return gid, jid, self.start(jid, "working")
+        session = self.start(jid, "working")
+        self.assertTrue(self.store.renew_lease(jid, "r1", "2027-01-01T00:00:00Z"))     # no step here loses it
+        return gid, jid, session
 
     def ask(self, job, text="Which API?", **kw):
         return self.ev("question.asked", {"text": text, "options": [{"id": "B", "label": "v2"}], **kw.pop("body", {})},
@@ -53,7 +55,9 @@ class SettledTest(Base):
             self.answer(self.ask(job, source="core"))
             self.answer(self.ask(job), by="agent:manager", source="PRD.md")
             q = self.answer(self.ask(job))
-            self.ev("session.input.queued", {"job": job, "text": "v2", "from": f"answer:{q}"}, job=job, key=f"{q}:typed")
+            seq = self.ev("session.input.queued", {"job": job, "text": "v2", "from": f"answer:{q}"}, job=job,
+                          key=f"{q}:typed").seq
+            self.ev("session.input.sent", {"job": job, "input_seq": seq, "turn": 0}, job=job)
         self.end(job)
 
     def settled_presses(self, n):
@@ -76,9 +80,7 @@ class SettledTest(Base):
         return n[0]
 
     def answers_pass(self):
-        # the inbox has its own read: an unsent answer there is not settled
-        with mock.patch.object(self.store, "inbox", lambda **kw: []):
-            return talk_apply.undelivered(self.store, self.reg, self.now, self.store.last_seq())
+        return talk_apply.undelivered(self.store, self.reg, self.now, self.store.last_seq())
 
     def flat(self, add, fn):
         got = []
@@ -93,8 +95,11 @@ class SettledTest(Base):
         self.flat(self.settled_answers, self.answers_pass)
 
     def test_settled_answers_cost_nothing_while_one_waits(self):
-        self.answer(self.ask(self.job))
+        self.answer(self.ask(self.job, "Mine?"))
         self.flat(self.settled_answers, self.answers_pass)
+        self.end(self.job)
+        self.step()
+        self.assertEqual(len(self.told("Mine?")), 1, "it still waited")
 
     def test_settled_answers_of_the_same_job_cost_nothing_while_one_waits(self):
         self.answer(self.ask(self.job))
@@ -106,6 +111,12 @@ class SettledTest(Base):
 
     def test_settled_presses_cost_nothing(self):
         self.flat(self.settled_presses, lambda: presses.give_up(self.store, self.now))
+
+    def test_a_whole_step_does_not_grow_with_them(self):
+        def add(n):
+            self.settled_answers(n)
+            self.settled_presses(n)
+        self.flat(add, self.step)
 
     def test_a_step_with_nothing_new_writes_nothing(self):
         self.settled_answers(2)
@@ -139,6 +150,16 @@ class SettledTest(Base):
         for _ in range(2):
             self.step()
         self.assertEqual((len(self.told("Old?")), len(self.told("Tapped?"))), (1, 1))
+
+    def test_another_owner_actor_in_the_config(self):
+        """Which answers are his is asked again: it was settled for the actor before."""
+        self.answer(self.ask(self.job, "Kim's?"), by="kim")
+        self.step()
+        self.store.owner_actor = "kim"
+        self.end(self.job)
+        for _ in range(2):
+            self.step()
+        self.assertEqual(len(self.told("Kim's?")), 1)
 
     def test_several_are_told_in_the_order_they_were_asked(self):
         first, second = self.ask(self.job, "First?"), self.ask(self.job, "Second?")
