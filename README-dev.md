@@ -722,7 +722,9 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   one thread, for tests. kv: `agents:said` (cursor; a first start begins at the newest event),
   `agents:fd:<seq>` (a queued front door turn, picked up again after a restart; written in the
   same transaction that moves `agents:said` past its message, so a restart never runs a
-  second turn for one message), `agents:confirm:<Q>` (what a target check or proposal does on its tap), `agents:turns` (the
+  second turn for one message; removed when the turn is done, and a turn taken from the router's
+  queue runs only while it is still there, so the queue and kv together give one turn),
+  `agents:confirm:<Q>` (what a target check or proposal does on its tap), `agents:turns` (the
   times of the last hour's turns).
 - `turn.TurnRunner.run(agent, system, prompt, schema, ref=…)` — one `claude -p` call through
   `HeadlessBackend.run` (prompt on stdin, `--model`, `--effort`, `--max-turns`, `--max-budget-usd`,

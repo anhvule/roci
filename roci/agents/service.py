@@ -8,7 +8,9 @@
 - the turn thread: one agent turn at a time, front door turns first (queued by the router, kept
   in kv `agents:fd:<seq>` until done so a restart picks them up), then every `pending`
   `AgentTurn` command (manager, triage, brief). A turn that hits the hourly limit leaves its
-  command `pending`; others are marked `done`, `failed` or `skipped`.
+  command `pending`; others are marked `done`, `failed` or `skipped`. A front door turn reaches
+  its thread from the router's queue and from kv; one taken from the queue runs only while its
+  key is still in kv, so one message gives one turn.
 
 `run_once(now)` does all of it in the calling thread, for tests. The cursor of handled
 `you.said` events is kv `agents:said`; a first start begins at the newest event. A message bound
@@ -622,7 +624,11 @@ class AgentService:
                 seq, replied = None, None
             try:
                 if seq is not None:
-                    if self._retry_due(f"said:{seq}", self.clock()):
+                    # A turn can reach this thread twice: from the queue and from the store (a
+                    # read that timed out before the router's put, a start that queues it again).
+                    # It is still to do only while its key is stored; a done turn removed it.
+                    if (self.store.kv_get(FD_KV + str(seq)) is not None
+                            and self._retry_due(f"said:{seq}", self.clock())):
                         self.frontdoor_turn(seq, replied)
                     continue
                 for dseq, dreplied in self.pending_frontdoor():

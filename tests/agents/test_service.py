@@ -22,7 +22,7 @@ def wait_for(cond, timeout=5.0):
 
 
 def done_with_the_queue(test, svc):
-    """Wait until the turn thread took every queued turn, then stop the threads. A turn it had
+    """Wait until the front-door thread took every queued turn, then stop the threads. A turn it had
     begun ends first, so the counts after this are final."""
     test.assertTrue(wait_for(svc._fd.empty))
     threads = list(svc._threads)
@@ -92,8 +92,8 @@ class ThreadTest(unittest.TestCase):
         self.assertEqual(len(w.turns_of("frontdoor")), 1)
 
     def test_a_put_that_lands_after_the_loop_read_the_store_starts_no_second_turn(self):
-        # The router stores the queued turn, then puts it on the queue. In between, the turn
-        # thread's queue read times out and it finds the turn in the store.
+        # The router stores the queued turn, then puts it on the queue. In between, the
+        # front-door thread's queue read times out and it finds the turn in the store.
         w = World(self)
         w.claude.add({"actions": [{"type": "reply", "text": "hi"}]})
         svc = AgentService(w.store, w.reg, w.config, turns=w.turns, clock=w.clock, interval_s=0.02)
