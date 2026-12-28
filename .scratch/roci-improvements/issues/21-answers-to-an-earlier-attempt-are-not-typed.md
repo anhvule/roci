@@ -31,7 +31,7 @@ An answer is dropped when its question is older than the job's current session, 
 - **Core:** `_never_typed` asks `_of_earlier_attempt` for queued answers too, on an active job and on one that is done after the retry. `undelivered` withdraws the stale answers that are not his.
 - **Runner:** `_pending` leaves such answers out (`_without_stale_answers`), so it does not type one before the core has withdrawn it, and words behind it go on.
 
-Seven of the 8 new cases fail on main. One existing test, `test_a_retry_before_the_core_step_types_it_as_before`, expected the old rule and was replaced. Six of 8 deliberate breaks are caught; the other two remove the check for a first attempt, which was there before. Pull request: #PR.
+Seven of the 8 new cases fail on main. One existing test, `test_a_retry_before_the_core_step_types_it_as_before`, expected the old rule and was replaced. Six of 8 deliberate breaks are caught; the other two remove the check for a first attempt, which was there before. Pull request: #25.
 
 Left open:
 
