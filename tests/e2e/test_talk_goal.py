@@ -5,17 +5,15 @@ typed only once the agent is at rest; the talk job then ends `done` and its sess
 kept shell with his words waiting is closed, the core rehomes them to a new talk job, and they are
 delivered there. The goal's workflow step never moves."""
 
-import os
 import unittest
 
 from roci.model import Event
 
-from ._world import DEV_PACK, World
+from ._world import World
 
 PR = "https://github.com/example-org/app/pull/7"
 
 
-@unittest.skipUnless(os.path.isdir(DEV_PACK), "the dev pack is not next to this core")
 class TalkGoalE2E(unittest.TestCase):
     def setUp(self):
         self.w = World(self)

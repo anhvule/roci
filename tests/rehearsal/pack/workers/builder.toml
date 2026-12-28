@@ -1,0 +1,14 @@
+# The build worker of the `ticket` workflow, for tests/e2e. The test plays its session on the fake
+# backend; no program is started. An agent whose sessions resume by id, so a lost terminal and a
+# talk job come back with `--resume`.
+name = "builder"
+title = "Builder"
+role = "Stands in for a build worker in the end-to-end tests."
+icon = "BLD"
+backend = "fake"
+agents = ["claude"]
+cap = 1
+live = false
+kickoff = "Build {ticket}: nothing real."
+resume = "Go on with {ticket}."
+cleanup = "Clean up {ticket}."
