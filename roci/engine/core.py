@@ -387,6 +387,7 @@ class Core:
 
     def step(self, now: str, *, defer_leases: bool = False) -> StepReport:
         rep = StepReport()
+        talk_apply.mark_answers(self.store)
         self.rehome(now)
         self._heal_final(now, rep)
         prev_defer = self._defer_leases

@@ -6,6 +6,7 @@ sign. Typing stored by an older runner (no `nudged` in its `session.input.sent`)
 import unittest
 
 from roci.backends.base import BackendError
+from roci.engine.talk import mark_answers
 from roci.runner.talking import open_inputs, unsure_inputs
 
 from .test_done_unsure import UNCONFIRMED, UNSURE
@@ -343,12 +344,18 @@ class NotToldTest(RunCase):
         self.settled(j, noted=[WORDS])
         self.assertEqual(self.seqs(UNSURE), [])
 
-    def test_workflow_input_and_an_answer_are_stored_but_not_told(self):
+    def test_workflow_input_and_an_answer_he_did_not_give_are_stored_but_not_told(self):
         for sender in ("roci", "answer:Q-1", "agent:manager"):
             with self.subTest(sender=sender):
                 self.setUp()
+                mark_answers(self.store)
                 self.fails = {WORDS: "lost"}
                 j = self.fresh()
+                if sender == "answer:Q-1":      # a question of another job: only the queued input below is typed
+                    q = self.record("question.asked", {"text": "Which API?"}, job=self.job(self.goal())).question
+                    self.record("question.answered", {"answer": "v2", "by": "agent:manager", "source": "PRD.md"},
+                                question=q)
+                    self.assertEqual(self.store.get_question("Q-1")["state"], "answered")
                 self.queue(j, sender=sender)
                 self.tick(2)
                 self.wait()
