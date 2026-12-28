@@ -365,7 +365,12 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   wrong (its terminal cannot be read, say) is left as it is and tried again on a later pass, and the others
   go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. `tend()` calls
   `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
-  queued input. The new terminal is still started by the runner's `_resume`. Queued words are never its first
+  queued input. The event is always stored before the terminal changes (`session.slept` before the stop,
+  `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in
+  between leaves is read from the events: a session marked asleep whose terminal is gone is closed by
+  `tend_sleep()`, not recovered as a crash; one that was opened again with nothing stored about its terminal
+  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). The
+  new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
   resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
   terminal a wake starts has the label `roci.wake`. A wake with neither came from an older runner, which gave

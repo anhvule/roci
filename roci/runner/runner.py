@@ -2367,6 +2367,17 @@ class Runner:
             if self.sleeping.asleep(s, job):
                 return self.sleeping.tend_asleep(job, s, backend, worker)
         ref, info = self._locate(backend, s, jid)
+        waking = self.sleeping.waking(job, s)
+        if waking:
+            if not self.sleeping.woken_terminal(s, info):
+                return self.sleeping.tend_asleep(job, s, backend, worker, waking)
+            mem = self.memory(job, s)
+            if not mem.resume_pending:
+                mem.start_since = self.now      # its agent may not have shown itself yet
+            if self.sleeping.found_started(job, s, info, worker, waking):
+                return
+        if not info.exists and self.sleeping.asleep(s, job):
+            return      # closed for its sleep, not crashed: `tend_sleep` stores that
         prev_status = s.get("status")
         observed, emitted = self._status(job, s, info, worker)
         if emitted:
@@ -2982,6 +2993,9 @@ class Runner:
             text = first    # a sleeping session woken by queued words (`sleeping.py`)
         if talk:
             text = ""       # a talk session never gets a harness command; his words follow at rest
+        woken = before_emit() if callable(before_emit) else None
+        if before_emit is not None and not woken:
+            return False    # nothing is started for a wake the core does not take
         n = mem.resumes + 1
         body = {"session": s["id"], "how": how, "agent_session": agent_session, "status": "starting"}
         if resume_reason:
@@ -3020,13 +3034,6 @@ class Runner:
             m.resume_failed = True
             self.mem[(jid, att)] = m
             return False
-        if callable(before_emit) and not before_emit():
-            if started_ref is not None:
-                try:
-                    backend.stop(started_ref)
-                except BackendError as e:
-                    self.log(f"{jid}: rollback stop after rejected wake failed: {e}")
-            return False
         if started_ref is not None:
             tab_text = naming.ticket_tab_text(job, worker.name)
             if tab_text:
@@ -3046,6 +3053,8 @@ class Runner:
                             if (x.get("body") or {}).get("session") == s["id"]
                             and (x.get("body") or {}).get("reason") == resume_reason])
             key = f"{s['id']}:rotate:{att}:{prev_rot + 1}"
+        elif woken:
+            key = f"{woken}:resumed"    # its own for each wake: `n` starts again with the runner
         else:
             key = f"{s['id']}:resume:{att}:{n}"
         self.emit("session.resumed", body, job=jid, key=key)

@@ -4,10 +4,11 @@ again, and words are typed once. `did` counts what the runner did to terminals."
 
 import unittest
 
-from roci.backends.base import BackendError
+from roci.backends.base import BackendError, SessionSpec
 from roci.runner.client import ClientError
 
 from .test_sleep_runner import WORDS
+from .test_sleeping import SID, SleeperCase
 from .test_typing_outcome import Stopped
 from .test_wake_words import CMD, READY, WakeCase
 
@@ -156,6 +157,99 @@ class WakeTest(OrderCase):
             self.backend.report(self.name, "idle")
             self.ends(READY)
             self.assertEqual(self.did(), (1, 0))
+
+    def test_a_kept_terminal_is_not_measured_by_the_agent_before_the_sleep(self):
+        """That agent was over the context cap; with its id the new terminal would be replaced at once."""
+        for how in self.each("no answer", "timeout", "stop"):
+            self.asleep(READY)
+            old = self.row()["agent_session"]
+            self.registry.worker("napper").raw["sleep"]["max_context_tokens"] = 100
+
+            def read(host, agent, cwd, old=old):
+                return 500 if agent == old else 1
+            self.runner.context_reader = read
+            start = self.backend.start
+
+            def fail(spec, start=start, how=how):
+                self.backend.start = start
+                start(spec)
+                raise Stopped if how == "stop" else BackendError("hc run timed out", "timeout")
+            if how == "no answer":
+                self.fault(RESUMED, "down", 1)
+            else:
+                self.backend.start = fail
+            try:
+                self.tick(2)
+            except Stopped:
+                self.restart()
+                self.runner.context_reader = read
+            self.passes()
+            self.assertEqual((self.did(), self.arrived), ((1, 0), [READY]), self.logs[-5:])
+            row = self.row()
+            self.assertEqual((row["agent_session"], row["terminal_address"]),
+                             (None, self.backend.find(self.name).address))
+
+    def test_a_kept_terminal_whose_resume_the_core_refuses_still_gets_the_words(self):
+        self.asleep(READY)
+        self.fault(RESUMED, "refused")
+        self.ends(READY)
+        self.assertEqual(self.did(), (1, 0))
+
+    def test_each_wake_stores_its_own_agent(self):
+        """Also after a restart, when the runner counts its resumes from the start again."""
+        self.asleep(READY)
+        self.passes()
+        first = self.row()["agent_session"]
+        self.slept(self.j, self.row())
+        self.passes(2)
+        self.assertIsNotNone(self.row()["closed"])
+        self.restart()
+        self.queue(self.j, WORDS)
+        self.ends(READY, CMD, WORDS)
+        self.assertEqual((self.did(), len(self.store.events(type=RESUMED))), ((2, 1), 2))
+        self.assertNotEqual(self.row()["agent_session"], first)
+        self.assertIn(self.row()["agent_session"], self.backend.find(self.name).argv)
+
+    def test_a_kept_terminal_with_the_address_of_the_closed_one(self):
+        """A backend may give an address again: the label tells that a wake started it."""
+        self.asleep(READY)
+        self.stop_when(RESUMED)
+        with self.assertRaises(Stopped):
+            self.tick(2)
+        self.backend.move(self.name, self.row()["terminal_address"])
+        self.restart()
+        self.ends(READY)
+        self.assertEqual(self.did(), (1, 0))
+
+    def test_a_terminal_from_before_the_sleep_is_replaced(self):
+        """It was never closed, and the runner stops before it starts the new one."""
+        self.asleep(READY)
+        s = self.row()
+        self.backend.start(SessionSpec(name=self.name, cwd="/", argv=["old"], first_message="",
+                                       labels=dict(s["labels"])))
+        self.backend.move(self.name, s["terminal_address"])
+        self.count_from_here()
+        self.stop_after(WOKE)
+        with self.assertRaises(Stopped):
+            self.tick(2)
+        self.restart()
+        self.ends(READY)
+        self.assertEqual(self.did(), (1, 1))
+        self.assertNotEqual(self.backend.find(self.name).argv, ["old"])
+
+    def test_the_runner_stops_in_a_later_wake(self):
+        """The `session.resumed` of the wake before is not taken for this one's."""
+        self.asleep(READY)
+        self.passes()
+        self.slept(self.j, self.row())
+        self.passes(2)
+        self.queue(self.j, READY + " Again.")
+        self.stop_after(WOKE)
+        with self.assertRaises(Stopped):
+            self.tick(2)
+        self.restart()
+        self.ends(READY, READY + " Again.")
+        self.assertEqual(self.did(), (2, 1))
 
     def test_words_withdrawn_before_the_terminal_started(self):
         self.asleep(READY)
@@ -355,6 +449,26 @@ class CancelTest(OrderCase):
         self.quick()
         self.assertEqual(self.did(), (0, 1))
         self.assertIsNotNone(self.row()["closed"])
+
+
+class WakingTest(SleeperCase):
+    def test_only_a_reopened_session_with_no_sign_of_its_terminal_is_waking(self):
+        def waking(status="starting", closed=None):
+            return self.sleeper.waking(self.client.job, dict(self.client.session, status=status, closed=closed))
+
+        self.assertIsNone(waking(), "it never slept")
+        self.slept()
+        self.client.add(WOKE, {"session": SID})
+        self.assertIsNone(waking(), "a sleep that was cancelled")
+        self.client.add(WOKE, {"session": SID, "reopen": True, "_rejected": "no"})
+        self.assertIsNone(waking(), "the core did not take it")
+        woke = self.client.add(WOKE, {"session": SID, "reopen": True})
+        self.assertIs(waking(), woke)
+        self.assertIsNone(waking(closed="2026-11-22T10:00:00Z"))
+        for status in ("working", "done", "gone"):
+            self.assertIsNone(waking(status), "its terminal was seen: a crash since is a crash")
+        self.client.add(RESUMED, {"session": SID})
+        self.assertIsNone(waking())
 
 
 if __name__ == "__main__":
