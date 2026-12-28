@@ -27,6 +27,7 @@ BIND_HOST = "127.0.0.1"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost")
 KEEPALIVE_S = 15.0
 POLL_S = 0.5
+STOP_POLL_S = 0.2       # how often the serving thread looks for a stop
 
 
 class _Server(ThreadingHTTPServer):
@@ -177,7 +178,7 @@ class ApiServer:
                  port: int = 7624, machine: str = "local", clock=ids.utc_now, on_append=None,
                  board=None, lease_s: int | None = None, owner_actor: str | None = None,
                  owner_name: str | None = None, machines=None, state_dir: str | None = None,
-                 config=None, quota_probe=None):
+                 config=None, quota_probe=None, stop_poll_s: float = STOP_POLL_S):
         if host not in LOOPBACK_NAMES:
             raise ValueError(f"the API binds to {BIND_HOST} only (got {host!r}); publish it with "
                              "tailscale serve")
@@ -191,6 +192,7 @@ class ApiServer:
         self.api = Api(store, registry, results_dir=results_dir, base_url=self.url, machine=machine,
                        clock=clock, on_append=on_append, board=board, **kw)
         self.httpd.api = self.api
+        self.stop_poll_s = stop_poll_s      # `stop()` waits up to this long; the tests pass a short one
         self._thread: threading.Thread | None = None
 
     @property
@@ -199,7 +201,7 @@ class ApiServer:
 
     def start(self) -> "ApiServer":
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="roci-api",
-                                        kwargs={"poll_interval": 0.2}, daemon=True)
+                                        kwargs={"poll_interval": self.stop_poll_s}, daemon=True)
         self._thread.start()
         return self
 

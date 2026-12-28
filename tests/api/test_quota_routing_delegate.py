@@ -27,6 +27,8 @@ from roci.runner.hosts import parse_claude_auth, parse_codex_rate_limits, read_c
 from roci.runner.runner import Runner
 from roci.store import Store
 
+from ._util import STOP_POLL_S
+
 
 class FakeClock:
     def __init__(self, ts="2026-11-23T12:00:00Z"):
@@ -243,7 +245,8 @@ class QuotaAutoRouterAndDelegationTests(unittest.TestCase):
         self.cfg = parse_config(POLICY_TOML.format(state_dir=self.tmp))
         self.srv = ApiServer(self.store, self.reg, results_dir=os.path.join(self.tmp, "results"),
                              state_dir=self.tmp, port=0, machine="host-a", clock=self.clock,
-                             machines=["host-a", "host-b"], config=self.cfg).start()
+                             machines=["host-a", "host-b"], config=self.cfg,
+                             stop_poll_s=STOP_POLL_S).start()
         self.c = Client(self.srv.url)
         self._advertise_hosts()
 
