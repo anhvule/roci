@@ -418,7 +418,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - tmux delivery rule (a backend with `rest_status = False`): queued input is typed while the
   pane's program runs, when it is the answer to the job's question (`from: answer:<Q>`), or once
   the worker reported through the CLI (`job.progress | question.asked | job.handoff`, actor
-  `worker:…`) after the item was queued and after the last typed input. Events from the adapter's
+  `worker:…`) after the item was queued and after the last typed input. In an active run job an answer
+  goes before items that still wait for such a report (`Runner._next_input`): an agent that waits for
+  the answer reports nothing. They follow it in their order, each after a new report. Events from the adapter's
   `observe()` carry source `runner:<machine>:observe` and never count (a CLI report through the
   API has source `runner:<machine>`, so the runner's plain source cannot tell them apart).
 - `runner/scrub.py` — `scrub(text, known)` masks known secrets (the held job tokens) and
