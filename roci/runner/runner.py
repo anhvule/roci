@@ -212,6 +212,7 @@ class Runner:
         self._open_seeded = False
         self._untyped: dict = {}            # input seq -> [job, goal, body to queue again, since]: `sent` was not
         #                                     answered, so this runner never typed it
+        self._unwoken: dict = {}            # job whose wake did not start -> [(attempt, since it is over), its words to tell]
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
@@ -1980,6 +1981,37 @@ class Runner:
                 continue
             del self._untyped[seq]
 
+    def _tell_unwoken(self) -> None:
+        """The owner's own words to a job that is cancelled, failed or lost while its session could not be
+        woken for them. They were never typed: unless the job is retried within the start grace they are
+        withdrawn, so a later retry does not type them, and the core tells him (`session.input.unconfirmed`)."""
+        for jid, item in sorted(self._unwoken.items()):
+            try:
+                if item[1] is None:
+                    job = self.client.get_job(jid)
+                    if job is None or job.get("state") == "done":
+                        del self._unwoken[jid]
+                        continue
+                    if job.get("state") in JOB_ACTIVE:
+                        continue
+                    if item[0] is None or item[0][0] != job.get("attempt"):
+                        item[0] = (job.get("attempt"), self.now)    # a retry that ended too waits again
+                    if ids.seconds_between(self.now, item[0][1]) < self.resume_wait_s:
+                        continue
+                    item[1] = [i["seq"] for i in self.client.inbox(jid)
+                               if self._told_when_over(job, {"from": i.get("sender")})]
+                for seq in item[1]:
+                    ev = self.emit("session.input.withdrawn", {
+                        "job": jid, "input_seq": seq, "reason": "not delivered: its session could not be woken"},
+                        job=jid, key=f"inbox:{seq}:withdrawn")
+                    if not (ev.get("body") or {}).get("_rejected"):
+                        self.emit(UNCONFIRMED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:unconfirmed")
+            except Exception as e:  # noqa: BLE001 — kept, and the rest of the pass goes on
+                self.log(f"{jid}: that its words were not typed is not stored, again next tick: "
+                         f"{type(e).__name__}: {e}")
+                continue
+            del self._unwoken[jid]
+
     def _told_when_over(self, job, body: dict) -> bool:
         """Untyped input of a job that is cancelled, failed or lost, which is followed up like one that may be
         lost instead of being queued again. That is the owner's own words, because nobody would tell him about
@@ -2020,6 +2052,7 @@ class Runner:
         """Before anything is typed in a pass: queue untyped input again, store the outcomes the core did not
         take, and after a restart find this machine's inputs that have none, or that are unsure and not settled."""
         self._queue_untyped()
+        self._tell_unwoken()
         try:
             for seq, (type_, body, kw) in sorted(self._outbox.items()):
                 self.emit(type_, body, **kw)
@@ -2412,9 +2445,15 @@ class Runner:
                 return self.sleeping.tend_asleep(job, s, backend, worker)
         ref, info = self._locate(backend, s, jid)
         waking = self.sleeping.waking(job, s)
-        if waking:
-            if not self.sleeping.woken_terminal(s, info):
+        spent = False
+        if not waking:
+            self._unwoken.pop(jid, None)
+        if waking and not self.sleeping.woken_terminal(s, info):
+            spent = self.sleeping.gave_up(waking, self.max_resumes) and bool(self._pending(job))
+            if not spent:
                 return self.sleeping.tend_asleep(job, s, backend, worker, waking)
+            info = GONE         # what runs there, if anything, is from before the sleep
+        elif waking:
             mem = self.memory(job, s)
             if not mem.resume_pending:
                 mem.start_since = self.now      # its agent may not have shown itself yet
@@ -2425,7 +2464,8 @@ class Runner:
         if not info.exists and self.sleeping.asleep(s, job) and not self.sleeping.crashed(s, job):
             return      # closed for its sleep, not crashed: `tend_sleep` stores that
         prev_status = s.get("status")
-        observed, emitted = self._status(job, s, info, worker)
+        # not stored for a wake that did not start: after a restart it is still that wake, not a crash
+        observed, emitted = (False, False) if spent else self._status(job, s, info, worker)
         if emitted:
             job = self.client.get_job(jid) or job
             if job["state"] not in ("running", "waiting"):
@@ -3194,7 +3234,12 @@ class Runner:
                 body.update(terminal_name=new.terminal_name, terminal_address=new.terminal_address)
                 next_mem = recovery.after_resume(mem, new_terminal=True, fresh=how == "fresh", now=self.now)
         except BackendError as e:
-            self.log(f"{jid}: resume ({how}) failed: {e}")
+            if woken and not talk:
+                # the clock, not this pass's time: a start that times out can take longer than the wait
+                self.sleeping.start_failed(woken, f"{jid}: the terminal {s.get('terminal_name')}", e, self.clock())
+                self._unwoken.setdefault(jid, [None, None])
+            else:
+                self.log(f"{jid}: resume ({how}) failed: {e}")
             if talk:
                 if self.talking.talk_retry(job, "resume", e):
                     return False

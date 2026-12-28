@@ -165,6 +165,17 @@ class LimitTest(LimitCase):
         self.quick(20)
         self.assertEqual((len(self.tries), self.arrived, len(self.asked())), (4, [], 1))
 
+    def test_the_words_are_withdrawn_before_the_manager_is_asked(self):
+        """The job only waits then, and needs no terminal."""
+        self.asleep(READY)
+        self.down()
+        for _ in range(80):
+            if len(self.tries) < 4:
+                self.quick(1)
+        self.record(WITHDRAWN, {"job": self.j, "input_seq": self.queued[0], "reason": "x"}, job=self.j)
+        self.quick(20)
+        self.assertEqual((len(self.tries), self.asked()), (4, []))
+
     def test_a_terminal_from_before_the_sleep_that_does_not_stop_gets_no_words(self):
         """Also after the limit: its agent is not the one the words woke."""
         self.asleep(READY)
@@ -199,6 +210,13 @@ class LostTest(LimitCase):
         self.assertEqual(self.told(), [])
         self.record(how, {"reason": "lease"}, job=self.j)
 
+    def retry(self):
+        """A new attempt, with its own terminal."""
+        self.record("job.retry", {}, job=self.j)
+        self.tick(5)
+        self.name = self.store.session_for_job(self.j)["terminal_name"]
+        self.quick(40)
+
     def test_the_owner_is_told_once(self):
         for how, passes in self.each(("job.lost", 80), ("job.lost", 3), ("job.cancelled", 80)):
             self.ended(how, passes)
@@ -216,33 +234,49 @@ class LostTest(LimitCase):
         self.ended()
         self.quick(20)
         self.over()
-        self.record("job.retry", {}, job=self.j)
-        self.quick(40)
+        self.retry()
         self.assertEqual((self.told(), self.arrived.count(WORDS)), ([WORDS], 0))
 
     def test_a_retry_at_once_types_them(self):
         self.ended()
         self.quick(3)
         self.over()
-        self.record("job.retry", {}, job=self.j)
-        self.quick(40)
+        self.retry()
         self.assertEqual((self.told(), self.arrived.count(WORDS)), ([], 1), self.logs[-5:])
 
     def test_a_retry_that_is_lost_too_waits_again(self):
+        """The terminal program is still down, so the new attempt does not start either."""
         self.ended()
-        self.quick(8)
+        self.quick(9)
         self.record("job.retry", {}, job=self.j)
-        self.record("job.lost", {"reason": "lease"}, job=self.j)
-        self.quick(8)
-        self.assertEqual(self.store.events(type=WITHDRAWN), [])
+        self.quick(6)
+        self.assertEqual((len(self.store.events(type="job.lost")), self.store.get_job(self.j)["state"]), (2, "lost"))
+        self.assertEqual(self.told(), [], "75 s after the first loss, 30 s after the second")
+        self.quick(10)
+        self.assertEqual(self.told(), [WORDS])
+
+    def test_words_the_core_does_not_withdraw_are_not_told(self):
+        """Someone else took them: they may be typed, or told, there."""
+        self.ended()
+        self.fault(WITHDRAWN, "refused")
+        self.quick(30)
+        self.assertEqual((self.told(), self.store.events(type=UNCONFIRMED)), ([], []))
+
+    def test_the_manager_retries_the_job_after_the_limit(self):
+        self.asleep(WORDS)
+        over = self.down()
+        self.quick(80)
+        self.assertEqual(len(self.asked()), 1)
+        over()
+        self.retry()
+        self.assertEqual((self.told(), self.arrived.count(WORDS)), ([], 1))
 
     def test_workflow_input_waits_for_a_retry(self):
         self.ended(sender="roci")
         self.quick(30)
         self.assertEqual((self.told(), len(self.store.inbox(self.j))), ([], 1))
         self.over()
-        self.record("job.retry", {}, job=self.j)
-        self.quick(40)
+        self.retry()
         self.assertEqual((self.told(), self.arrived.count(WORDS)), ([], 1))
 
     def test_the_core_does_not_answer_when_that_is_stored(self):
@@ -271,13 +305,16 @@ class LostTest(LimitCase):
         q = self.record("question.asked", {"text": "Which colour?", "options": [], "blocking": False},
                         goal=self.g, job=self.j, source="runner:m1").question
         self.record("question.answered", {"answer": "blue", "by": "owner", "source": "telegram"}, question=q)
-        self.queue(self.j, WORDS, sender=f"answer:{q}")
+        self.record("session.input.queued", {"job": self.j, "text": "blue", "from": f"answer:{q}"}, job=self.j,
+                    key=f"{q}:typed")
         self.down()
         self.quick(80)
         self.record("job.lost", {"reason": "lease"}, job=self.j)
         self.quick(30)
-        self.assertEqual(self.store.events(type=UNCONFIRMED), [])
-        self.assertEqual(len(self.store.inbox(self.j)), 1)
+        self.assertEqual((self.store.events(type=UNCONFIRMED), len(self.store.inbox(self.j))), ([], 1))
+        talk_apply.undelivered(self.store, self.registry, self.clock(), self.store.last_seq())
+        [text] = [e["payload"]["text"] for e in self.store.list_effects(goal=self.g, kind="telegram.send")]
+        self.assertIn("Which colour?", text)
 
 
 if __name__ == "__main__":

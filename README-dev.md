@@ -372,7 +372,12 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in
   between leaves is read from the events: a session marked asleep whose terminal is gone is closed by
   `tend_sleep()`, not recovered as a crash (unless the agent was at work when it went: `crashed(…)`); one that was opened again with nothing stored about its terminal
-  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). The
+  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). A
+  start that fails (`start_failed(…)`) is tried again after 30 s, then after twice as long each time, at most
+  10 minutes. Once the wake and `max_resumes` (3) more starts failed (`gave_up(…)`, counted in memory),
+  `tend()` hands the job to `recovery.decide`, which asks the manager. When such a job is cancelled, failed or
+  lost and not retried within `resume_wait_s`, the runner withdraws the owner's own words and stores
+  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). The
   new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
   resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
