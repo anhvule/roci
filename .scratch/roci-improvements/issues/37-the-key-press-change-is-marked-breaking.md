@@ -16,8 +16,25 @@ Rules:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The entry is marked and has the steps
-- [ ] live-testing 06 names the pack check
+- [x] The entry is marked and has the steps
+- [x] live-testing 06 names the pack check
 - [ ] Lands as its own branch and pull request
+
+## Answer
+
+The entry for ticket 20 in `CHANGELOG.md` now begins with **BREAKING** and ends with the steps for each home, in place of "Nothing to do, unless ...":
+
+1. Update the core and every runner together, and restart them together.
+2. A pack that reads `keys` from `session.input.queued` takes `session.keys.queued` too. The entry also names wait steps (`for`, `on`), because a wait step that lists only the old kind is never woken by the new one.
+
+The rest of the entry is as it was. It already said what happens with an older runner or an older core, and that key presses from before the update are dropped.
+
+Live-testing 06 already names both: step 2 has the pack check, step 4 restarts core and runner together. It needed no change.
+
+Left open:
+
+- The steps are not done for any home. That is live-testing 06, for the live instance. A pinned home has to take them when it pulls this core.
+- Ticket 20 itself says "The compatibility rule holds". It is left as it was written; this ticket and the changelog correct it.
+- No built-in pack in `packs/` reads `keys` or `session.input.queued`. The homes' packs were not searched, because they are not in this repo.
