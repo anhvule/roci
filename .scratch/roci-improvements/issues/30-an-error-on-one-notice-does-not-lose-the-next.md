@@ -13,7 +13,7 @@ Rules:
 
 **Blocked by:** live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Tests first, failing on main: the first of three events raises once, and all three notices arrive in the end, each once
 - [ ] A test for an event that raises every time: the other two arrive, the log has it once
