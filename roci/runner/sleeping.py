@@ -11,6 +11,7 @@ from __future__ import annotations
 from .. import ids, sleep as sleep_rules
 from ..backends.base import BackendError, SessionRef
 from . import recovery
+from .client import ClientError
 
 WAKE_LABEL = "roci.wake"    # on a terminal a wake started: it holds no queued words (an older runner sets none)
 
@@ -32,6 +33,7 @@ class SessionSleeper:
         self._sleep_at: str | None = None   # when `tend_sleep` last ran
         self._slept_seq = 0                 # last `session.slept` handled (`tend_sleep`)
         self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
+        self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
 
     @property
@@ -62,14 +64,24 @@ class SessionSleeper:
         evs.sort(key=lambda e: int(e.get("seq") or 0))
         return s["id"] in sleep_rules.asleep_ids(evs)
 
+    def _log_once(self, sid: str, msg: str) -> None:
+        """For what would come back every pass: each distinct line once per sleep of the session."""
+        said = self._slept_logged.setdefault(sid, set())
+        if msg not in said:
+            said.add(msg)
+            self.log(msg)
+
     def tend_sleep(self) -> None:
         """Carry out the core's `session.slept` marks for terminals on this machine: close one that
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
-        `session.woke` when the agent turned busy or words wait for it."""
+        `session.woke` when the agent turned busy or words wait for it. A session that goes wrong (its
+        terminal cannot be read, say) stays as it is until a later pass, and the others go on. Only a core
+        that does not answer ends the pass: the others would wait for it too."""
         last = self._sleep_at
         if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
             return
         self._sleep_at = self.now
+        self._slept_logged = {sid: said for sid, said in self._slept_logged.items() if sid in self._slept_todo}
         for e in self.client.events(type=sleep_rules.SLEPT, after=self._slept_seq, all_pages=True):
             self._slept_seq = max(self._slept_seq, int(e.get("seq") or 0))
             b = e.get("body") or {}
@@ -78,47 +90,54 @@ class SessionSleeper:
         for sid, e in list(self._slept_todo.items()):
             b = e.get("body") or {}
             jid = b.get("job") or e.get("job")
-            job = self.client.get_job(jid) if jid else None
-            rows = [r for r in (self.client.sessions(jid) if job else []) if r.get("id") == sid]
-            s = rows[0] if rows else None
-            if job is None or s is None or s.get("closed"):
+            name = sid                      # for the log, until the terminal's name is known
+            try:
+                job = self.client.get_job(jid) if jid else None
+                rows = [r for r in (self.client.sessions(jid) if job else []) if r.get("id") == sid]
+                s = rows[0] if rows else None
+                name = (s or {}).get("terminal_name") or sid
+                if job is None or s is None or s.get("closed"):
+                    self._slept_todo.pop(sid, None)
+                    continue
+                if s.get("machine") not in (None, self.machine):
+                    self._slept_todo.pop(sid, None)
+                    continue
+                if not self.asleep(s, job):
+                    self._slept_todo.pop(sid, None)
+                    continue
+                backend = self.backends.get(s.get("backend"))
+                if backend is None:
+                    self._slept_todo.pop(sid, None)
+                    continue
+                ref, info = self._locate(backend, s, jid)
+                busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
+                pending = bool(self.client.inbox(jid))
+                if busy or pending:
+                    why = "the agent turned busy" if busy else "words wait for it"
+                    self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
+                              job=jid, key=f"{sid}:woke:cancel:{e.get('seq')}")
+                    self._slept_todo.pop(sid, None)
+                    continue
+                if info.exists:
+                    try:
+                        backend.stop(ref)
+                    except BackendError as err:
+                        if err.kind != "not_found":
+                            self._log_once(sid, f"{jid}: sleep stop {s.get('terminal_name')} failed: {err}")
+                            continue
+                    self._drop_live_row(backend.name, info.name, info.address)
+                n = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
+                         if (x.get("body") or {}).get("session") == sid])
+                self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid,
+                          key=f"{sid}:closed:sleep:{n}")
                 self._slept_todo.pop(sid, None)
-                continue
-            if s.get("machine") not in (None, self.machine):
-                self._slept_todo.pop(sid, None)
-                continue
-            if not self.asleep(s, job):
-                self._slept_todo.pop(sid, None)
-                continue
-            backend = self.backends.get(s.get("backend"))
-            if backend is None:
-                self._slept_todo.pop(sid, None)
-                continue
-            ref, info = self._locate(backend, s, jid)
-            busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
-            pending = bool(self.client.inbox(jid))
-            if busy or pending:
-                why = "the agent turned busy" if busy else "words wait for it"
-                self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
-                          job=jid, key=f"{sid}:woke:cancel:{e.get('seq')}")
-                self._slept_todo.pop(sid, None)
-                continue
-            if info.exists:
-                try:
-                    backend.stop(ref)
-                except BackendError as err:
-                    if err.kind != "not_found":
-                        self.log(f"{jid}: sleep stop {s.get('terminal_name')} failed: {err}")
-                        continue
-                self._drop_live_row(backend.name, info.name, info.address)
-            n = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
-                     if (x.get("body") or {}).get("session") == sid])
-            self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid,
-                      key=f"{sid}:closed:sleep:{n}")
-            self._slept_todo.pop(sid, None)
-            self._watching_stop(jid)
-            self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
-                     f"terminal closed (wakes {b.get('wake') or 'fresh'})")
+                self._watching_stop(jid)
+                self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
+                         f"terminal closed (wakes {b.get('wake') or 'fresh'})")
+            except Exception as err:  # noqa: BLE001 — one bad session must not stop the others
+                if isinstance(err, ClientError) and err.code is None:
+                    raise
+                self._log_once(sid, f"{jid}: sleep of {name} failed, tried again later: {type(err).__name__}: {err}")
 
     def tend_asleep(self, job, s, backend, worker) -> None:
         """An active (waiting) job whose session is asleep: nothing happens until words are queued
