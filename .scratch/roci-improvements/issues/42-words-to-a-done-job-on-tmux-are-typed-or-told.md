@@ -18,7 +18,7 @@ Rules:
 
 **Blocked by:** 41 (the same code)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A unit test first, failing on main, on the fake backend with `rest_status = False`
 - [ ] The `expectedFailure` mark comes off the rehearsal test, and it passes
