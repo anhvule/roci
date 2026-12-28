@@ -1784,9 +1784,10 @@ class Runner:
         pending = self.client.inbox(job["id"])
         if not pending:
             return pending
-        order, only, bodies = {}, {}, {}
+        order, only, bodies, keys = {}, {}, {}, {}
         for e in self.client.events(goal=job["goal"], type="session.input.queued", all_pages=True):
             b = e.get("body") or {}
+            keys[e.get("seq")] = e.get("key")
             o = b.get("order")
             if isinstance(o, int) and not isinstance(o, bool):
                 order[e.get("seq")] = o
@@ -1799,6 +1800,7 @@ class Runner:
             item["body"] = bodies.get(item["seq"]) or {}
         pending = self._without_old_presses(job, pending, bodies)
         pending = self._without_stale_answers(job, pending)
+        pending = self._without_other_sessions_lines(job, pending, bodies, keys)
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
@@ -1842,6 +1844,39 @@ class Runner:
         stale = {f"answer:{q['id']}" for q in self.client.questions(job["id"])
                  if q["id"] in asked and self._stale_question(job, s, q)}
         return [i for i in pending if i.get("sender") not in stale]
+
+    def _without_other_sessions_lines(self, job, pending: list, bodies: dict, keys: dict) -> list:
+        """The line Roci queued when it closed a dialog (`_dialog_close`) is for the session that had the
+        dialog: the job's newest one started before the line (`talk.session_before`). Once the job has a
+        newer session, or the line was moved to another job, it is never typed, and it is withdrawn so that it
+        does not wait for ever. The core withdraws it too, and earlier (`engine.talk.closed_dialogs`). One whose
+        withdrawal the core does not take is only left out, and looked at again on the next pass."""
+        lines = {i["seq"]: talk_plan.closed_dialog_line(lambda n: (keys.get(n), bodies.get(n)), i["seq"])
+                 for i in pending}
+        if not any(lines.values()):
+            return pending
+        jid = job["id"]
+        sessions = self.client.all_sessions(jid)
+        newest = sessions[-1]["id"] if sessions else None
+        started = [(e.get("seq"), (e.get("body") or {}).get("session"))
+                   for e in self.client.events(goal=job["goal"], type="session.started", all_pages=True)
+                   if e.get("job") == jid and not (e.get("body") or {}).get("_rejected")]
+        keep = []
+        for i in pending:
+            first = lines[i["seq"]]
+            # a copy that was moved to another job is not for any session of this one
+            if first is None or (newest and talk_plan.session_before(started, first) == newest
+                                 and (bodies.get(first) or {}).get("job", jid) == jid):
+                keep.append(i)
+                continue
+            try:
+                self.emit("session.input.withdrawn", {
+                    "job": jid, "input_seq": i["seq"],
+                    "reason": "not delivered: the session that had the dialog is not this one"},
+                    job=jid, key=f"inbox:{i['seq']}:withdrawn")
+            except ClientError as e:
+                self.log(f"{jid}: the line of a closed dialog ({i['seq']}) is not withdrawn yet: {e}")
+        return keep
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
         """Type one queued input at most once: `session.input.sent` is stored before the text is

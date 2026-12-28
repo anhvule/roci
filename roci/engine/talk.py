@@ -15,6 +15,8 @@
 - `mark_answers(store)`: at the first core step with this code, where the answers he is told about begin.
 - `undelivered(store, registry, now, upto)`: tells the owner once about each answer he gave to a job's question
   that can never be typed (its job is over, or a retry dropped it), after making sure that it never is.
+- `closed_dialogs(store, now)`: withdraws the line Roci queued when it closed a dialog, once the session that had
+  the dialog can never take it.
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -431,6 +433,60 @@ def undelivered(store, registry, now: str, upto: int, owner_name: str = "Owner")
             if not w.rejected:
                 _tell_undelivered(store, registry, job["goal"], q, why, now)
                 out.append(q["id"])
+    return out
+
+
+def _line_over(store, item: dict, first: int) -> str | None:
+    """Why the line of a closed dialog, first queued as event `first` and now waiting as `item`, can never be
+    typed into the session that had the dialog (`talk.session_before`), or None while it still can: into an
+    active job in that same session, and into a done job while that session is open."""
+    line, job = store.get_event(first), store.get_job(item["job"])
+    if job is None or line is None or line.job != job["id"]:
+        return "it was moved away from the job that had the dialog"
+    jid, state = job["id"], job.get("state")
+    sessions = _sorted(store.list_sessions(job=jid))
+    started = [(e.seq, (e.body or {}).get("session")) for e in store.events(job=jid, type="session.started")
+               if not e.rejected]
+    sid = talk.session_before(started, first)
+    s = next((x for x in sessions if x["id"] == sid), None)
+    if s is None:
+        return "the session that had the dialog is not known"
+    if sessions[-1]["id"] != sid or int(job.get("attempt") or 1) != int(s.get("attempt") or 1):
+        return f"{jid} was started again, and the new session never had the dialog"
+    if state in JOB_ACTIVE:
+        return None                 # typed once the agent is at rest; a lost terminal comes back as this session
+    if state != "done":
+        return f"{jid} failed" if state == "failed" else f"{jid} was {state}"
+    if job.get("mode") not in ("run", talk.TALK):
+        return f"{jid} had already finished"
+    if not s.get("closed") and s.get("status") not in talk.GONE:
+        return None
+    return f"{jid} finished and its session closed first"
+
+
+def closed_dialogs(store, now: str) -> list:
+    """The line Roci queues when it closes a dialog whose card was answered in Roci (`Runner._dialog_close`, also
+    a copy of it: `talk.closed_dialog_line`) is withdrawn once the session that had the dialog can never take it
+    (`_line_over`). So it is never typed into the new session of a job that was started again, also by a runner
+    that does not know this rule, and it does not wait for ever. Nobody is told: the line is a note to that one
+    agent, and the answer on the card is the workflow's, which has it. Lines from before this code are read the
+    same way. Returns the seqs withdrawn now."""
+    out = []
+    for item in store.inbox(unsent_only=True):
+        if item.get("sender") != talk.DIALOG_LINE_FROM:
+            continue
+
+        def get(n):
+            ev = store.get_event(n)
+            return (ev.key, ev.body) if ev is not None and ev.type == "session.input.queued" else None
+        first = talk.closed_dialog_line(get, item["seq"])
+        why = _line_over(store, item, first) if first is not None else None
+        if why is None:
+            continue
+        w = store.record(Event("session.input.withdrawn", {
+            "job": item["job"], "input_seq": item["seq"], "reason": f"not delivered: {why}"[:500]},
+            source="core", actor="core", job=item["job"], key=f"inbox:{item['seq']}:withdrawn", ts=now))
+        out += [] if w.rejected else [item["seq"]]
     return out
 
 

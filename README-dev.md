@@ -1000,6 +1000,19 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   (`talk.format_answer`), which wakes it. All of this is off unless
   `Core(…, tell_undelivered=True)`, which only the daemon sets: the simulator and a pack's tests have no runner, so
   every answer would look undelivered there.
+- The line of a closed dialog: when a choice or result card is answered in Roci while its dialog is open, the
+  runner queues one line for that agent before it presses esc (`Runner._dialog_close`: `from = "roci"`, key
+  `dialog:<job>:<ask>:closed`). The line is for the session that had the dialog, which is the job's newest session
+  started before the line (`talk.session_before`); nothing in the line names it, so lines stored by any version
+  are read the same way. A copy (`inbox:<seq>:again`, or one that `rehome` moved) is the same line
+  (`talk.closed_dialog_line`). The runner types it only into that session and withdraws it once the job has a
+  newer one (`_without_other_sessions_lines`, in `_pending`, so the words behind it go on).
+  `engine.talk.closed_dialogs` runs in `Core.step` before the rehome pass and again after the workflow rounds, and
+  withdraws it as soon as that session can never take it (`_line_over`): the job was started again, failed, was
+  lost, cancelled or cleaned, or is done with that session closed or gone. Both use the key
+  `inbox:<seq>:withdrawn`. While the job is active in that session, or done with it open, the line waits and is
+  typed once. Nobody is told: the line is a note to one agent, and the answer on a choice card is the
+  workflow's. The core pass needs `tell_undelivered=True` like the one above.
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.
