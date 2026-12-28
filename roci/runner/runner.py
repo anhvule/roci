@@ -1788,13 +1788,24 @@ class Runner:
             return False        # never into a terminal that does not carry this job's label
         if getattr(backend, "rest_status", True):
             return recovery.at_rest(info.status, info.agent)
-        if str(item.get("sender") or "").startswith("answer:"):
+        if self._is_answer(item):
             return True
         evs = [e for e in self.client.events(goal=job["goal"], all_pages=True) if e.get("job") == job["id"]]
         after = max([item["seq"]] + [e["seq"] for e in evs if e.get("type") == "session.input.sent"])
         return any(e["seq"] > after and e.get("type") in CLI_REPORTS
                    and str(e.get("actor") or "").startswith("worker:")
                    and e.get("source") != self.observe_source for e in evs)
+
+    @staticmethod
+    def _is_answer(item) -> bool:
+        return str(item.get("sender") or "").startswith("answer:")
+
+    def _next_input(self, job, backend, info, pending: list) -> dict | None:
+        """The input of an active run job to type now: the first in line, when it may be typed. Without a rest
+        status it may wait for a report of the agent, which gives none while it waits for an answer: then the
+        first answer in line goes before it. (With one, either all of them may be typed or none.)"""
+        line = pending[:1] + [i for i in pending[1:] if self._is_answer(i)][:1]
+        return next((i for i in line if self._may_type(job, backend, info, i)), None)
 
     def _pending(self, job, withdraw: bool = True) -> list:
         """The job's unsent inbox in delivery order, without what is never typed into its session. A re-queued
@@ -2503,8 +2514,9 @@ class Runner:
         if not dialog_open and self.sleeping.maybe_rotate_context(job, s, ref, info, backend, worker,
                                                                   pending):
             return
-        if pending and self._may_type(job, backend, info, pending[0]):
-            if self._type_input(job, backend, ref, info, pending[0], s):
+        item = self._next_input(job, backend, info, pending)
+        if item is not None:
+            if self._type_input(job, backend, ref, info, item, s):
                 mem.input_turn = info.turn
             return
 

@@ -176,9 +176,9 @@ class RestartTest(JobCase):
 
 
 class TmuxDeliveryTest(RehearsalCase):
-    """Two bugs of the tmux backend, each with a test that is expected to fail until it is fixed
-    (then take the mark off). There the runner types waiting words only after the agent reported
-    through the CLI once more; an answer goes in at once, but only when it is first in line.
+    """Words on the tmux backend. There the runner types waiting words only after the agent reported
+    through the CLI once more; an answer goes in at once, also before words that wait. One bug has a
+    test that is expected to fail until it is fixed (then take the mark off).
 
     What leads up to them is done here, where a failure is not an expected one."""
 
@@ -211,7 +211,7 @@ class TmuxDeliveryTest(RehearsalCase):
         return [e["body"]["input_seq"] for e in self.home.events("session.input.typed", goal=goal)]
 
     def test_words_sent_before_the_answer_do_not_hold_it_back(self):
-        # the agent waits for the answer and so reports nothing: the words before it wait for ever
+        # the agent waits for the answer and so reports nothing: the words before it go on waiting
         self.assertIn(self.answer, self.typed(self.asking))
 
     @unittest.expectedFailure
