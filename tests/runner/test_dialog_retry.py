@@ -146,6 +146,7 @@ class CutShortTest(RetryCase):
             with self.subTest(how=how):
                 self.setUp()
                 j = self.second("result", closing=False)
+                self.show(j, SCREEN)
                 self.first(how)
                 self.assertEqual((self.store.get_job(j)["state"], self.esc()), ("running", 0))
                 self.tick(61)
@@ -190,18 +191,24 @@ class CutShortTest(RetryCase):
         self.closed_once(j, "choice")
 
     def test_the_screen_cannot_be_read_before_the_first_press(self):
-        """Without it a later try could not tell the dialog from another one: it is closed a pass later."""
-        j = self.open("result")
-        read = self.backend.read
-
-        def no(*a, **kw):
-            raise BackendError("no answer", "timeout")
-        self.backend.read = no
-        for _ in range(4):
-            self.tick(5)
-        self.assertEqual((self.pressed, self.markers(j), len(self.closing_lines())), ([], [], 1))
-        self.backend.read = read
-        self.closed_once(j, "result")
+        """Esc is pressed once all the same, as before: a screen that can never be read must not keep the dialog open.
+        Without it a later try could not tell the dialog from another one, so there is none."""
+        def no(error):
+            def read(*a, **kw):
+                if error is None:
+                    return " \n"
+                raise error
+            return read
+        for error in (BackendError("no answer", "timeout"), UnicodeDecodeError("utf-8", b"x", 0, 1, "bad"), None):
+            for step, tries in (("ok", 1), ("fails", 1)):
+                with self.subTest(error=error, step=step):
+                    self.setUp()
+                    j = self.open("result")
+                    self.backend.read = no(error)
+                    self.steps = [step]
+                    self.passes()
+                    self.assertEqual((len(self.pressed), len(self.markers(j))), (tries, 1))
+                    self.assertEqual(self.esc(), 1 if step == "ok" else 0)
 
     def test_the_stored_events_are_those_of_a_first_try_that_works(self):
         for kind in ALL:
@@ -322,6 +329,14 @@ class EndsTest(RetryCase):
         self.restart()
         self.passes()
         self.assertEqual(self.pressed, [])
+
+    def test_a_refused_marker_whose_reply_was_lost(self):
+        j = self.open("question")
+        self.record("job.result", {"verdict": "ok", "summary": "x"}, job=j, actor="worker:agent")
+        self.record("goal.state", {"state": "parked", "reason": "test"}, goal=self.g)
+        self.first("lost reply")
+        self.passes()
+        self.assertEqual(self.pressed, [], "the core refused it: the dialog is left open, as without the lost reply")
 
 
 class ArrivedTest(RetryCase):
@@ -501,6 +516,24 @@ class VersionsTest(RetryCase):
                 self.stopped(5)
                 with open(os.path.join(self.tmp, "dialogs.json"), "w", encoding="utf-8") as f:
                     json.dump({f"dialog:{j}:ask-result.json": row}, f)
+                self.restart()
+                self.passes()
+                self.assertEqual(self.pressed, ["stop"])
+                self.assertEqual([x for x in self.logs if "Error" in x], [])
+
+    def test_an_entry_with_a_value_that_cannot_be_used(self):
+        """All else in it matches the open dialog."""
+        for bad in ({"at": 5}, {"at": "garbage"}, {"at": {}}, {"at": True}, {"tries": -1000}, {"tries": True}):
+            with self.subTest(bad=bad):
+                self.setUp()
+                j = self.open("choice")
+                self.steps = ["stop"]
+                self.stopped(5)
+                path = os.path.join(self.tmp, "dialogs.json")
+                with open(path, encoding="utf-8") as f:
+                    [(base, row)] = json.load(f).items()
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({base: {**row, **bad}}, f)
                 self.restart()
                 self.passes()
                 self.assertEqual(self.pressed, ["stop"])

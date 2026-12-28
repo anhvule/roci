@@ -1024,7 +1024,8 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   dialog from a later one and presses nothing. A try that may have arrived gets the start grace first. After 5 tries
   (`TRIES`, also across restarts) it gives up; the log gets a line at the first failure and one at the end. The entry
   goes when esc was pressed, was refused (`status_mismatch`), or the session was seen not blocked. The file is no
-  part of the event log. A marker with no entry (an older runner's, a lost file) is never followed by esc.
+  part of the event log. A marker with no entry (an older runner's, a lost file) is never followed by esc. A screen
+  that cannot be read before the first press, or is empty, leaves no entry: esc is pressed once and not again.
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.

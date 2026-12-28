@@ -14,12 +14,23 @@ import hashlib
 import json
 import os
 
+from .. import ids
+
 TRIES = 5           # how often `esc` is tried in all, also across restarts
 KEEP = 100          # entries of jobs that ended in between are never looked at again: the oldest go
 
 
 def screen_id(screen: str) -> str:
     return hashlib.sha256(screen.strip().encode("utf-8", "replace")).hexdigest()
+
+
+def _usable(row) -> bool:
+    if not (isinstance(row, dict) and type(row.get("tries")) is int and row["tries"] >= 0):
+        return False
+    try:
+        return row.get("at") is None or ids.seconds_between(row["at"], row["at"]) == 0
+    except (TypeError, ValueError, AttributeError):
+        return False
 
 
 class Closing:
@@ -47,8 +58,7 @@ class Closing:
             try:
                 with open(self._path, encoding="utf-8") as f:
                     rows = json.load(f)
-                self._rows = {k: r for k, r in rows.items()
-                              if isinstance(r, dict) and isinstance(r.get("tries"), int)}
+                self._rows = {k: r for k, r in rows.items() if _usable(r)}
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, AttributeError) as e:

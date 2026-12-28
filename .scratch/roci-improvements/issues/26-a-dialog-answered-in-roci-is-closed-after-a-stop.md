@@ -45,10 +45,10 @@ The dialog is closed once the runner can, and esc is pressed again only into tha
 Three things the ticket did not say:
 
 - `repro26.py` shows its two `stop` rows as not closed under any fix. Its `restart()` starts the runner before the test's card adapter is there, so the new runner never sees a card. With the adapter there first, all six rows fail on main and pass now.
-- When the screen cannot be read before the first press, the dialog is now closed one or more passes later instead of at once. Without the screen a later try could not be told apart.
+- When the screen cannot be read before the first press, or is empty, esc is pressed once as before and not again. Without the screen a later try could not be told apart, and waiting for it could keep the dialog open for ever.
 - A runner that stops at every press would have gone on for ever; the stops count as tries.
 
-15 of the 34 new test methods fail with main's runner; the other 19 guard what must stay. No existing test was changed. All 23 deliberate breaks of the fix are caught. All 2223 tests pass (6 of them skip themselves), and `roci test` prints the same as on main for the three built-in packs. `roci replay` was not run: the change is only in the runner, which it does not use. The pull request is the overseer's to open.
+15 of the 36 new test methods fail with main's runner; the other 21 guard what must stay. No existing test was changed. All 23 deliberate breaks of the fix are caught. The full suite passes (6 tests skip themselves), and `roci test` prints the same as on main for the three built-in packs. `roci replay` was not run: the change is only in the runner, which it does not use. The pull request is the overseer's to open.
 
 Left open:
 
@@ -56,7 +56,7 @@ Left open:
 - Tested with the fake backend, not with live agents.
 - A dialog that a runner before this version left open is not closed: nothing says whether its press arrived. The same when `dialogs.json` is lost or could not be written before a restart.
 - A dialog whose screen changes by itself (a clock, say), or in which the owner moved the cursor, does not match any more. It gets no second esc.
-- Two dialogs that look exactly the same, in the same turn and with nothing seen in between, count as one: the second would get the esc. The same goes for a terminal whose screen reads as empty both times.
+- Two dialogs that look exactly the same, in the same turn and with nothing seen in between, count as one: the second would get the esc. An empty screen never counts as the same.
 - The look at the screen and the press are separate calls. A dialog that changes between them gets the key, as in ticket 20.
 - After the 5th try the dialog stays open until the owner closes it, and nobody is told, as before.
 - The first press has the guards it had. If he closes the dialog himself and another one opens between two looks of the runner, that one still gets the first esc. Read in the code, not reproduced.

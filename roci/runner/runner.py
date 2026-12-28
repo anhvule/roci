@@ -2717,15 +2717,16 @@ class Runner:
         jid, key = job["id"], base + ":closed"
         if base in self._dialog_logged:
             return
-        if any(e.get("key") == key for e in evs):
+        marker = next((e for e in evs if e.get("key") == key), None)
+        if marker is not None:
+            if (marker.get("body") or {}).get("_rejected"):
+                return self.closing.drop(base)      # refused, and that reply was lost: left open
             return self._dialog_again(job, s, ref, info, backend, card, base)
-        try:
-            screen = screen_id(backend.read(ref, 0))
-        except BackendError as e:
-            # a later try could not tell this dialog from another one: closed once it can be read
-            self._log_dialog(base, f"{jid}: dialog for {card['ask']} not closed yet: its screen was not read: {e}")
-            return
-        self.closing.put(base, {"session": s["id"], "turn": info.turn, "screen": screen, "tries": 0, "at": None})
+        screen, _ = self._dialog_screen(ref, backend, base)
+        if screen is None:
+            self.closing.drop(base)     # pressed once all the same; a later try could not tell which dialog it is
+        else:
+            self.closing.put(base, {"session": s["id"], "turn": info.turn, "screen": screen, "tries": 0, "at": None})
         if card.get("kind") == "choice" and row and row.get("state") == "answered":
             ev = self.emit("session.input.queued", {
                 "job": jid, "from": "roci",
@@ -2752,6 +2753,17 @@ class Runner:
             return
         self._dialog_esc(jid, ref, backend, card, base, self.closing.get(base))
 
+    def _dialog_screen(self, ref, backend, base) -> tuple:
+        """`(hash, None)` of what the terminal shows, or `(None, why)`. An empty screen tells nothing apart."""
+        try:
+            text = backend.read(ref, 0)
+        except Exception as e:  # noqa: BLE001 — a read that fails in any way must not keep the dialog open
+            if base not in self._closing_logged:
+                self._closing_logged.add(base)
+                self.log(f"{base}: its screen was not read: {type(e).__name__}: {e}")
+            return None, f"its screen was not read: {e}"
+        return (screen_id(text), None) if text and text.strip() else (None, "its screen is empty")
+
     def _dialog_again(self, job, s, ref, info, backend, card, base) -> None:
         """The marker is stored and the dialog may still be open: the runner stopped, the core's reply was lost,
         or the key press failed. The first `esc` may have arrived all the same, and what the terminal shows now
@@ -2768,23 +2780,22 @@ class Runner:
             return
         if row["tries"] >= TRIES:
             return self._dialog_failed(job["id"], card, base, row, "the runner stopped at the last one")
-        try:
-            same = screen_id(backend.read(ref, 0)) == row.get("screen")
-            why = "its screen is not the same any more"
-        except BackendError as e:
-            same, why = False, f"its screen was not read: {e}"
-        if same:
+        screen, why = self._dialog_screen(ref, backend, base)
+        if screen is not None and screen == row.get("screen"):
             self._dialog_esc(job["id"], ref, backend, card, base, row)
         else:
-            self._dialog_failed(job["id"], card, base, {**row, "tries": row["tries"] + 1}, why)
+            self._dialog_failed(job["id"], card, base, {**row, "tries": row["tries"] + 1},
+                                why or "its screen is not the same any more")
 
     def _dialog_esc(self, jid, ref, backend, card, base, row) -> None:
-        row = {**row, "tries": row["tries"] + 1, "at": self.now}
-        self.closing.put(base, row)         # first: a runner that stops in the press does not know what it did
+        """`row` is None when its screen was not read: then this is the only try."""
+        if row is not None:
+            row = {**row, "tries": row["tries"] + 1, "at": self.now}
+            self.closing.put(base, row)     # first: a runner that stops in the press does not know what it did
         try:
             backend.keys(ref, ["esc"], only_if="blocked", kind="question")
         except (BackendError, NotImplementedError) as e:
-            if isinstance(e, NotImplementedError) or e.kind == "status_mismatch":
+            if row is None or isinstance(e, NotImplementedError) or e.kind == "status_mismatch":
                 self.closing.drop(base)     # no keys at all, or the agent does not wait on a question any more
                 self.log(f"{jid}: dialog for {card['ask']} not closed: {e}")
             else:
