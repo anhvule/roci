@@ -3,12 +3,11 @@ travels answerer, manager and the owner (and a repeat that lookup answers), the 
 a result with a PR, the PR merged, cleanup, goal done. Then a terminal lost mid-job, and a daemon
 (and runner) restart mid-job with nothing run twice."""
 
-import os
 import unittest
 
 from roci.runner.runner import Runner
 
-from ._world import DEV_PACK, World
+from ._world import World
 
 PR_REPO = "example-org/app"
 
@@ -17,7 +16,6 @@ def pr_url(n):
     return f"https://github.com/{PR_REPO}/pull/{n}"
 
 
-@unittest.skipUnless(os.path.isdir(DEV_PACK), "the dev pack is not next to this core")
 class BuildTicketE2E(unittest.TestCase):
     def setUp(self):
         self.w = World(self)

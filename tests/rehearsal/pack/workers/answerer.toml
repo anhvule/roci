@@ -1,0 +1,12 @@
+# The pack's answerer, for tests/e2e: the first to get a worker's question, as a child goal of the
+# core pack's `answer` workflow. The test plays its session on the fake backend.
+name = "answerer"
+title = "Answerer"
+role = "Stands in for an answerer in the end-to-end tests."
+icon = "ANS"
+backend = "fake"
+agents = ["claude"]
+cap = 1
+live = false
+kickoff = "Answer {question}: {text}"
+resume = "Go on with {question}."

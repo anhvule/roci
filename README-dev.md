@@ -928,7 +928,11 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   while the space is missing, stops at once when the window is unreachable).
 - `tests/test_generic.py` fails on install-specific words anywhere under `core/` (word list built
   from parts). `tests/e2e/` runs the daemon, API, runner (fake backend over HTTP), the dev pack
-  (a temp copy with its triggers removed and two workers live on `fake`) and the ConsoleBot.
+  (a temp copy with its triggers removed and two workers live on `fake`) and the ConsoleBot. With no
+  `packs/dev` beside the core it runs `tests/rehearsal/pack` the same way: its workflow
+  `rehearsal-ticket` with the workers `builder` and `answerer`, which are `live = false` in the pack.
+- `tests/leakcheck.py` lists every skipped test. CI passes `--no-skips`, so there a skip fails the
+  run; without the flag a machine with no tmux or Chrome still passes.
 - `tests/rehearsal/` starts a rehearsal instance (`CONTEXT.md`): the real `bin/start.sh` and
   `bin/stop.sh`, with `roci serve` and `roci runner` as two processes, from a throwaway home in a
   temp folder. `_home.py` builds the home and has the helpers (`start`, `stop`, `start_goal`,
