@@ -9,6 +9,9 @@ SQLite connection at all. So this fails the run for:
 
 - every ResourceWarning Python could only print, and
 - every `Store` still open when the test that opened it has ended.
+
+It also lists every skipped test with its reason. With `--no-skips`, which CI passes, a skipped test
+fails the run: `python3 -W error::ResourceWarning -m tests.leakcheck --no-skips discover -s tests -t .`
 """
 
 import gc
@@ -19,6 +22,7 @@ import unittest
 from roci.store import Store
 
 FLAG = "error::ResourceWarning"
+NO_SKIPS = "--no-skips"
 CORE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # These open a store that no caller can reach, so no test can close it. They are counted and
 # printed, never failed. Drop the entry when the package closes its own store.
@@ -103,9 +107,11 @@ def main() -> int:
     if FLAG not in sys.warnoptions:
         print(f"leakcheck: run it as `python3 -W {FLAG} -m tests.leakcheck ...`", file=sys.stderr)
         return 2
+    argv = [a for a in sys.argv if a != NO_SKIPS]
+    no_skips = len(argv) < len(sys.argv)
     _watch_stores()
     _watch_warnings()
-    result = unittest.main(module=None, testRunner=Runner, exit=False).result
+    result = unittest.main(module=None, argv=argv, testRunner=Runner, exit=False).result
     _check_stores()
     # Free what sits in reference cycles now. At interpreter exit its warning would come too late
     # to change the exit code.
@@ -117,7 +123,12 @@ def main() -> int:
         print(f"LEAK: {line}", file=sys.stderr)
     if leaks:
         print(f"FAILED (leaks={len(leaks)})", file=sys.stderr)
-    return 0 if result.wasSuccessful() and result.testsRun and not leaks else 1
+    for test, reason in result.skipped:
+        print(f"SKIPPED: {test.id()}: {reason}", file=sys.stderr)
+    skips_fail = no_skips and bool(result.skipped)
+    if skips_fail:
+        print(f"FAILED (skipped={len(result.skipped)}): no test may be skipped with {NO_SKIPS}", file=sys.stderr)
+    return 0 if result.wasSuccessful() and result.testsRun and not leaks and not skips_fail else 1
 
 
 if __name__ == "__main__":
