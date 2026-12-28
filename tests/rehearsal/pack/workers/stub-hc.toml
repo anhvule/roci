@@ -1,0 +1,14 @@
+# The same stub agent on the hc backend, which `hc_tmux.py` plays on the same private tmux server.
+# Only there does Roci know that an agent rests or waits in a dialog: the tmux backend takes no key
+# presses, and types words into a done job only after the agent reports once more.
+name = "stub-hc"
+title = "Stub agent (hc)"
+role = "Stands in for an agent in a rehearsal, in a terminal that says how it is."
+icon = "STH"
+backend = "hc"
+host = "none"
+cap = 2
+live = true
+args = ["stub-agent"]
+kickoff = "Follow the script {goal.inputs.script}"
+resume = "Follow the script {goal.inputs.script}"
