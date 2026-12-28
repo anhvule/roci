@@ -180,8 +180,8 @@ class AuditWave2Board(_InBrowser):
         )
         queued_keys = [
             e.body.get("keys")
-            for e in self.store.events(type="session.input.queued")
-            if e.job == jid and e.body.get("keys")
+            for e in self.store.events(type="session.keys.queued")
+            if e.job == jid
         ]
         self.assertEqual(queued_keys, ["y", "esc"])
 

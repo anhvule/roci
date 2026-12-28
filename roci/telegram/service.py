@@ -45,9 +45,10 @@ import subprocess
 import tempfile
 import threading
 
-from .. import ids
+from .. import ids, keypress
 from ..cli.text import format_goals, format_now
 from ..engine.announce import announce_of, announce_text
+from ..keypress import ALLOWED_KEYS
 from ..model import JOB_ACTIVE, Event
 from ..packs import question_view
 from ..runtime.effects import self_fix_status
@@ -69,12 +70,6 @@ KV_THREAD = "telegram:thread:"             # per message_thread_id: the goal it 
 PART_TRIES = 3                            # message-specific failures before one part is let go
 COMMANDS = ("now", "goals", "pause", "resume", "stop", "edit", "screen", "retry", "cancel",
             "quotas", "machines", "rules", "help", "start")
-ALLOWED_KEYS = {
-    "y": ("y", "enter"),
-    "enter": ("enter",),
-    "esc": ("esc",),
-    "ctrl-c": ("ctrl+c",),
-}
 MACHINE_ONLINE_S = 120
 UPDATE_TRIES = 3                           # store failures on one update before it is let go
 ACCOUNT_WAIT_S = 300                       # back-off after a 401 / 403 / chat not found
@@ -457,17 +452,11 @@ class TelegramService:
             return None
         return p.stdout
 
-    def _send_hc_keys(self, target: str, keys: list[str]) -> bool:
-        if not target or str(target).startswith("-"):
-            return False
-        try:
-            p = subprocess.run([self._hc_bin(), "keys", str(target), *[str(k) for k in keys]],
-                               capture_output=True, text=True, timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return p.returncode == 0
+    def _send_hc_keys(self, target: str, keys: list[str]) -> bool | None:
+        return keypress.send_direct(self._hc_bin(), target, keys)
 
-    def _send_job_key(self, jid: str, key_name: str, key: str) -> tuple[bool, str]:
+    def _send_job_key(self, jid: str, key_name: str, key: str, question: str) -> tuple[bool, str]:
+        """Press a key for the dialog on the card of `question` (`keypress.press`)."""
         if key_name not in ALLOWED_KEYS:
             return False, f"Unsupported key {key_name!r}."
         j = self.store.get_job(jid)
@@ -480,13 +469,18 @@ class TelegramService:
         local_m = getattr(self.config, "machine", None)
         mach = (s.get("machine") if s else None) or j.get("machine")
         backend = (s.get("backend") or "hc") if s else None
-        if s and not s.get("closed") and backend == "hc" and target and (not local_m or not mach or mach == local_m):
-            if self._send_hc_keys(target, list(ALLOWED_KEYS[key_name])):
-                return True, f"Sent {key_name} to {jid}"
-        text = "y" if key_name == "y" else ""
-        ev = self._you("session.input.queued",
-                       {"job": jid, "text": text, "keys": key_name, "from": self.owner},
-                       key=key, job=jid)
+        how, body = keypress.press(
+            self.store, j, s, key_name, sender=self.owner, question=question,
+            local=bool(s and not s.get("closed") and backend == "hc" and target
+                       and (not local_m or not mach or mach == local_m)),
+            read=lambda lines: self._read_hc_screen(target, lines), send=lambda keys: self._send_hc_keys(target, keys))
+        if how == "gone":
+            return False, "Not pressed: this dialog is not open any more. Look at the session."
+        if how == "unsure":
+            return True, f"{key_name} may not have been pressed for {jid}. Look at the session."
+        if how == "pressed":
+            return True, f"Sent {key_name} to {jid}"
+        ev = self._you(keypress.QUEUED, body, key=key, job=jid)
         if ev.rejected:
             return False, f"Not done: {R.short(ev.rejected, 150)}"
         return True, f"Queued {key_name} for {jid}"
@@ -516,7 +510,7 @@ class TelegramService:
             if not jid:
                 return self._answer(qid, "No job linked to this question.")
             key_name = opt[4:]
-            ok, msg = self._send_job_key(jid, key_name, f"{tap_key}:key:{key_name}:{n.get('update_id') or ''}")
+            ok, msg = self._send_job_key(jid, key_name, f"{tap_key}:key:{key_name}:{n.get('update_id') or ''}", ref)
             self._answer(qid, msg)
             if ok:
                 self.wake()

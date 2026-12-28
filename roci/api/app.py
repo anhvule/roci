@@ -32,12 +32,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote, unquote
 
-from .. import __version__, ids
+from .. import __version__, ids, keypress
 from ..config import (AUTO_AGENT, AUTO_MACHINE, delegation_config, machine_accounts,
                       machine_priority, routing_config)
 from ..engine import ApplyError, goal_created_event
 from ..engine import talk as talk_apply
 from ..engine.announce import announce_text
+from ..keypress import ALLOWED_KEYS
 from ..model import (GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, TAP_VIA, VIA, WORDS_MAX, Event,
                      GoalView, validate_inputs_set, validate_question, validate_result)
 from ..packs import agent_disabled, agents_fully_off, agents_off, question_view
@@ -55,12 +56,6 @@ LEASE_S = 90
 MACHINE_ONLINE_S = 120
 MAX_JSON = 1024 * 1024
 SCREEN_MAX_LINES = 60
-ALLOWED_KEYS = {
-    "y": ("y", "enter"),
-    "enter": ("enter",),
-    "esc": ("esc",),
-    "ctrl-c": ("ctrl+c",),
-}
 # Core defaults for `[owner] actor` / `name` (CONTRACTS § 17); the core names no one.
 DEFAULT_OWNER_ACTOR = "owner"
 DEFAULT_OWNER_NAME = "Owner"
@@ -1121,15 +1116,8 @@ class Api:
             return None
         return p.stdout
 
-    def _send_hc_keys(self, target: str, keys: list[str]) -> bool:
-        if not target or str(target).startswith("-"):
-            return False
-        try:
-            p = subprocess.run([self._hc_bin(), "keys", str(target), *[str(k) for k in keys]],
-                               capture_output=True, text=True, timeout=5)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return p.returncode == 0
+    def _send_hc_keys(self, target: str, keys: list[str]) -> bool | None:
+        return keypress.send_direct(self._hc_bin(), target, keys)
 
     def _screen_for(self, goal: dict | None, job: dict | None, lines: int) -> dict:
         lines = max(1, min(int(lines), SCREEN_MAX_LINES))
@@ -1212,6 +1200,9 @@ class Api:
         if not isinstance(raw_key, str) or raw_key.strip().lower() not in ALLOWED_KEYS:
             raise bad(f"keys must be one of {', '.join(ALLOWED_KEYS)}")
         key_name = raw_key.strip().lower()
+        question = data.get("question")         # optional: the card of the dialog he answers with it
+        if question is not None and not ids.is_id(question, "Q"):
+            raise bad("question must be a question id")
         via = self._via(data, default="board")
         j = self._job(id)
         if j["state"] not in JOB_ACTIVE:
@@ -1220,14 +1211,17 @@ class Api:
         target = (s.get("terminal_address") or s.get("terminal_name")) if s else None
         mach = (s.get("machine") if s else None) or j.get("machine")
         backend = (s.get("backend") or "hc") if s else None
-        if s and not s.get("closed") and backend == "hc" and (mach or self.machine) == self.machine and target:
-            if self._send_hc_keys(target, list(ALLOWED_KEYS[key_name])):
-                return Response(200, {"ok": True, "job": id, "session": s["id"], "terminal": target,
-                                      "sent": key_name, "queued": False})
-        text = "y" if key_name == "y" else ""
-        self._append(self._you("session.input.queued",
-                               {"job": id, "text": text, "keys": key_name, "from": self.owner_actor},
-                               via, job=id))
+        how, body = keypress.press(
+            self.store, j, s, key_name, sender=self.owner_actor, question=question,
+            local=bool(s and not s.get("closed") and backend == "hc" and (mach or self.machine) == self.machine
+                       and target),
+            read=lambda lines: self._read_hc_screen(target, lines), send=lambda keys: self._send_hc_keys(target, keys))
+        if how == "gone":
+            raise conflict(f"not pressed: the dialog of {question} is not open any more")
+        if how != "queue":
+            return Response(200, {"ok": True, "job": id, "session": s["id"], "terminal": target,
+                                  "sent": key_name, "queued": False, **({"unsure": True} if how == "unsure" else {})})
+        self._append(self._you(keypress.QUEUED, body, via, job=id))
         return Response(200, {"ok": True, "job": id, "session": s["id"] if s else None,
                               "sent": key_name, "queued": True})
 

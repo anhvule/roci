@@ -364,17 +364,25 @@ class NotToldTest(RunCase):
                 self.wait()
                 self.assertEqual((self.told(), self.seqs(UNCONFIRMED)), ([], [self.seq(j, WORDS)]))
 
-    def test_a_queued_key_press_is_only_noted(self):
-        for key, text in (("enter", ""), ("y", "y"), (None, "")):       # None: queued again, `keys` is gone
+    def test_a_key_press_stored_as_input_is_neither_typed_nor_noted(self):
+        for key, text in (("enter", ""), ("y", "y")):
             with self.subTest(key=key):
                 self.setUp()
                 self.backend.send = lambda ref, words, only_if=None: self.lose(words)
                 j = self.fresh()
-                q = self.record("session.input.queued", {"job": j, "text": text, "from": "owner",
-                                                          **({"keys": key} if key else {})}, job=j)
+                self.record("session.input.queued", {"job": j, "text": text, "from": "owner", "keys": key}, job=j)
                 self.tick(2)
                 self.wait()
-                self.assertEqual((self.notes(j), self.told(), self.seqs(UNSURE)), ([f"inbox:{q.seq}:unsure"], [], []))
+                self.assertEqual((self.notes(j), self.told(), self.seqs(UNSURE)), ([], [], []))
+                self.assertNotIn(text, self.tried)
+
+    def test_input_without_text_is_only_noted(self):
+        self.backend.send = lambda ref, words, only_if=None: self.lose(words)
+        j = self.fresh()
+        q = self.record("session.input.queued", {"job": j, "text": "", "from": "owner"}, job=j)
+        self.tick(2)
+        self.wait()
+        self.assertEqual((self.notes(j), self.told(), self.seqs(UNSURE)), ([f"inbox:{q.seq}:unsure"], [], []))
 
     def lose(self, words):
         self.tried.append(words)

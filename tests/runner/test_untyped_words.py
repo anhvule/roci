@@ -354,24 +354,19 @@ class ActiveRunTest(EveryJob, UntypedCase):
         self.go(12)
         self.typed_once(WORDS)
 
-    def test_a_key_press_stays_one(self):
+    def test_a_key_press_stored_as_input_is_never_typed(self):
+        """An older core stored it. Nothing is typed, so no answer can be lost and nothing is queued again."""
         first = self.record(QUEUED, {"job": self.j, "text": "y", "keys": "y", "from": "owner"}, job=self.j)
         back = self.lose(is_sent)
         self.tick(2)
         back()
-        again = self.store.events(type=QUEUED)[-1]
-        self.assertEqual((again.key, again.body), (f"inbox:{first.seq}:again", {**first.body, "order": first.seq}))
-        self.fails = {"y": "lost"}
         self.go()
-        self.assertEqual((self.tried.count("y"), self.messages()), (1, []), "it has no words to quote")
+        self.assertEqual((self.tried.count("y"), self.messages()), (0, []))
+        self.assertEqual([e.seq for e in self.store.events(type=QUEUED) if e.body.get("keys")], [first.seq])
 
     def test_a_key_press_on_a_lost_job_is_not_told(self):
         self.record(QUEUED, {"job": self.j, "text": "y", "keys": "y", "from": "owner"}, job=self.j)
-        back, back2 = self.lose(is_sent), self.lose(is_again, stored=False)
-        self.tick(2)
         self.record("job.lost", {"reason": "lease"}, job=self.j)
-        back()
-        back2()
         self.go()
         self.assertEqual((self.tried, self.messages()), ([], []))
 

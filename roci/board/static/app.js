@@ -29,7 +29,8 @@
     "job.started", "job.progress", "job.waiting", "job.resumed", "job.result", "job.lost", "job.retry",
     "job.cancelled", "job.cleaned", "job.handoff", "session.started", "session.status",
     "session.reattached", "session.resumed", "session.closed", "session.input.queued",
-    "session.input.sent", "session.input.typed", "session.input.unsure", "session.input.unconfirmed", "question.asked", "question.routed", "question.answered",
+    "session.input.sent", "session.input.typed", "session.input.unsure", "session.input.unconfirmed",
+    "session.keys.queued", "session.keys.sent", "session.keys.pressed", "session.keys.missed", "question.asked", "question.routed", "question.answered",
     "effect.requested", "effect.approved", "effect.declined", "effect.sent", "effect.failed", "effect.reconciled",
     "manager.decided", "agent.turn", "timer.set", "timer.fired", "schedule.fired", "tick",
     "linear.ticket.changed", "linear.mention", "jira.issue.changed", "jira.mention", "github.pr.changed", "github.pr.merged",
@@ -1446,7 +1447,8 @@
     paintKeyFeedback(key);
   }
 
-  function quickKeyBar(key, jobId) {
+  // `question`: the card of the dialog the key is for, when the buttons are on one
+  function quickKeyBar(key, jobId, question) {
     const fb = st.keyFb[key];
     return h("div", { class: "key-bar", dataset: { keyBar: jobId } },
       QUICK_KEYS.map(([val, label, fbLabel]) => h("button", {
@@ -1456,9 +1458,10 @@
           const btn = e.currentTarget;
           btn.disabled = true;
           try {
-            const r = await post("v1/jobs/" + enc(jobId) + "/keys", { keys: val });
+            const r = await post("v1/jobs/" + enc(jobId) + "/keys", question ? { keys: val, question } : { keys: val });
             problem("");
-            setKeyFeedback(key, "Sent " + fbLabel + (r && r.queued ? " (queued)" : ""), false);
+            if (r && r.unsure) setKeyFeedback(key, fbLabel + " may not have been pressed. Look at the session.", true);
+            else setKeyFeedback(key, "Sent " + fbLabel + (r && r.queued ? " (queued)" : ""), false);
             const ps = st.peeks[key];
             if (ps && ps.open) {
               setTimeout(() => {
@@ -1624,7 +1627,7 @@
     return [
       h("div", { class: "q-ctl", dataset: { blockedCtl: q.id } },
         peekButton(key, q.job, false),
-        quickKeyBar(key, q.job)),
+        quickKeyBar(key, q.job, q.id)),
       peekHost(key, q.job, false),
     ];
   }
@@ -2929,6 +2932,10 @@
       case "session.input.unsure": return ["The message may not have arrived", b.error || ""];
       case "session.input.unconfirmed": return ["No sign that the message arrived", ""];
       case "session.input.withdrawn": return ["Message withdrawn", b.reason || ""];
+      case "session.keys.queued": return ["Key press queued for the session", b.keys || ""];
+      case "session.keys.sent": return ["Key press goes to the session", ""];
+      case "session.keys.pressed": return [b.seen ? "The agent reacted to the key press" : "Key pressed", ""];
+      case "session.keys.missed": return [b.unsure ? "The key may not have been pressed" : "Key not pressed", b.reason || ""];
       case "question.asked": return ["Question asked", clip(b.text, 240)];
       case "question.routed": return ["Question sent to " + who(b.to), b.note || ""];
       case "question.answered": return ["Answered by " + by, clip(b.answer || b.option, 200) + (b.source ? " (source: " + b.source + ")" : "")];

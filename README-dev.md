@@ -33,6 +33,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/secrets.py     secret(name, env_var=None): Keychain, then env; never logged
   roci/sleep.py       when an idle session may sleep (pure)
   roci/talk.py        the plan for where the owner's words to a goal go (pure)
+  roci/keypress.py    a key press of the owner for a job's terminal: direct, or queued for its runner
 bin/                  the `roci` command and the start, stop and restart scripts
 packs/                the built-in packs: packs/core/, packs/jira/, packs/news-digest/
 tests/                unittest packages, one folder per area: tests/store/, tests/engine/, tests/packs/, …
@@ -1076,8 +1077,28 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   lost or is cancelled during the wait. Just before Roci nudges the agent the wait ends (`last_look`), because
   the agent's next turn is then no sign; what the core did not take at that moment has no sign from then on
   (`_no_sign`, in memory). `session.input.sent` of such input carries `nudged`: true when a nudge typed on this
-  turn is not answered yet, so nothing is a sign, else false. Without the field (an older runner, a queued key
-  press) there is only the note. The job's state, result and nudges do not change.
+  turn is not answered yet, so nothing is a sign, else false. Without the field (an older runner)
+  there is only the note. The job's state, result and nudges do not change.
+- Key presses (y, enter, esc, ctrl-c; `roci/keypress.py`) are no input. `keypress.press` serves
+  `POST /v1/jobs/{id}/keys {keys, question?}` and Telegram's buttons. `question` is the card he used; one that is
+  not the job's newest open `blocked` card is refused (409, or a toast). On the core's machine the key goes straight
+  to `hc keys`, for a card only when its screen is still the terminal's. A call that may have worked is not queued
+  (`unsure: true` in the reply). Everything else is stored as `session.keys.queued {job, keys, from, session, status,
+  turn, question?}`: what he pressed and what he saw.
+  `runner/presses.py` (`KeyPresses`, `runner.presses`) presses it, before any words are typed (`Runner.tend`), when
+  `_why_not` finds nothing: same session and turn, the agent running, and either blocked ever since the card was
+  asked with the card's screen still shown, or `working` as he saw it (esc and ctrl-c only, not from a card). It first
+  stores `session.keys.sent` (key `keys:<seq>:claim`, `by` = this process) and presses only when the core confirms its
+  own claim. One outcome follows (key `keys:<seq>:outcome`): `session.keys.pressed`, or `session.keys.missed {reason,
+  unsure?}`. A press that is not made gets `session.keys.missed` under the claim's key, so it excludes a claim. A
+  press with no known outcome waits the start grace for the session to move on (`pressed {seen: true}`), else it is
+  `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
+  other status seen in between gets a card of its own when a press runs into it (`new_dialog`).
+  `engine/presses.py`: `give_up` ends a press nobody claimed when its job is over, its session closed or 60 s have
+  passed (`WAIT_S`; only with `tell_undelivered=True`), and `tell` sends one `telegram.send` problem per `missed` (key
+  `keys:<seq>:told`). An older runner ignores these events. Presses that an older core stored as
+  `session.input.queued` with `keys` are withdrawn, by the core (`withdraw_old`) and by the runner
+  (`_without_old_presses`), and cause no message. The fold has no handler for these kinds.
 - Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
   `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
   `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped

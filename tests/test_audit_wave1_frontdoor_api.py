@@ -481,7 +481,8 @@ class ApiWave1Test(ServerCase):
         with patch.object(self.srv.api, "_send_hc_keys", return_value=False):
             res = self.c.post(f"/v1/jobs/{jid}/keys", {"keys": "y", "via": "board"})
             self.assertEqual((res["ok"], res["sent"], res["queued"]), (True, "y", True))
-            self.assertEqual(self.store.inbox(jid)[-1]["text"], "y")
+            self.assertEqual([e.body["keys"] for e in self.store.events(type="session.keys.queued")], ["y"])
+            self.assertEqual(self.store.inbox(jid), [], "a key press is no text to type")
 
 
 # --- 4. Telegram Commands, Inline Buttons, Forwards & Photos ---------------------------------
@@ -624,7 +625,7 @@ class TelegramWave1Test(unittest.TestCase):
                                      "backend": "hc", "terminal_name": "t1", "terminal_address": "t1",
                                      "status": "blocked"}, job=jid)
         qid = w.record("question.asked", {
-            "text": "t1 is blocked. Proceed? [y/N]",
+            "text": "t1 is blocked. Its screen:\nProceed? [y/N]",
             "tags": ["approval", "blocked"],
             "allow_text": False,
             "options": [{"id": "done", "label": "I handled it in the terminal"}],
@@ -638,7 +639,8 @@ class TelegramWave1Test(unittest.TestCase):
 
         # Tap "Send y" (index 1) -> sends keys via hc without closing the question card
         calls = []
-        with patch.object(w.svc, "_send_hc_keys", side_effect=lambda t, k: (calls.append((t, k)), True)[1]):
+        with patch.object(w.svc, "_send_hc_keys", side_effect=lambda t, k: (calls.append((t, k)), True)[1]), \
+                patch.object(w.svc, "_read_hc_screen", return_value="Proceed? [y/N]\n"):
             w.svc.handle_update(tap(40, f"t:{row['id']}:1", row["msg_id"]))
         self.assertEqual(calls, [("t1", ["y", "enter"])])
         self.assertIn("Sent y", w.bot.answers[-1]["text"])
