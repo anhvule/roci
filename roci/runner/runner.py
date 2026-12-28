@@ -2014,9 +2014,9 @@ class Runner:
                 sent = next((e for e in evs if e.get("type") == SENT and e.get("job") == jid
                              and (e.get("body") or {}).get("input_seq") == seq), None)
                 if job is None or (sent is not None and seq not in open_inputs(evs, jid)):
-                    # nothing to follow up, or its outcome is stored; the core may have stored an active
-                    # run job's `session.input.unsure` and only its answer was lost
-                    if sent is not None and "nudged" in sent["body"] and self._stored(evs, UNSURE, seq) \
+                    # nothing to follow up, or its outcome is stored; the core may have stored
+                    # `session.input.unsure` and only its answer was lost
+                    if sent is not None and self._stored(evs, UNSURE, seq) \
                             and not self._stored(evs, UNCONFIRMED, seq):
                         self._unsure.setdefault(seq, (jid, gid, since))
                 elif sent is None:

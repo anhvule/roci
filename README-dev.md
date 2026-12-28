@@ -1110,7 +1110,8 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   progress note and sends no new result, so the runner stores `session.input.unsure {job, input_seq, session,
   turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended (or was lost or cancelled) during the typing. Once the start
   grace has passed it stores `session.input.unconfirmed {job, input_seq}` (key `inbox:<seq>:unconfirmed`),
-  unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). After a
+  unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). One whose
+  answer to `session.input.unsure` was lost is followed up too, on every kind of job (`_settle_open`). After a
   restart the runner reads its own unsure inputs with no outcome back from the events (`_seed_unsure`), and
   the wait starts again. On `session.input.unconfirmed` `engine.talk.tell_unsure` tells the owner, with the
   text and the key of a talk job's unsure words, so once per message; workflow input is stored the same way
