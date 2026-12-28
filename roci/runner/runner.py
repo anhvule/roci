@@ -213,7 +213,8 @@ class Runner:
         self._finished_inbox: set = set()
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
-        self._unsure: dict = {}             # input seq -> (job, goal, since): typed into a done job, may be lost
+        self._unsure: dict = {}             # input seq -> (job, goal, since): stored as unsure, may be lost
+        self._no_sign: set = set()          # input seqs not settled before a nudge: the agent's turn is no sign
         self._open: dict = {}               # input seq -> [job, goal, since, error]: no outcome stored
         self._open_seeded = False
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
@@ -1781,7 +1782,7 @@ class Runner:
         pending = self.client.inbox(job["id"])
         if not pending:
             return pending
-        order, only = {}, {}
+        order, only, keys = {}, {}, set()
         for e in self.client.events(goal=job["goal"], type="session.input.queued", all_pages=True):
             b = e.get("body") or {}
             o = b.get("order")
@@ -1789,9 +1790,12 @@ class Runner:
                 order[e.get("seq")] = o
             if b.get("only_at"):
                 only[e.get("seq")] = b["only_at"]
+            if b.get("keys"):
+                keys.add(e.get("seq"))
         for item in pending:
             item["order"] = order.get(item["seq"], item["seq"])
             item["only_at"] = only.get(item["seq"])
+            item["key_press"] = item["seq"] in keys
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
@@ -1821,6 +1825,11 @@ class Runner:
             body = {"job": jid, "input_seq": seq, "turn": info.turn}
             if session and session.get("id"):
                 body["session"] = session["id"]     # typed input counts per session (talk.unused_fresh)
+            if job.get("state") in JOB_ACTIVE and job.get("mode") != TALK and item.get("text") \
+                    and not item.get("key_press"):
+                # a lost one is followed up, not only noted; true: a nudge on this turn is not answered yet
+                mem = self.mem.get((jid, int(job.get("attempt") or 1)))
+                body["nudged"] = mem is not None and mem.nudge_turn == info.turn
             # `tracked`: an outcome follows, so a stop before it can be told from a success
             ev = self.emit(SENT, {**body, "tracked": True}, job=jid, key=f"inbox:{seq}:sent")
         except Exception as e:  # noqa: BLE001 — not recorded means not typed
@@ -1875,13 +1884,14 @@ class Runner:
 
     def _store_outcomes(self) -> None:
         """Before anything is typed in a pass: store the outcomes the core did not take, and after a
-        restart find this machine's inputs that have none."""
+        restart find this machine's inputs that have none, or that are unsure and not settled."""
         try:
             for seq, (type_, body, kw) in sorted(self._outbox.items()):
                 self.emit(type_, body, **kw)
                 del self._outbox[seq]
             if not self._open_seeded:
                 self._seed_open()
+                self._seed_unsure()
                 self._open_seeded = True
         except Exception as e:  # noqa: BLE001 — the rest of the pass goes on
             self.log(f"what typed input came to is not stored or read, again next tick: {type(e).__name__}: {e}")
@@ -1898,10 +1908,11 @@ class Runner:
     def _settle_open(self, only: str | None = None, last_look: bool = False) -> None:
         """Each input with no stored outcome gets one. The agent was seen to act on it
         (`talking.unsure_inputs`): `session.input.typed {seen}`. Else, on a job that is over:
-        `session.input.unsure`, which `_settle_unsure` follows up. On an active run job the note of a known
-        failure, once the start grace has passed since the core could be asked, or now with `last_look`
-        (Roci is about to nudge the agent, so the agent's next turn is no sign). An active talk job
-        settles it when it ends (`TalkJobs._end`)."""
+        `session.input.unsure`, which `_settle_unsure` follows up. On an active run job what a known failure
+        gets (`_note_unsure`), once the start grace has passed since the core could be asked, or now with
+        `last_look` (Roci is about to nudge the agent, so the agent's next turn is no sign); that was the
+        wait, so `_settle_unsure` does not wait again. An active talk job settles it when it ends
+        (`TalkJobs._end`)."""
         for seq, item in sorted(self._open.items()):
             jid, gid, since, error = item
             if only is not None and jid != only:
@@ -1914,36 +1925,51 @@ class Runner:
                 sent = next((e for e in evs if e.get("type") == SENT and e.get("job") == jid
                              and (e.get("body") or {}).get("input_seq") == seq), None)
                 if job is None or (sent is not None and seq not in open_inputs(evs, jid)):
-                    pass                    # nothing to follow up, or its outcome is stored
+                    # nothing to follow up, or its outcome is stored; the core may have stored an active
+                    # run job's `session.input.unsure` and only its answer was lost
+                    if sent is not None and "nudged" in sent["body"] and self._stored(evs, UNSURE, seq) \
+                            and not self._stored(evs, UNCONFIRMED, seq):
+                        self._unsure.setdefault(seq, (jid, gid, since))
                 elif sent is None:
                     if not waited:
                         continue            # the core may still be storing it
-                elif seq not in unsure_inputs(evs, jid)[0]:
+                elif seq not in self._no_sign and seq not in unsure_inputs(evs, jid)[0]:
                     self.emit(TYPED, {"job": jid, "input_seq": seq, "seen": True}, job=jid, key=f"inbox:{seq}:typed")
                 elif job.get("state") in JOB_ACTIVE and (job.get("mode") == TALK or not waited):
                     continue
                 else:
                     body = {k: v for k, v in sent["body"].items() if k != "tracked"}
-                    self._note_unsure(job, seq, body, error or NO_OUTCOME)
+                    self._note_unsure(job, seq, body, error or NO_OUTCOME, since)
             except ClientError as e:
                 self.log(f"{jid}: what typing input {seq} came to is not settled, again next tick: {e}")
                 continue
             del self._open[seq]
+            if seq not in self._unsure:
+                self._no_sign.discard(seq)
 
-    def _note_unsure(self, job, seq: int, sent: dict, error: str) -> None:
-        """Typing input `seq` failed and it may have arrived: a progress note on an active job. A job that
-        is over takes no note (it may also have ended during the typing): `session.input.unsure`, which
-        `_settle_unsure` follows up."""
+    @staticmethod
+    def _stored(evs, type_: str, seq: int) -> bool:
+        return any(e.get("type") == type_ and (e.get("body") or {}).get("input_seq") == seq for e in evs)
+
+    def _note_unsure(self, job, seq: int, sent: dict, error: str, since: str | None = None) -> None:
+        """Typing input `seq` failed and it may have arrived: a progress note on an active job. On an active
+        run job (`nudged` in `sent`), and on a job that is over and takes no note (it may also have ended
+        during the typing), `session.input.unsure`, which `_settle_unsure` follows up. `since`: when the
+        wait for a sign began on an active job, else now."""
         jid = job["id"]
+        followed = "nudged" in sent
+        sent = {k: v for k, v in sent.items() if k != "nudged"}
         if job.get("state") in JOB_ACTIVE:
             ev = self.emit("job.progress", {"text": f"Queued input {seq} may not have reached the "
                                                     f"agent: typing it failed ({error})."},
                            job=jid, key=f"inbox:{seq}:unsure")
-            if not (ev.get("body") or {}).get("_rejected"):
+            if not followed and not (ev.get("body") or {}).get("_rejected"):
                 return
+        else:
+            since = None
         self.emit(UNSURE, {**sent, "error": error}, job=jid, key=f"inbox:{seq}:unsure:done")
         # the clock, not this pass's time: the failed call itself can take longer than the wait
-        self._unsure[seq] = (jid, job["goal"], self.clock())
+        self._unsure[seq] = (jid, job["goal"], since or self.clock())
 
     def _seed_unsure(self) -> None:
         """After a restart: this machine's unsure inputs with no outcome stored wait again."""
@@ -1953,20 +1979,23 @@ class Runner:
             if e.get("source") == self.source and isinstance(seq, int) and seq not in over:
                 self._unsure.setdefault(seq, (e.get("job"), e.get("goal"), self.now))
 
-    def _settle_unsure(self) -> None:
-        """Each input that may not have reached a done job's session, once the start grace has passed
-        since: `session.input.unconfirmed` unless the agent was seen to act on it
+    def _settle_unsure(self, only: str | None = None, last_look: bool = False) -> None:
+        """Each input stored as unsure, once the start grace has passed since, or now with `last_look` (as
+        in `_settle_open`): `session.input.unconfirmed` unless the agent was seen to act on it
         (`talking.unsure_inputs`). The core tells the owner about his own."""
         for seq, (jid, gid, since) in sorted(self._unsure.items()):
-            if ids.seconds_between(self.now, since) < self.resume_wait_s:
+            if only is not None and jid != only:
+                continue
+            if not last_look and ids.seconds_between(self.now, since) < self.resume_wait_s:
                 continue
             try:
-                if seq in unsure_inputs(self.client.events(goal=gid, all_pages=True), jid)[0]:
+                if seq in self._no_sign or seq in unsure_inputs(self.client.events(goal=gid, all_pages=True), jid)[0]:
                     self.emit(UNCONFIRMED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:unconfirmed")
             except ClientError as e:
                 self.log(f"{jid}: whether input {seq} arrived is not settled, again next tick: {e}")
                 continue
             del self._unsure[seq]
+            self._no_sign.discard(seq)
 
     def _tend_finished_inputs(self) -> None:
         """A `done` run job of an active goal keeps its session watched: its `session.status` is
@@ -1977,7 +2006,6 @@ class Runner:
         self._snaps = {}
         self._live_rows = {}
         if not self._finished_seeded:
-            self._seed_unsure()
             self._finished_seeded = True
             for st in ("done", "failed", "lost"):
                 for j in self.client.list_jobs(state=st):
@@ -2642,9 +2670,15 @@ class Runner:
         if a.kind == "nudge":
             text = self.adapter(worker).resume_text(job) if worker else "Continue the job."
             self._settle_open(only=jid, last_look=True)
+            self._settle_unsure(only=jid, last_look=True)
+            # the core did not take these: what the agent does after the nudge says nothing about them
+            left = {seq for d in (self._open, self._unsure) for seq, item in d.items() if item[0] == jid}
             try:
                 self._send_at_rest(backend, ref, info, text)
+                self._no_sign |= left
             except BackendError as e:
+                if e.kind != "status_mismatch":         # else nothing was typed
+                    self._no_sign |= left
                 self.log(f"{jid}: nudge not sent, trying again next tick: {e}")
                 m = self.mem.get((jid, att))
                 if m is not None:

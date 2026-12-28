@@ -296,7 +296,7 @@ class JobStateTest(DoneCase):
         self.tick(61)
         self.ends(j, WORDS)
 
-    def test_an_active_run_job_keeps_its_note_and_nothing_else(self):
+    def test_an_active_run_job_keeps_its_note_and_is_told_once(self):
         self.g, j, s = self.started()
         self.fails = {WORDS: "lost"}
         self.at_rest(j, 1)
@@ -308,7 +308,8 @@ class JobStateTest(DoneCase):
         self.tick(61)
         self.restart()
         self.tick(61)
-        self.assertEqual((self.told(), self.seqs(UNSURE), self.seqs(UNCONFIRMED)), ([], [], []))
+        self.assertEqual((self.told(), self.seqs(UNSURE), self.seqs(UNCONFIRMED)),
+                         ([WORDS], [self.seq(j, WORDS)], [self.seq(j, WORDS)]))
 
 
 class UnsureInputsTest(unittest.TestCase):

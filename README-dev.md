@@ -1032,11 +1032,18 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   core did not take is stored on a later pass (`_store_outcomes`); after a restart the runner reads its own
   open inputs back from the events (`_seed_open`). `_settle_open` gives each an outcome and types nothing:
   `session.input.typed {seen: true}` when `talking.unsure_inputs` finds a sign that it arrived; on a job that
-  is over `session.input.unsure`, followed up as below; on an active run job the `inbox:<seq>:unsure` progress
-  note once the start grace has passed, or just before Roci nudges the agent, because its next
-  turn is then no sign (no message to the owner). An active talk job counts it when it ends. A
+  is over `session.input.unsure`, followed up as below; on an active run job what a known failure gets (next
+  point) once the start grace has passed, or just before a nudge. An active talk job counts it when it ends. A
   `session.input.sent` without `tracked` (an older runner, or a sleeping session woken by the words) is
   never open.
+- An active run job (any active job but a talk job) whose input may not have arrived gets the
+  `inbox:<seq>:unsure` progress note at once and, beside it, the same `session.input.unsure`, wait and
+  `session.input.unconfirmed` as a done job (next point), so the owner is told once, also when the job ends, is
+  lost or is cancelled during the wait. Just before Roci nudges the agent the wait ends (`last_look`), because
+  the agent's next turn is then no sign; what the core did not take at that moment has no sign from then on
+  (`_no_sign`, in memory). `session.input.sent` of such input carries `nudged`: true when a nudge typed on this
+  turn is not answered yet, so nothing is a sign, else false. Without the field (an older runner, a queued key
+  press) there is only the note. The job's state, result and nudges do not change.
 - Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
   `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
   `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped

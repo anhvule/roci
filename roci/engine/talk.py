@@ -10,8 +10,8 @@
   saved goal messages stranded behind a sleeping session. Each move withdraws and requeues the
   input once. A cutover skips input from before the first run. When a move fails, the owner is told.
 - `tell_unsure(store, registry, events, now)`: tells the owner once about each message that a talk job
-  could not confirm (`unsure_inputs` in its result) or that may not have reached the session of a done
-  job (`session.input.unconfirmed`).
+  could not confirm (`unsure_inputs` in its result) or that may not have reached the session of a run
+  job or a done job (`session.input.unconfirmed`).
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -262,8 +262,8 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
 def tell_unsure(store, registry, events, now: str) -> list:
     """For each message that `events` name as one which may not have reached the agent: one
     `telegram.send` problem, keyed by it, with its words. A talk job's result names them in
-    `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a done run or talk
-    job, told only when the owner wrote it (workflow input is not his to send again). Both come from the
+    `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a run job or of a
+    done talk job, told only when the owner wrote it (workflow input is not his to send again). Both come from the
     runner; an older one sends neither. Nothing is queued again: they may have arrived. Returns the seqs
     told now."""
     from .core import apply
