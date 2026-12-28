@@ -4,6 +4,11 @@
 the agent turned busy or words wait for it), wakes an asleep waiting job once words are queued for it,
 and rotates a session whose context window reached its worker's cap. The runner holds one as
 `runner.sleeping` and calls it from its pass; starting the new terminal stays with the runner.
+
+The event is stored first and the terminal changes after it: a core that does not take `session.slept` or
+`session.woke` costs no terminal. What is left when the runner stops in between is read from the events:
+a mark whose terminal still runs, or is gone, is carried out by `tend_sleep`; a wake whose terminal never
+started (`waking`) is started again by `tend_asleep`.
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ class SessionSleeper:
         self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
         self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
+        self._refused: set = set()          # keys of the events whose refusal is logged
 
     @property
     def now(self) -> str:
@@ -64,6 +70,18 @@ class SessionSleeper:
         evs.sort(key=lambda e: int(e.get("seq") or 0))
         return s["id"] in sleep_rules.asleep_ids(evs)
 
+    def crashed(self, s: dict, job: dict) -> bool:
+        """Whether session `s` of an active job, whose terminal is gone, was at work when it went: its last stored
+        status is not at rest, or words were typed into it after that status. Then it did not go to sleep, whatever
+        its mark says. The session of a job that is over is never recovered, so it just closes."""
+        if job.get("state") not in ("running", "waiting"):
+            return False
+        if s.get("status") not in recovery.AT_REST:
+            return True
+        sent = self._newest(job, s["id"], "session.input.sent")
+        status = self._newest(job, s["id"], "session.status")
+        return sent is not None and (status is None or int(sent["seq"]) > int(status["seq"]))
+
     def _log_once(self, sid: str, msg: str) -> None:
         """For what would come back every pass: each distinct line once per sleep of the session."""
         said = self._slept_logged.setdefault(sid, set())
@@ -71,12 +89,22 @@ class SessionSleeper:
             said.add(msg)
             self.log(msg)
 
+    def _taken(self, ev: dict, key: str, what: str) -> bool:
+        """Whether the core took this event; a refusal that comes back on every try is logged once."""
+        why = (ev.get("body") or {}).get("_rejected")
+        if why and key not in self._refused:
+            self._refused.add(key)
+            self.log(f"{what} refused by the core, tried again later: {why}")
+        return not why
+
     def tend_sleep(self) -> None:
         """Carry out the core's `session.slept` marks for terminals on this machine: close one that
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
-        `session.woke` when the agent turned busy or words wait for it. A session that goes wrong (its
-        terminal cannot be read, say) stays as it is until a later pass, and the others go on. Only a core
-        that does not answer (or answers 5xx) ends the pass: the others would wait for it too."""
+        `session.woke` when the agent turned busy or words wait for it. One whose terminal is gone already is
+        closed even when words wait: they wake it like any sleeping session. When it went while the agent was
+        at work (`crashed`), the mark is cancelled and the runner recovers it like any other crash. A session
+        that goes wrong (its terminal cannot be read, say) stays as it is until a later pass, and the others
+        go on. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
         last = self._sleep_at
         if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
             return
@@ -111,12 +139,16 @@ class SessionSleeper:
                     continue
                 ref, info = self._locate(backend, s, jid)
                 busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
-                pending = bool(self.client.inbox(jid))
-                if busy or pending:
-                    why = "the agent turned busy" if busy else "words wait for it"
-                    self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
-                              job=jid, key=f"{sid}:woke:cancel:{e.get('seq')}")
-                    self._slept_todo.pop(sid, None)
+                pending = info.exists and bool(self.client.inbox(jid))
+                crashed = not info.exists and self.crashed(s, job)
+                if busy or pending or crashed:
+                    why = "the agent turned busy" if busy else "words wait for it" if pending \
+                        else "its terminal went while the agent was at work"
+                    key = f"{sid}:woke:cancel:{e.get('seq')}"
+                    woke = self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
+                                     job=jid, key=key)
+                    if self._taken(woke, key, f"{jid}: cancelling the sleep of {name}"):
+                        self._slept_todo.pop(sid, None)
                     continue
                 if info.exists:
                     try:
@@ -128,8 +160,10 @@ class SessionSleeper:
                     self._drop_live_row(backend.name, info.name, info.address)
                 n = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
                          if (x.get("body") or {}).get("session") == sid])
-                self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid,
-                          key=f"{sid}:closed:sleep:{n}")
+                key = f"{sid}:closed:sleep:{n}"
+                closed = self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid, key=key)
+                if not self._taken(closed, key, f"{jid}: closing {name} for its sleep"):
+                    continue
                 self._slept_todo.pop(sid, None)
                 self._watching_stop(jid)
                 self.log(f"{jid}: {s.get('terminal_name')} asleep after {int(b.get('after_min') or 0)} min at rest; "
@@ -139,10 +173,49 @@ class SessionSleeper:
                     raise
                 self._log_once(sid, f"{jid}: sleep of {name} failed, tried again later: {type(err).__name__}: {err}")
 
-    def tend_asleep(self, job, s, backend, worker) -> None:
+    def _newest(self, job, sid: str, type_: str) -> dict | None:
+        """The session's newest event of this type that the core took."""
+        evs = [e for e in self.client.events(goal=job["goal"], type=type_, all_pages=True)
+               if (e.get("body") or {}).get("session") == sid and not e["body"].get("_rejected")]
+        return max(evs, key=lambda e: int(e.get("seq") or 0), default=None)
+
+    def waking(self, job, s) -> dict | None:
+        """The `session.woke` that opened session `s` again while nothing is stored about its new terminal
+        yet, else None: the start failed, or the runner stopped, or `session.resumed` was not stored. The
+        first status of a terminal ends it (the row is no longer `starting`)."""
+        if s.get("closed") or s.get("status") != "starting":
+            return None
+        woke = self._newest(job, s["id"], sleep_rules.WOKE)
+        if woke is None or not woke["body"].get("reopen"):
+            return None
+        resumed = self._newest(job, s["id"], "session.resumed")
+        return woke if resumed is None or int(resumed["seq"]) < int(woke["seq"]) else None
+
+    @staticmethod
+    def woken_terminal(s, info) -> bool:
+        """Whether this is the terminal a wake started, not one from before the sleep (same address)."""
+        return info.exists and (WAKE_LABEL in (info.labels or {}) or info.address != s.get("terminal_address"))
+
+    def found_started(self, job, s, info, worker, woke: dict) -> bool:
+        """The terminal of a wake runs although its `session.resumed` is not stored (the start timed out, the
+        runner stopped, or the core did not answer): it is stored now, so the terminal is kept. The id of a
+        fresh agent is not known; the one of the agent before the sleep would give its context for this one's."""
+        body = {"session": s["id"], "how": "new_terminal", "status": "starting",
+                "terminal_name": s.get("terminal_name"), "terminal_address": info.address}
+        if (sleep_rules.config(worker) or {"wake": "fresh"})["wake"] == "fresh":
+            body.update(how="fresh", agent_session=None)
+        key = f"{woke.get('key')}:resumed"
+        what = f"{job['id']}: the terminal {s.get('terminal_name')} of a wake"
+        if not self._taken(self.emit("session.resumed", body, job=job["id"], key=key), key, what):
+            return False
+        self.log(f"{what} was already started: kept")
+        return True
+
+    def tend_asleep(self, job, s, backend, worker, woke: dict | None = None) -> None:
         """An active (waiting) job whose session is asleep: nothing happens until words are queued
-        for it; then a new terminal starts first and the same session row opens again
-        (`session.woke{reopen}` + `session.resumed`). The queued words are never its first message: the
+        for it; then the same session row opens again (`session.woke{reopen}`) and, once the core took that,
+        a new terminal starts (`session.resumed`). `woke`: the row is open since that event but the terminal
+        did not start (`waking`): only the start is tried again. The queued words are never its first message: the
         runner types them at rest like any others (`Runner._type_input`), so `session.input.sent` is stored
         first and a start that fails or is repeated types nothing twice. The first message is the worker's
         resume command; words that begin with it bring it themselves, so for them it is empty."""
@@ -163,18 +236,27 @@ class SessionSleeper:
         item = pending[0]
         brings = bool(resume_text) and str(item.get("text") or "").startswith(resume_text)
         # a backend without a rest status types only once the worker reported something: never start it empty
-        first = "" if brings and getattr(backend, "rest_status", True) else resume_text
+        # an older runner gave these words to a terminal that is gone since: `typed_before` keeps them from being
+        # typed, so the new agent gets the command
+        gave = woke is not None and woke.get("key") == self._woke_key(s, item) \
+            and woke["body"].get("typed") is not False
+        first = "" if brings and not gave and getattr(backend, "rest_status", True) else resume_text
         s_open = dict(s, closed=None, status="starting")
         ref = SessionRef(backend.name, self.machine, s.get("terminal_name") or "", None)
         info = backend.info(ref)
         fresh = cfg["wake"] == "fresh"
 
-        def _reopen() -> bool:
+        def _reopen() -> str | None:
+            """The key of the stored wake, or None when the core does not take it."""
+            if woke is not None:
+                return woke.get("key") or self._woke_key(s, item)
             body = {"session": s["id"], "reopen": True, "reason": f"input {item['seq']} queued"}
             if brings and not older:
                 body["typed"] = False       # tells it from an older runner's wake (`typed_before`)
-            woke = self.emit(sleep_rules.WOKE, body, job=jid, key=self._woke_key(s, item))
-            return not (woke.get("body") or {}).get("_rejected")
+            key = self._woke_key(s, item)
+            ev = self.emit(sleep_rules.WOKE, body, job=jid, key=key)
+            what = f"{jid}: waking {s.get('terminal_name')} for input {item['seq']}"
+            return key if self._taken(ev, key, what) else None
 
         # an older runner stopped after it started this terminal with the words as its first message: keep it
         # and only reopen the session. The address of before the sleep: a terminal that was never closed.
@@ -257,8 +339,8 @@ class SessionSleeper:
             return False
         if tokens is None or tokens < limit:
             return False
-        self._ctx_checked.pop(sid, None)
         if pending or job.get("state") == "running" or on not in cfg["while_waiting"]:
+            self._ctx_checked.pop(sid, None)
             ok = self._resume(recovery.Action(kind="new_terminal", reason="context_limit", fresh=True),
                               job, s, ref, info, backend, worker, count_resume=False, resume_reason="context_limit")
             if not ok:
@@ -272,6 +354,15 @@ class SessionSleeper:
             return True
         wakes = len([x for x in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
                      if (x.get("body") or {}).get("session") == sid])
+        key = f"{sid}:slept:{wakes}"
+        slept = self.emit(sleep_rules.SLEPT,
+                          {"session": sid, "job": jid, "wake": "fresh", "after_min": cfg["after_min"],
+                           "reason": "context_limit", "context_tokens": tokens},
+                          job=jid, key=key)
+        if not self._taken(slept, key, f"{jid}: context sleep of {s.get('terminal_name')}"):
+            return False
+        self._ctx_checked.pop(sid, None)
+        # from here on `tend_sleep` closes it too, should this not get to the end
         try:
             backend.stop(ref)
         except BackendError as e:
@@ -279,12 +370,6 @@ class SessionSleeper:
                 self.log(f"{jid}: context sleep stop {s.get('terminal_name')} failed: {e}")
                 return False
         self._drop_live_row(backend.name, info.name, info.address)
-        slept = self.emit(sleep_rules.SLEPT,
-                          {"session": sid, "job": jid, "wake": "fresh", "after_min": cfg["after_min"],
-                           "reason": "context_limit", "context_tokens": tokens},
-                          job=jid, key=f"{sid}:slept:{wakes}")
-        if (slept.get("body") or {}).get("_rejected"):
-            return False
         self.emit("session.closed", {"session": sid, "reason": "context_limit"}, job=jid,
                   key=f"{sid}:closed:sleep:{wakes}")
         self.emit("job.progress", {

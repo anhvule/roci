@@ -90,9 +90,9 @@ class WakeAndSleepReliabilityTest(_SleepCase):
         self.backend.fail_next_start = BackendError("backend busy", "timeout")
         self.tick(2)
 
-        # Start failed: session stays asleep and queued input is NOT marked sent or lost.
-        self.assertIsNotNone(self.store.get_session(s["id"])["closed"])
-        self.assertEqual(self.store.events(type="session.woke"), [])
+        # Start failed after the wake was stored: queued input is NOT marked sent or lost.
+        self.assertIsNone(self.store.get_session(s["id"])["closed"])
+        self.assertEqual(len(self.store.events(type="session.woke")), 1)
         self.assertEqual(self.store.events(type="session.input.sent"), [])
         self.assertEqual([i["seq"] for i in self.store.inbox(j)], [q.seq])
 
@@ -145,7 +145,7 @@ class WakeAndSleepReliabilityTest(_SleepCase):
         self.assertFalse(any("Rotated" in p for p in progress), progress)
         self.assertEqual(self.store.events(job=j, type="session.resumed"), [])
 
-    def test_context_sleep_does_not_mark_asleep_when_stop_fails(self):
+    def test_context_sleep_does_not_close_session_when_stop_fails_and_retries(self):
         ctx = {"val": 160000}
         self._setup_pack({"rotator": ROTATOR}, context_reader=lambda h, sid, cwd: ctx["val"])
         g, j, s = self.started(worker="rotator")
@@ -159,7 +159,7 @@ class WakeAndSleepReliabilityTest(_SleepCase):
 
         self.backend.stop = fail_stop
         self.tick(5)
-        self.assertEqual(self.store.events(type="session.slept"), [], "must not mark live terminal asleep")
+        self.assertEqual(len(self.store.events(type="session.slept")), 1, "stored before the stop")
         self.assertIsNone(self.store.get_session(s["id"])["closed"])
         self.assertIsNotNone(self.term(s))
 

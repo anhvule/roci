@@ -283,8 +283,8 @@ class SeveralTest(WakeCase):
 
     def test_other_words_first_still_start_with_the_command(self):
         self.asleep(WORDS, READY)
-        self.refuse(WOKE)           # the first terminal, with the command only, is replaced
-        self.ends(CMD, CMD, WORDS, READY)
+        self.refuse(WOKE)           # no terminal starts before the core took it
+        self.ends(CMD, WORDS, READY)
 
     def test_words_that_are_only_the_command(self):
         self.asleep(CMD)
@@ -368,7 +368,7 @@ class OtherRunnerTest(WakeCase):
         self.record("session.input.queued", {"job": self.j, "text": WORDS, "from": "roci", "only_at": "build"},
                     job=self.j)
         self.queue(self.j, READY)
-        self.stop_when(WOKE)
+        self.stop_when("session.resumed")
         with self.assertRaises(Stopped):
             self.tick(2)
         self.record("goal.step", {"from": "build", "to": "review"}, goal=self.g)
