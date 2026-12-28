@@ -113,6 +113,7 @@ class WaitingSleepTest(SleepRunnerCase):
         return g, j, s
 
     def test_words_that_start_with_the_resume_command_go_in_first(self):
+        """The first thing the agent gets, typed at rest: no command before them."""
         g, j, s = self.asleep_waiting()
         q = self.queue(j, "Continue ticket X-1. — Roci: stacked parent is ready.", sender="roci")
         self.tick(2)
@@ -120,7 +121,10 @@ class WaitingSleepTest(SleepRunnerCase):
         self.assertIsNone(row["closed"], "the same row opens again")
         t = self.term(row)
         self.assertIsNotNone(t, self.logs)
-        self.assertEqual(t.first_message, "Continue ticket X-1. — Roci: stacked parent is ready.")
+        self.assertEqual((t.first_message, t.sent), ("", []))
+        self.backend.set_status(t.name, "idle")
+        self.tick(2)
+        self.assertEqual(t.sent, ["Continue ticket X-1. — Roci: stacked parent is ready."])
         self.assertIn("--session-id", t.argv, "a fresh agent, not the old conversation")
         self.assertEqual(self.store.inbox(j), [], "marked sent: never typed twice")
         self.assertEqual(self.store.events(type="session.woke")[-1].body.get("reopen"), True)
