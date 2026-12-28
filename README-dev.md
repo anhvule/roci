@@ -324,7 +324,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   (anything else is 403).
 - The lease route skips a `live = false` worker (and appends `job.progress "worker not live"`
   once per attempt), a parked or final goal, a paused scope (`all`, machine, pack, goal,
-  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`.
+  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`. The route checks all
+  of `capacity` first: one value that is not a number is a 400, and nothing is leased or renewed.
 - Results: `PUT|GET /v1/jobs/{id}/files/{name}` under `<state>/results/<job>/`; `name` may hold
   `/` but never `..`, `.`, empty parts, a leading `/` or `~`; 20 MB at most.
 - Owner actions append: goal `stop|park` → `goal.state`; `pause|resume` → `core.paused|resumed

@@ -95,7 +95,8 @@ class JobLeaser:
     def lease(self, *, runner: str, machine: str, workers: list, capacity: dict, reclaim: list,
               agents: dict, talk: bool, caps: dict | None, now: str) -> dict:
         """`{jobs, reclaimed, refused, skipped, lease_s}` for one lease call. `caps` is what the runner
-        said about itself in this call (None: what it said last counts)."""
+        said about itself in this call (None: what it said last counts). The values of `capacity` are
+        whole numbers: the route checks them."""
         until = ids.add_seconds(now, self.lease_s)
         out = {"jobs": [], "reclaimed": [], "refused": [], "skipped": [], "lease_s": self.lease_s}
         # `jobs` holds every job this runner now holds a fresh token for, reclaimed ones first.
@@ -371,11 +372,7 @@ class JobLeaser:
             return None
         room = self._cap(p.said_of(r.worker), r.definition) - p.held.get((p.machine, r.cap_key), 0)
         if r.worker in p.capacity:
-            try:
-                room = min(room, int(p.capacity[r.worker]) - p.taken.get(r.cap_key, 0))
-            except (TypeError, ValueError):
-                from .app import bad        # not at the top: app imports this module
-                raise bad(f"capacity.{r.worker} must be a number") from None
+            room = min(room, p.capacity[r.worker] - p.taken.get(r.cap_key, 0))
         return "worker at capacity" if room <= 0 else None
 
     @staticmethod
@@ -443,10 +440,7 @@ class JobLeaser:
         cap = self._cap(said, definition)
         free = max(cap - p.held.get((p.machine, key), 0), 0)
         if name in p.capacity:
-            try:
-                free = min(free, max(int(p.capacity[name]) - p.taken.get(key, 0), 0))
-            except (TypeError, ValueError):
-                pass
+            free = min(free, max(p.capacity[name] - p.taken.get(key, 0), 0))
         if p.agents and name in p.agents:
             agents = list(p.agents[name])
         elif "agents" in said:

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest import mock
 
 from roci import ids
-from roci.api.app import ApiError
 from roci.api.leasing import JobLeaser, _Pass
 from roci.config import Config
 from roci.model import Event
@@ -91,11 +90,6 @@ class LeaseReadyTests(StepCase):
         out = self.lease()
         self.assertEqual((out["jobs"], out["skipped"]),
                          ([], [{"job": up["id"], "reason": f"waiting for stack ancestor {low}"}]))
-
-    def test_a_bad_capacity_matters_only_for_a_worker_with_a_ready_job(self):
-        j = self.job()
-        out = self.lease(workers=[WORKER, "other"], capacity={"other": "x"})
-        self.assertEqual([x["id"] for x in out["jobs"]], [j["id"]])
 
 
 class CountHeldTests(StepCase):
@@ -312,15 +306,8 @@ class AtCapTests(StepCase):
 
     def test_the_runners_capacity_against_the_jobs_taken_in_this_pass(self):
         self.assertIsNone(self.reason(capacity={WORKER: 1}, held={HERE: 1}))
-        self.assertIsNone(self.reason(capacity={WORKER: "1"}))
         self.assertEqual(self.reason(capacity={WORKER: 1}, taken={WORKER: 1}), "worker at capacity")
         self.assertEqual(self.reason(capacity={WORKER: 0}), "worker at capacity")
-
-    def test_a_capacity_that_is_not_a_number_is_a_400(self):
-        for bad in ("x", None):
-            with self.subTest(capacity=bad), self.assertRaises(ApiError) as cm:
-                self.reason(capacity={WORKER: bad})
-            self.assertEqual((cm.exception.status, str(cm.exception)), (400, f"capacity.{WORKER} must be a number"))
 
 
 class RouteByQuotaTests(StepCase):
@@ -396,7 +383,7 @@ class MachinesSnapshotTests(StepCase):
                 self.assertEqual(self.leaser._live_worker(p, WORKER, said)["agents"], want)
 
     def test_a_machine_that_is_not_in_the_list_is_added(self):
-        p = self.lease_pass(workers=[WORKER, "ghost"], capacity={WORKER: "x"}, said={WORKER: {"cap": 9}})
+        p = self.lease_pass(workers=[WORKER, "ghost"], said={WORKER: {"cap": 9}})
         self.assertEqual(self.leaser._machines_snapshot(p), [
             {"machine": "test", "home": True, "online": True, "paused": False, "priority": 7, "agents": {},
              "workers": {WORKER: {"cap": 2, "free": 2, "agents": list(self.reg.worker(WORKER).agents), "blocked": {}},
