@@ -490,17 +490,36 @@ def closed_dialogs(store, now: str) -> list:
     return out
 
 
+def _unsure_text(store, job: dict, seq, late: bool, owners) -> str | None:
+    """What the owner is told about input `seq` of `job`, or None when it is not his to hear of."""
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        return None
+    gid, q = job["goal"], store.get_event(seq)
+    if q is None or q.type != "session.input.queued" or q.job != job["id"]:
+        return None
+    if stored_old_press(store, seq):
+        return None                 # a key press that an older runner typed as text
+    sender = (q.body or {}).get("from")
+    if isinstance(sender, str) and sender.startswith(_ANSWER):
+        return _lost_answer(store, gid, sender[len(_ANSWER):], seq, owners)
+    if late and sender not in owners:
+        return None
+    return (f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
+            "type it again. Look at the session, and send it again if it is missing. It was: "
+            f"{_shown((q.body or {}).get('text'))}")
+
+
 def tell_unsure(store, registry, events, now: str) -> list:
     """For each message that `events` name as one which may not have reached the agent: one
     `telegram.send` problem, keyed by it, with its words. A talk job's result names them in
     `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a run job or of a
     done talk job, told only when the owner wrote it (workflow input is not his to send again). An answer to
     a question is told only when he gave it, with the question (`_lost_answer`). Both come from the
-    runner; an older one sends neither. Nothing is queued again: they may have arrived. Returns the seqs
-    told now."""
+    runner; an older one sends neither. Nothing is queued again: they may have arrived. An error on one message
+    is raised after the others were told. Returns the seqs told now."""
     from .core import apply
     owners = _owners(store)
-    out = []
+    out, failed = [], None
     for ev in events:
         b = ev.body or {}
         late = ev.type == "session.input.unconfirmed"
@@ -512,27 +531,17 @@ def tell_unsure(store, registry, events, now: str) -> list:
             continue
         gid = job["goal"]
         for seq in seqs:
-            if not isinstance(seq, int) or isinstance(seq, bool):
-                continue
-            q = store.get_event(seq)
-            if q is None or q.type != "session.input.queued" or q.job != ev.job:
-                continue
-            if stored_old_press(store, seq):
-                continue            # a key press that an older runner typed as text
-            sender = (q.body or {}).get("from")
-            if isinstance(sender, str) and sender.startswith(_ANSWER):
-                text = _lost_answer(store, gid, sender[len(_ANSWER):], seq, owners)
-            elif late and sender not in owners:
-                text = None
-            else:
-                text = (f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
-                        "type it again. Look at the session, and send it again if it is missing. It was: "
-                        f"{_shown((q.body or {}).get('text'))}")
-            if text is None:
-                continue
-            done = apply(store, [RequestEffect(key=f"inbox:{seq}:unsure:told", goal=gid, kind="telegram.send", payload={
-                "kind": "problem", "goal": gid, "text": text})], now, registry)
-            out += [seq] if done else []
+            try:
+                text = _unsure_text(store, job, seq, late, owners)
+                if text is not None and apply(store, [RequestEffect(
+                        key=f"inbox:{seq}:unsure:told", goal=gid, kind="telegram.send",
+                        payload={"kind": "problem", "goal": gid, "text": text})], now, registry):
+                    out.append(seq)
+            except Exception as e:     # noqa: BLE001 — raised below
+                _log.debug("telling the owner about input %s failed: %s: %s", seq, type(e).__name__, e)
+                failed = failed or e
+    if failed is not None:
+        raise failed
     return out
 
 
