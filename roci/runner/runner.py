@@ -76,6 +76,7 @@ TALK = "talk"
 # a done job's session is watched (status, later input) for these modes
 WATCHED_MODES = ("run", TALK)
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
+FINISHED_LINES = 5              # different errors logged for one finished job until it goes well again
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
 # on a new terminal of a resume (not of a wake): the key of its `session.resumed`, and the agent's id
 RESUMED_LABEL = "roci.resumed"
@@ -241,6 +242,9 @@ class Runner:
         self._lookups: dict = {}            # session id -> {job, goal, agent, cwd, first, since, …}
         self._continue_wait: dict = {}      # job -> when it first waited for the session it continues
         self._kept_seen: dict = {}          # session id -> first time it was seen as a kept shell
+        self._finished_said: dict = {}      # finished job id -> the lines logged about what goes wrong with it
+        self._finished_terminal = None      # the terminal of the finished job now handled, for that line
+        self._finished_unread: set = set()  # finished jobs watched whose status of this pass is not stored
         self._dialog_logged: set = set()    # dialog cards already logged (a refused pick or close)
         self.closing = Closing(os.path.join(self.state_dir, "dialogs.json"), lambda msg: self.log(msg))
         self._closing_logged: set = set()   # dialogs whose first failed close is logged
@@ -1331,11 +1335,12 @@ class Runner:
             if not ((name and i.name == name) or (address and i.address == address))
         ]
 
-    def _close_session(self, s: dict, reason: str) -> None:
+    def _close_session(self, s: dict, reason: str, found: tuple | None = None) -> None:
+        """`found`: the `(ref, info)` of its terminal when the caller has just read it."""
         backend = self.backends.get(s.get("backend"))
         if backend is not None and s.get("machine") in (None, self.machine):
             try:
-                ref, info = self._locate(backend, s, s.get("job") or "")
+                ref, info = found or self._locate(backend, s, s.get("job") or "")
                 if info.exists:
                     backend.stop(ref)
                     self._drop_live_row(backend.name, info.name, info.address)
@@ -2035,7 +2040,7 @@ class Runner:
                     and b.get("input_seq") not in typed and b.get("input_seq") not in self._untyped:
                 self._open.setdefault(b["input_seq"], [e.get("job"), e.get("goal"), None, None])
 
-    def _settle_open(self, only: str | None = None, last_look: bool = False) -> None:
+    def _settle_open(self, only: str | None = None, last_look: bool = False, skip=()) -> None:
         """Each input with no stored outcome gets one. The agent was seen to act on it
         (`talking.unsure_inputs`): `session.input.typed {seen}`. Else, on a job that is over:
         `session.input.unsure`, which `_settle_unsure` follows up. On an active run job what a known failure
@@ -2045,7 +2050,7 @@ class Runner:
         (`TalkJobs._end`)."""
         for seq, item in sorted(self._open.items()):
             jid, gid, since, error = item
-            if only is not None and jid != only:
+            if (only is not None and jid != only) or jid in skip:
                 continue
             try:
                 job = self.client.get_job(jid)
@@ -2109,12 +2114,12 @@ class Runner:
             if e.get("source") == self.source and isinstance(seq, int) and seq not in over:
                 self._unsure.setdefault(seq, (e.get("job"), e.get("goal"), self.now))
 
-    def _settle_unsure(self, only: str | None = None, last_look: bool = False) -> None:
+    def _settle_unsure(self, only: str | None = None, last_look: bool = False, skip=()) -> None:
         """Each input stored as unsure, once the start grace has passed since, or now with `last_look` (as
         in `_settle_open`): `session.input.unconfirmed` unless the agent was seen to act on it
         (`talking.unsure_inputs`). The core tells the owner about his own."""
         for seq, (jid, gid, since) in sorted(self._unsure.items()):
-            if only is not None and jid != only:
+            if (only is not None and jid != only) or jid in skip:
                 continue
             if not last_look and ids.seconds_between(self.now, since) < self.resume_wait_s:
                 continue
@@ -2132,7 +2137,8 @@ class Runner:
         still appended (a workflow may wait for the run to be at rest), and input queued for it
         (a workflow asking a delivered run to act again) is typed while the session is open,
         alive and at rest on this machine. A gone session keeps its input unsent. Input whose typing
-        failed is followed up (`_settle_unsure`) after the sessions' status of this pass is stored."""
+        failed is followed up (`_settle_unsure`) after the sessions' status of this pass is stored.
+        Each job is handled on its own (`_finished_step`), when it is watched and when its input is typed."""
         self._snaps = {}
         self._live_rows = {}
         if not self._finished_seeded:
@@ -2143,72 +2149,101 @@ class Runner:
                         self._finished.add(j["id"])
                         if st == "done":
                             self._finished_inbox.add(j["id"])
+        failed: set = set()
+        self._finished_unread = set()
         for jid in sorted(self._finished):
-            self._watch_finished(jid)
-        self._settle_open()
-        self._settle_unsure()
+            self._finished_step(self._watch_finished, jid, failed)
+        unread = failed & self._finished_unread     # not judged on an old status, nor read again below
+        self._settle_open(skip=unread)
+        self._settle_unsure(skip=unread)
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
         for e in evs:
             self._inq_seq = max(self._inq_seq, int(e.get("seq") or 0))
             if e.get("job"):
                 self._finished_inbox.add(e["job"])
-        for jid in sorted(self._finished_inbox):
-            if jid in self.held:
-                self._finished_inbox.discard(jid)
-                continue
-            job = self.client.get_job(jid)
-            if job is None or job.get("state") != "done" or (job.get("mode") or "run") not in WATCHED_MODES:
-                self._finished_inbox.discard(jid)
-                continue
-            pending = self._pending(job)
-            if self._held_back(jid, pending):
-                continue
-            if not pending:
-                self._finished_inbox.discard(jid)
-                continue
-            sessions = self.client.sessions(jid)
-            if not sessions:
-                self._finished_inbox.discard(jid)
-                continue
-            s = sessions[-1]
-            if s.get("machine") not in (None, self.machine):
-                self._finished_inbox.discard(jid)
-                continue
-            backend = self.backends.get(s.get("backend"))
-            if backend is None:
-                continue
-            ref, info = self._locate(backend, s, jid)
-            if not info.exists:
-                self._finished_inbox.discard(jid)
-                continue
-            owner = self._from_owner(pending[0])
-            kept = (owner or self._his_answer(pending[0], job)) and info.alive and not info.agent and ours(info.labels) \
-                and info.labels.get("roci.job") == jid
-            if not kept:
-                self._kept_seen.pop(s["id"], None)
-            elif s["id"] not in self._kept_seen or \
-                    ids.seconds_between(self.now, self._kept_seen[s["id"]]) < KEPT_SHELL_S:
-                self._kept_seen.setdefault(s["id"], self.now)
-                continue                    # read twice, KEPT_SHELL_S apart, before closing it
-            else:
-                # a kept shell: the agent exited. Close it so the core sends his words on (rehome), or
-                # tells him that his answer did not arrive (undelivered)
-                self.log(f"{jid}: the agent in {s.get('terminal_name')} exited while input "
-                         f"{pending[0]['seq']} waits; closing it so the words go on")
-                self._close_session(s, "agent exited")
-                self._finished_inbox.discard(jid)
-                continue
-            # the "used since result" guard is for workflow input only: his own words always go in
-            if not owner and self._used_since_result(job, s, info):
-                # hc does not say whether someone attached; a turn Roci did not type means the
-                # owner (or someone) used the session after the result: never type over that
-                if pending[0]["seq"] not in self._held_logged:
-                    self._held_logged.add(pending[0]["seq"])
-                    self.log(f"{jid}: queued input {pending[0]['seq']} held: the session was used after "
-                             "the job's result")
-                continue
-            if self._may_type(job, backend, info, pending[0]):
-                self._type_input(job, backend, ref, info, pending[0], s)
+        for jid in sorted(self._finished_inbox - unread):
+            self._finished_step(self._type_finished, jid, failed)
+        # a job that went well again, or is not looked at any more: what goes wrong with it next is new
+        self._finished_said = {jid: said for jid, said in self._finished_said.items() if jid in failed}
+
+    def _finished_step(self, step, jid: str, failed: set) -> None:
+        """`step(jid)` for one finished job. When it goes wrong (its terminal cannot be read, say) the job
+        stays as it is until a later pass, and the others go on; each distinct line is logged once while it
+        lasts, at most `FINISHED_LINES` of them. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
+        self._finished_terminal = None
+        try:
+            step(jid)
+        except Exception as e:  # noqa: BLE001 — one bad job must not stop the others
+            if isinstance(e, ClientError) and (e.code is None or e.code >= 500):
+                raise
+            failed.add(jid)
+            line = (f"{jid}: finished-job input for {self._finished_terminal or 'its session'} failed, "
+                    f"tried again later: {type(e).__name__}: {e}")
+            said = self._finished_said.setdefault(jid, set())
+            if line not in said and len(said) < FINISHED_LINES:
+                said.add(line)
+                self.log(line)
+
+    def _type_finished(self, jid: str) -> None:
+        """Type the next input queued for the done job `jid`, when its session can take it now. A job
+        with nothing more to type leaves `_finished_inbox`."""
+        if jid in self.held:
+            self._finished_inbox.discard(jid)
+            return
+        job = self.client.get_job(jid)
+        if job is None or job.get("state") != "done" or (job.get("mode") or "run") not in WATCHED_MODES:
+            self._finished_inbox.discard(jid)
+            return
+        pending = self._pending(job)
+        if self._held_back(jid, pending):
+            return
+        if not pending:
+            self._finished_inbox.discard(jid)
+            return
+        sessions = self.client.sessions(jid)
+        if not sessions:
+            self._finished_inbox.discard(jid)
+            return
+        s = sessions[-1]
+        self._finished_terminal = s.get("terminal_name")
+        if s.get("machine") not in (None, self.machine):
+            self._finished_inbox.discard(jid)
+            return
+        backend = self.backends.get(s.get("backend"))
+        if backend is None:
+            return
+        ref, info = self._locate(backend, s, jid)
+        if not info.exists:
+            self._finished_inbox.discard(jid)
+            return
+        owner = self._from_owner(pending[0])
+        kept = (owner or self._his_answer(pending[0], job)) and info.alive and not info.agent and ours(info.labels) \
+            and info.labels.get("roci.job") == jid
+        if not kept:
+            self._kept_seen.pop(s["id"], None)
+        elif s["id"] not in self._kept_seen or \
+                ids.seconds_between(self.now, self._kept_seen[s["id"]]) < KEPT_SHELL_S:
+            self._kept_seen.setdefault(s["id"], self.now)
+            return                      # read twice, KEPT_SHELL_S apart, before closing it
+        else:
+            # a kept shell: the agent exited. Close it so the core sends his words on (rehome), or
+            # tells him that his answer did not arrive (undelivered)
+            self.log(f"{jid}: the agent in {s.get('terminal_name')} exited while input "
+                     f"{pending[0]['seq']} waits; closing it so the words go on")
+            self._close_session(s, "agent exited", found=(ref, info))
+            self._finished_inbox.discard(jid)
+            return
+        # the "used since result" guard is for workflow input only: his own words always go in
+        if not owner and self._used_since_result(job, s, info):
+            # hc does not say whether someone attached; a turn Roci did not type means the
+            # owner (or someone) used the session after the result: never type over that
+            if pending[0]["seq"] not in self._held_logged:
+                self._held_logged.add(pending[0]["seq"])
+                self.log(f"{jid}: queued input {pending[0]['seq']} held: the session was used after "
+                         "the job's result")
+            return
+        if self._may_type(job, backend, info, pending[0]):
+            self._type_input(job, backend, ref, info, pending[0], s)
 
     def _from_owner(self, item) -> bool:
         return str(item.get("sender") or "") in (self.owner_actor, TAP_BY)
@@ -2231,8 +2266,8 @@ class Runner:
                 for i in rows:
                     snap.setdefault(i.labels.get("roci.job"), []).append(i)
                 self._snaps[backend.name] = snap
-            except (BackendError, NotImplementedError) as e:
-                self.log(f"finished sessions: listing failed: {e}")
+            except Exception as e:  # noqa: BLE001 — still listed once a pass; each job is then read directly
+                self.log(f"finished sessions: listing failed: {type(e).__name__}: {e}")
                 self._snaps[backend.name] = None
                 self._live_rows[backend.name] = None
         return self._snaps[backend.name]
@@ -2267,6 +2302,7 @@ class Runner:
         """The newest open session of a watched finished job (`_watched`): a turn Roci did not
         type shows that someone used the terminal after the job finished. One listing per backend
         per pass; an event only when status or turn changes."""
+        self._finished_unread.add(jid)
         job = self.client.get_job(jid)
         if job is None or not self._watched(job):
             self._finished.discard(jid)
@@ -2276,6 +2312,7 @@ class Runner:
             self._finished.discard(jid)
             return
         s = sessions[-1]
+        self._finished_terminal = s.get("terminal_name")
         if s.get("machine") not in (None, self.machine):
             self._finished.discard(jid)
             return
@@ -2284,10 +2321,11 @@ class Runner:
             return
         info = self._finished_info(backend, s, jid)
         status = info.status if info.exists else "gone"
-        if not info.exists:
-            self._finished.discard(jid)
         if not _same_reading(status, info.turn, s):
             self.emit("session.status", {"session": s["id"], "status": status, "turn": info.turn}, job=jid)
+        self._finished_unread.discard(jid)
+        if not info.exists:
+            self._finished.discard(jid)     # after the event: one that is not stored is tried again
         if info.exists and (job.get("mode") or "run") == "run":
             ref = SessionRef(backend.name, self.machine, s.get("terminal_name") or "",
                              info.address or s.get("terminal_address") or "")
