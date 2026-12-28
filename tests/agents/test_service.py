@@ -21,6 +21,15 @@ def wait_for(cond, timeout=5.0):
     return False
 
 
+def done_with_the_queue(test, svc):
+    """Wait until the turn thread took every queued turn, then stop the threads. A turn it had
+    begun ends first, so the counts after this are final."""
+    test.assertTrue(wait_for(svc._fd.empty))
+    threads = list(svc._threads)
+    svc.stop()
+    test.assertEqual([t.name for t in threads if t.is_alive()], [])
+
+
 class ThreadTest(unittest.TestCase):
     def test_threads_route_replies_and_run_front_door_turns(self):
         w = World(self)
@@ -73,9 +82,54 @@ class ThreadTest(unittest.TestCase):
         self.addCleanup(svc.stop)
         self.assertTrue(wait_for(lambda: w.store.list_effects(kind="telegram.send")))
         self.assertTrue(wait_for(lambda: w.store.kv_keys(FD_KV) == []))
-        time.sleep(0.1)
+        svc.stop()
+        # Nothing is left that could start a second turn: no message to route, no stored turn and
+        # nothing on the queue.
+        self.assertEqual(svc.route_said(w.clock(), enqueue=self.fail), 0)
+        self.assertEqual(svc.pending_frontdoor(), [])
+        self.assertTrue(svc._fd.empty())
         self.assertEqual(len(w.claude.calls), 1, "one turn for one message after a restart")
         self.assertEqual(len(w.turns_of("frontdoor")), 1)
+
+    def test_a_put_that_lands_after_the_loop_read_the_store_starts_no_second_turn(self):
+        # The router stores the queued turn, then puts it on the queue. In between, the turn
+        # thread's queue read times out and it finds the turn in the store.
+        w = World(self)
+        w.claude.add({"actions": [{"type": "reply", "text": "hi"}]})
+        svc = AgentService(w.store, w.reg, w.config, turns=w.turns, clock=w.clock, interval_s=0.02)
+        put, held = svc._fd.put, []
+        svc._fd.put = held.append  # the router's put is held back
+        svc.start()
+        self.addCleanup(svc.stop)
+        said = w.say("hello")
+        # The key is stored before the put, so "held and no key" means the turn from the store ran.
+        self.assertTrue(wait_for(lambda: held and w.store.kv_keys(FD_KV) == []))
+        self.assertEqual([seq for seq, _replied in held], [said.seq])
+        self.assertEqual(len(w.claude.calls), 1)
+        put(held[0])  # now the put lands
+        done_with_the_queue(self, svc)
+        self.assertEqual(len(w.claude.calls), 1, "one turn for one message")
+        self.assertEqual(len(w.turns_of("frontdoor")), 1)
+        self.assertEqual(len(w.store.list_effects(kind="telegram.send")), 1)
+
+    def test_a_turn_queued_twice_by_a_stop_and_a_start_runs_once(self):
+        # The service stops with the turn still on its queue; the next start queues it again from
+        # the store.
+        w = World(self)
+        w.store.kv_set(SAID_KV, 0)
+        said = w.say("hello")
+        w.claude.add({"actions": [{"type": "reply", "text": "hi"}]})
+        svc = AgentService(w.store, w.reg, w.config, turns=w.turns, clock=w.clock, interval_s=0.02)
+        self.assertEqual(svc.route_said(w.clock()), 1)
+        self.assertEqual(w.store.kv_keys(FD_KV), [f"{FD_KV}{said.seq}"])
+        self.assertEqual(svc._fd.qsize(), 1)
+        svc.start()
+        self.addCleanup(svc.stop)
+        self.assertTrue(wait_for(lambda: w.store.kv_keys(FD_KV) == []))
+        done_with_the_queue(self, svc)
+        self.assertEqual(len(w.claude.calls), 1, "one turn for one message")
+        self.assertEqual(len(w.turns_of("frontdoor")), 1)
+        self.assertEqual(len(w.store.list_effects(kind="telegram.send")), 1)
 
 
 class DaemonTest(unittest.TestCase):

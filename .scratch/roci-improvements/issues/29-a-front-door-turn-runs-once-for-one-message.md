@@ -18,7 +18,7 @@ Rules:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A test first that fails on main every time, not now and then (hold the `put` back until the loop has read the store)
 - [ ] `tests.agents.test_service` passes 200 times in a row beside a running full suite
