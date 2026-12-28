@@ -99,6 +99,24 @@ class Notices:
         self.assertEqual(self.store.kv_get(Core.CURSOR), cursor)
         self.ends(*words)
 
+    def test_a_batch_that_is_read_again_logs_a_kept_event_once(self):
+        words = self.three()
+        real, kept = self.store.kv_set, []
+
+        def locked_after_one(key, value):
+            if key.startswith("core:untold:") and value is not None:
+                if kept:
+                    raise sqlite3.OperationalError("database is locked")
+                kept.append(key)
+            return real(key, value)
+        with self.failing(4), self.assertLogs(LOG, "ERROR") as log:
+            with mock.patch.object(self.store, "kv_set", locked_after_one), \
+                    self.assertRaises(sqlite3.OperationalError):
+                self.step()
+            self.step()         # fails again for the first, as a kept event and as one of the batch
+        self.assertEqual((len(log.records), len(self.told())), (1, 2))
+        self.ends(*words)
+
     def test_the_workflow_goes_on(self):
         self.three()
         self.ev("job.result", {"verdict": "ok", "summary": "built"}, job=self.jid)

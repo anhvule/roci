@@ -149,6 +149,11 @@ What the fold does beyond the § 4 table:
   raises instead (the simulator does). Events a goal misses while paused, parked or erroring
   are held (kv `core:held:<goal>` = last delivered seq) and handed back on its next
   evaluation; `core.resumed` re-evaluates every goal with held events.
+  The two passes that tell the owner about single events of a batch (`engine.talk.tell_unsure`,
+  `engine.presses.tell`) take one event at a time (`Core._tell`). One that raises is logged once and
+  kept in kv `core:untold:<unsure|keys>:<seq>`; `Core.tell_again` tries it on each later step until it
+  works, and its `…:told` key keeps it from being told twice. When it cannot be kept either (a locked
+  database), the step raises before the cursor moves, and the next step reads the batch again.
 - `goal_created_event(registry, kind, title, inputs=…, links=…, parent=…, source=…,
   actor=…)` — how the API, CLI and agents start a goal (workflow, start step, space).
 
