@@ -96,8 +96,8 @@ class WakeAndSleepReliabilityTest(_SleepCase):
         self.assertEqual(self.store.events(type="session.input.sent"), [])
         self.assertEqual([i["seq"] for i in self.store.inbox(j)], [q.seq])
 
-        # Next tick succeeds: wakes cleanly and delivers the queued message once.
-        self.tick(2)
+        # The next try, after its wait, succeeds: wakes cleanly and delivers the queued message once.
+        self.tick(30)
         row = self.store.get_session(s["id"])
         self.assertIsNone(row["closed"])
         t = self.term(row)
