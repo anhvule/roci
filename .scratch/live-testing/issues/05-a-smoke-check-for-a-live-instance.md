@@ -54,6 +54,13 @@ Rules:
 | The module, 12 runs: 3 side by side, on Python 3.11, 3.12 and 3.15 | all pass, 10 to 14 s a run |
 | The whole suite under `tests.leakcheck`, in parts | 2,334 tests pass, 6 of them skipped (`tests/e2e`, as before) |
 
+**After the merge with ticket 02 (ro-e9t):** 8 tests of `test_instance_smoke.py` failed on the doctor line, and doctor was right. Ticket 02 gave the rehearsal instance the hc backend, and with it `roci doctor` checks the login of each agent that a live worker names. The core pack's `brief` and `smoke-agent` name `claude`, `codex` and `agy`; the home has none of them and did not say so. Its config now does, with `[packs] agents_off`, in place of the line that turned `smoke-agent` off on the runner. The script, its tests and `roci doctor` are unchanged. The core's own agent turns still run on the fake agent.
+
+| Check after the merge | Result |
+| --- | --- |
+| `tests/rehearsal`, 5 runs under `tests.leakcheck`, its modules side by side | all pass; the 2 expected failures of ticket 02 each time |
+| The whole suite under `tests.leakcheck`, in parts, 3 at a time | 2,342 tests: 2 expected failures, 6 skipped (`tests/e2e`, as before), the rest pass |
+
 Left open:
 
 - Not run against a live instance; that box is the overseer's. No Telegram message was sent, so the live bot path of `--tell` is not tested.
@@ -63,3 +70,4 @@ Left open:
 - It checks the core's machine only, not a runner on another machine.
 - The runner's log holds errors as one line without a traceback, so for the runner that check finds little.
 - Not run on Linux or in CI. `ruff` is not installed here; unused imports were checked with a small script.
+- `roci doctor` does not look at `[runner.workers] <worker> = { enabled = false }`: it asks for the login of an agent that only a worker turned off on this machine uses. The runner does not. Not changed here.
