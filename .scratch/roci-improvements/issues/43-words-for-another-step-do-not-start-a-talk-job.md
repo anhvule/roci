@@ -14,7 +14,7 @@ Rules:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced on main first, with the count of agent starts
 - [ ] Tests first, failing on main
