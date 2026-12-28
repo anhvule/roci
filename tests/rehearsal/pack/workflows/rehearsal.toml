@@ -1,0 +1,17 @@
+# One job on the stub agent. The goal ends done when the stub reports ok or partial.
+name = "rehearsal"
+title = "Rehearsal"
+description = "One job on the stub agent: a terminal on the tmux backend that runs a small script in place of an agent."
+starts = "Only by hand (a `rehearsal` goal)."
+handles = ["rehearsal"]
+start = "run"
+manager = false
+
+[step.run]
+type = "job"
+note = "The stub agent runs in its own terminal."
+worker = "stub"
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.dropped"
+on.lost = "end.dropped"

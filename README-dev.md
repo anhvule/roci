@@ -927,6 +927,12 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
 - `tests/test_generic.py` fails on install-specific words anywhere under `core/` (word list built
   from parts). `tests/e2e/` runs the daemon, API, runner (fake backend over HTTP), the dev pack
   (a temp copy with its triggers removed and two workers live on `fake`) and the ConsoleBot.
+- `tests/rehearsal/` starts a rehearsal instance (`CONTEXT.md`): the real `bin/start.sh` and
+  `bin/stop.sh`, with `roci serve` and `roci runner` as two processes, from a throwaway home in a
+  temp folder. `_home.py` builds the home and has the helpers (`start`, `stop`, `wait_event`,
+  `events`, `roci`, `stub_screen`, `leftovers`); `HC` points to `hc_tmux.py`, which plays the `hc`
+  calls of the scripts on a private tmux server; the pack's worker runs `stub_agent.py`. It skips
+  without tmux.
 - Ops scripts outside core: `../bin/start.sh`, `../bin/stop.sh` (tested with a fake `hc` in
   `packs/dev/tests/test_bin.py`); the instance config `../instance/roci.toml`.
 
