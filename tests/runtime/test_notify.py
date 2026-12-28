@@ -8,6 +8,7 @@ import unittest
 
 from roci.cli import main as cli_main
 from roci.daemon import Daemon
+from roci.telegram.service import KV_CURSOR
 
 from ._util import CORE_PACK, config, tmpdir
 
@@ -45,11 +46,13 @@ class NotifyTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"{gid} did not finish: {self.d.store.get_goal(gid)}")
 
-    def sent_texts(self, timeout=5):
-        deadline = time.time() + timeout
-        while time.time() < deadline and not self.tg.bot.sent:
-            time.sleep(0.05)
-        time.sleep(0.3)          # a Started message would come in the same sync pass
+    def sent_texts(self, timeout=10):
+        """What was sent, once the sync has handled every event stored so far. Called when the goal
+        is done, so a Started or a Result message would be among them."""
+        last, deadline = self.d.store.last_seq(), time.time() + timeout
+        while int(self.d.store.kv_get(KV_CURSOR) or 0) < last:
+            self.assertLess(time.time(), deadline, "the Telegram sync did not reach the last event")
+            time.sleep(0.02)
         return [m["text"] for m in self.tg.bot.sent]
 
     def test_notify_text_reaches_the_console_bot_once(self):

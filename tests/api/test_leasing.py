@@ -18,6 +18,21 @@ from ._util import SAMPLE, T0
 WORKER = "sample-worker"        # cap = 2
 
 
+class WatchedLock:
+    """A lock that sets `contended` when somebody has to wait for it."""
+
+    def __init__(self, contended):
+        self.lock, self.contended = threading.Lock(), contended
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.contended.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc):
+        self.lock.release()
+
+
 class JobLeaserTests(unittest.TestCase):
     def setUp(self):
         self.store = Store.open(":memory:")
@@ -69,6 +84,7 @@ class JobLeaserTests(unittest.TestCase):
     def test_a_second_runner_waits_for_the_pass_of_the_first(self):
         a, b = self.job(), self.job()
         list_jobs, in_pass, go_on, passes, got = self.store.list_jobs, threading.Event(), threading.Event(), [], {}
+        second_is_there = threading.Event()     # it waits for the lock, or it read the ready jobs too
 
         def paused_list_jobs(**kw):
             rows = list_jobs(**kw)
@@ -77,21 +93,25 @@ class JobLeaserTests(unittest.TestCase):
                 if len(passes) == 1:
                     in_pass.set()
                     go_on.wait(10)
+                else:
+                    second_is_there.set()
             return rows
 
         def ask(runner):
             got[runner] = [j["id"] for j in self.lease(runner, capacity={WORKER: 1})["jobs"]]
 
-        with mock.patch.object(self.store, "list_jobs", paused_list_jobs):
+        with mock.patch.object(self.store, "list_jobs", paused_list_jobs), \
+                mock.patch.object(self.leaser, "_lease_lock", WatchedLock(second_is_there)):
             first, second = (threading.Thread(target=ask, args=(r,)) for r in ("r1", "r2"))
             first.start()
             self.assertTrue(in_pass.wait(10))
             second.start()
-            second.join(0.2)
+            there = second_is_there.wait(10)
             seen = len(passes)
             go_on.set()
             first.join(10)
             second.join(10)
+        self.assertTrue(there, "the second runner neither waited nor read the ready jobs")
         self.assertEqual(seen, 1, "the second runner read the ready jobs during the first one's pass")
         self.assertEqual(got, {"r1": [a], "r2": [b]})
 
