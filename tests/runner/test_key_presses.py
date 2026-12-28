@@ -638,6 +638,21 @@ class LeftoverTest(KeyCase):
         self.assertIn(MAY_NOT, self.messages()[0])
         self.assertEqual(self.cost(), before)
 
+    def test_an_older_missed_press_does_not_end_the_watch_of_a_newer_one(self):
+        first = self.press()
+        self.fail_keys(BackendError("x", "timeout"))
+        self.go(4)
+        n = self.press("esc")
+        self.record(SENT, {"job": self.j, "keys_seq": n, "session": self.session(self.j)["id"], "by": "other"},
+                    job=self.j, key=f"keys:{n}:claim", source=self.runner.source)
+        self.go(4)
+        self.assertEqual([e.body["keys_seq"] for e in self.store.events(type=MISSED)], [first])
+        self.t(self.j).screen = "Run curl?"
+        self.go()
+        self.assertEqual([e.body["keys_seq"] for e in self.store.events(type=PRESSED)], [n],
+                         "the next dialog is a sign")
+        self.assertEqual(len(self.store.list_questions(job=self.j)), 2)
+
     def test_a_dialog_that_came_just_before_the_press_gets_a_card(self):
         """The agent moved on between the look and the press, and is blocked again at the next look."""
         self.press()

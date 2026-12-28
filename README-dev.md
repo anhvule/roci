@@ -1163,9 +1163,11 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   stores `session.keys.sent` (key `keys:<seq>:claim`, `by` = this process) and presses only when the core confirms its
   own claim. One outcome follows (key `keys:<seq>:outcome`): `session.keys.pressed`, or `session.keys.missed {reason,
   unsure?}`. A press that is not made gets `session.keys.missed` under the claim's key, so it excludes a claim. A
-  press with no known outcome waits the start grace for the session to move on (`pressed {seen: true}`), else it is
-  `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
-  other status seen in between gets a card of its own when a press runs into it (`new_dialog`).
+  claim the core refused presses nothing: it is `missed` at once, as the outcome, because the refused event may keep
+  the claim's key. A press with no known outcome waits the start grace for the session to move on
+  (`pressed {seen: true}`), else it is `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
+  other status seen in between gets a card of its own when a press runs into it (`new_dialog`), or when it comes after
+  a press (`_watch`, which ends one look after that press was missed).
   `engine/presses.py`: `give_up` ends a press nobody claimed when its job is over, its session closed or 60 s have
   passed (`WAIT_S`; only with `tell_undelivered=True`), and `tell` sends one `telegram.send` problem per `missed` (key
   `keys:<seq>:told`). An older runner ignores these events. Presses that an older core stored as
