@@ -19,13 +19,39 @@ Rules:
 
 **Blocked by:** 16 (Lost answers to a job's question are told)
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] He is told once, with the question and his answer, for a job that is done, failed, lost or cancelled and for a goal that is over, whether the answer was queued or not
-- [ ] He is told when a retry drops his answer
-- [ ] He is told nothing while the answer can still be typed, or when he did not give it
-- [ ] Several answers, a restart of the core and of the runner, a late runner, and answers and questions from before the update are covered by tests
-- [ ] Only the existing test the owner approved is changed, if any
-- [ ] The full test suite still passes
+- [x] He is told once, with the question and his answer, for a job that is done, failed, lost or cancelled and for a goal that is over, whether the answer was queued or not
+- [x] He is told when a retry drops his answer
+- [x] He is told nothing while the answer can still be typed, or when he did not give it
+- [x] Several answers, a restart of the core and of the runner, a late runner, and answers and questions from before the update are covered by tests
+- [x] No existing test is changed (the owner had approved one)
+- [x] The full test suite still passes
 - [ ] Each home's pack suites pass against the change
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+When the owner's answer to a job's question can never be typed, he now gets one Telegram message that says so, with the question and his answer. The answer is not sent on, and it is never typed after that. The job's state, result, nudges and retries are the same.
+
+- **Core:** `engine.talk.undelivered` runs in `Core.step` after the workflow rounds. `_never_typed` decides from the stored state whether an answer can still be typed. If not, the answer is withdrawn and the message sent (key `answer:<Q>:undelivered:told`). One that was never queued is first claimed under the runner's own key `<Q>:typed`, in the same transaction, so a late runner cannot type it.
+- **Cutover:** the first core step with this version stores kv `core:undelivered:cutover`. A question asked at or before it stays silent, also when he answers it later.
+- **Daemon only:** `Core(…, tell_undelivered=True)` is set by the daemon. The pack simulator compares commands exactly and has no runner, so every answer would look undelivered there.
+- **Runner:** the shell of an exited agent is closed when his answer waits for it, as for his other words. The core then tells him.
+
+Four things the ticket did not say:
+
+- A failed or lost job counts only once the workflow rounds have seen it end, because the workflow may retry it at once.
+- An answer given just before a waiting job's session fell asleep was never queued either. The core queues it now, which wakes the session. The runner cannot do this, because it does not know the cutover and would type old answers. `format_answer` moved to `roci/talk.py` for this.
+- When the goal is over, the message does not suggest to send the answer again, because such a goal takes no message.
+- A done sub-job is never typed into, so an answer that waits there is told even while its session is open.
+
+The tests for the gap failed on main first. No existing test was changed: the one the owner had approved builds a `Core` without the daemon. Of 31 deliberate breaks of the fix 30 are caught; the last only removes a shortcut that changes no result. Pull request: #21.
+
+Left open:
+
+- The homes' pack suites were not run, because they are not in this repo. Run them before this is merged.
+- If a pack reads a worker's answer after the job ended, the owner is still told that the agent did not get it.
+- When someone used the session of a done job, the runner holds a queued answer (`_used_since_result`). He is told only once that session closes.
+- An answer that the manager or a worker gave and that is never typed is still not reported anywhere.
+- A bug that was there before, not fixed here: when a waiting job is retried after its answer was queued, the old answer is typed into the new session (reproduced). `Runner._stale_question` drops only one that is not queued yet.
