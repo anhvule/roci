@@ -54,7 +54,7 @@ The sleep that misses a terminal (crash recovery with a lost `session.resumed`) 
 
 When the runner stops after it closed the old terminal and before the new one started, nothing runs: the agent from before is resumed by id and then rotated, as before.
 
-10 of the 14 new tests (`tests/runner/test_unstored_resume.py`) fail on the base; the other 4 guard what must stay. 1,500 runs with random faults (no answer, lost answer, failed start, late start, runner stops and restarts) typed the words exactly once and left at most one terminal, none where the session was then closed for its context cap. Starts beyond one all came after a start that had failed or was cut short. `roci test` prints the same as on the base for the three built-in packs.
+12 of the 18 new tests (`tests/runner/test_unstored_resume.py`) fail on the base; the other 6 guard what must stay. 1,500 runs with random faults (no answer, lost answer, failed start, late start, runner stops and restarts) typed the words exactly once and left at most one terminal, none where the session was then closed for its context cap. Starts beyond one all came after a start that had failed or was cut short. `roci test` prints the same as on the base for the three built-in packs.
 
 One existing test was changed: `test_recovery.py`, `test_no_terminal_new_terminal_same_labels`. The new terminal has the old labels and the two new ones.
 

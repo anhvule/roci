@@ -6,10 +6,12 @@ import unittest
 from unittest import mock
 
 from roci.backends.base import BackendError
+from roci.store import fold
 
 from .test_sleep_runner import WORDS
 from .test_sleep_wake_order import CLOSED, RESUMED, OrderCase
 from .test_typing_outcome import Stopped
+
 
 class UnstoredCase(OrderCase):
     def setUp(self):
@@ -115,6 +117,64 @@ class RotationTest(UnstoredCase):
         [line] = [line for line in self.logs if "409 no" in line]
         self.assertIn(self.j, line)
         self.assertIn(self.name, line)
+
+    def test_a_refusal_that_the_store_keeps(self):
+        """The core stores a refused event under its key, so the same key is never taken later."""
+        self.over()
+        append = self.client.append
+
+        def kept(ev):
+            if ev["type"] != RESUMED or ev["body"].get("reason") != "context_limit":
+                return append(ev)
+            with mock.patch.dict(fold.HANDLERS, {RESUMED: refuse}):
+                return append(ev)
+
+        def refuse(conn, ev):
+            raise fold.Rejected("not now")
+        self.client.append = kept
+        self.quick(5)
+        self.restart()
+        self.rotated(stored=False)
+        [ev] = self.store.events(type=RESUMED)
+        self.assertEqual(ev.body["_rejected"], "not now")
+        self.assertEqual(self.row()["agent_session"], self.old, "the row does not know the new agent")
+        self.assertNotIn(self.old, self.reads[-5:], "but its context is what is read")
+
+    def test_the_label_of_another_session_is_not_this_ones(self):
+        self.waiting()
+        [t] = self.terminals()
+        t.labels.update({"roci.resumed": "S-other:rotate:1:abc", "roci.agent_session": "not-mine"})
+        row = self.row()
+        self.quick(10)
+        self.assertEqual(self.store.events(type=RESUMED), [])
+        self.assertEqual(self.row()["agent_session"], row["agent_session"])
+
+    def test_the_events_are_read_once_for_a_stored_terminal(self):
+        self.over()
+        self.rotated()
+        events, asked = self.client.events, []
+
+        def counted(**kw):
+            asked.append(kw.get("type"))
+            return events(**kw)
+        self.client.events = counted
+        self.quick(20)
+        self.assertEqual(asked.count(RESUMED), 0)
+
+    def test_an_agent_that_is_slow_to_show_itself_is_waited_for_once(self):
+        """The start grace counts from when its terminal was found, and does not begin again on every pass."""
+        self.over()
+        self.fault(RESUMED, "refused")
+        self.backend.late_agent = True
+        self.timeout_but_started()
+        self.tick(5)
+        self.tick(5)
+        mem = self.runner.mem[(self.j, 1)]
+        since = mem.start_since
+        self.assertFalse(mem.resume_failed, "it did start")
+        self.assertIsNotNone(since)
+        self.tick(5)
+        self.assertEqual(self.runner.mem[(self.j, 1)].start_since, since)
 
     def test_a_start_that_timed_out_but_started(self):
         for restart in self.each(False, True):
