@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, job TEXT, attempt INTEG
 CREATE INDEX IF NOT EXISTS sessions_job_closed ON sessions(job, closed);
 CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY, job TEXT, text TEXT, sender TEXT, sent INTEGER);
 CREATE INDEX IF NOT EXISTS inbox_job_sent ON inbox(job, sent);
+CREATE INDEX IF NOT EXISTS inbox_unsent ON inbox(seq) WHERE sent = 0;
 CREATE TABLE IF NOT EXISTS commands(key TEXT PRIMARY KEY, type TEXT, goal TEXT, body TEXT, state TEXT, created TEXT, done TEXT);
 CREATE TABLE IF NOT EXISTS cursors(name TEXT PRIMARY KEY, value TEXT, last_poll TEXT, fails INTEGER, last_error TEXT);
 CREATE TABLE IF NOT EXISTS tg_sent(id INTEGER PRIMARY KEY, ts TEXT, msg_id INTEGER, ref TEXT, kind TEXT, buttons TEXT, tapped TEXT);

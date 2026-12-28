@@ -1037,7 +1037,10 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
 - Undelivered answers: `engine.talk.undelivered` runs in `Core.step` after the workflow rounds and before the
   keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
-  `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
+  `<Q>:typed` event. Of those it reads only the ones answered since its last pass (`Store.answered_after`) and the
+  ones that still waited then: kv `core:settled:answers` keeps both (`_unqueued`), so a settled answer costs a step
+  nothing. `presses.give_up` does the same for key presses with kv `core:settled:keys`. `Store.rebuild` drops both
+  keys, and the next step looks at everything once. `_never_typed` says why one can never be typed: its job failed, was
   lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
   not asleep; or a retry started a new session after the question, whether the answer was queued before it
   or not (`_of_earlier_attempt`; the runner types neither: `_stale_question`, `_without_stale_answers`). A queued
@@ -1170,9 +1173,11 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   stores `session.keys.sent` (key `keys:<seq>:claim`, `by` = this process) and presses only when the core confirms its
   own claim. One outcome follows (key `keys:<seq>:outcome`): `session.keys.pressed`, or `session.keys.missed {reason,
   unsure?}`. A press that is not made gets `session.keys.missed` under the claim's key, so it excludes a claim. A
-  press with no known outcome waits the start grace for the session to move on (`pressed {seen: true}`), else it is
-  `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
-  other status seen in between gets a card of its own when a press runs into it (`new_dialog`).
+  claim the core refused presses nothing: it is `missed` at once, as the outcome, because the refused event may keep
+  the claim's key. A press with no known outcome waits the start grace for the session to move on
+  (`pressed {seen: true}`), else it is `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
+  other status seen in between gets a card of its own when a press runs into it (`new_dialog`), or when it comes after
+  a press (`_watch`, which ends one look after that press was missed).
   `engine/presses.py`: `give_up` ends a press nobody claimed when its job is over, its session closed or 60 s have
   passed (`WAIT_S`; only with `tell_undelivered=True`), and `tell` sends one `telegram.send` problem per `missed` (key
   `keys:<seq>:told`). An older runner ignores these events. Presses that an older core stored as
