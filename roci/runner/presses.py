@@ -6,7 +6,8 @@ the waiting ones of one held job, `settle` follows up those that may not have ar
 A press is made at most once. The runner first stores `session.keys.sent` (key `keys:<seq>:claim`; `by` names
 this process) and presses only when the core confirms that this process holds it. Then one outcome follows
 (key `keys:<seq>:outcome`): `session.keys.pressed`, or `session.keys.missed`, with `unsure` when the key may have
-been pressed. A press that is not made gets `session.keys.missed` in place of the claim.
+been pressed. A press that is not made gets `session.keys.missed` in place of the claim. When the core refuses the
+claim nothing was pressed either; the refused event may keep the claim's key, so the miss is stored as the outcome.
 
 It asks the runner through the callables it was given and holds no store."""
 
@@ -35,7 +36,8 @@ class KeyPresses:
         self._unsure: dict = {}         # seq -> (its event, since when a sign is awaited)
         self._outcomes: dict = {}       # seq -> (job, type, body) the core has not taken yet
         self._new_dialog: set = set()   # jobs whose open dialog has no card yet
-        self._watch: dict = {}          # job -> the press whose dialog may be followed by another in the same turn
+        self._watch: dict = {}          # job -> seq of the press whose dialog may be followed by another in the same
+                                        # turn; None once that press was missed: looked at one last time
         self._last: dict = {}           # job -> seq of its newest claim: older presses saw an older screen
 
     # --- one pass --------------------------------------------------------------------
@@ -65,7 +67,7 @@ class KeyPresses:
                 self._waiting[n] = e
             elif claim.get("source") == self._source():
                 self._unsure[n] = (e, self._now())
-                self._watch[e["job"]] = e
+                self._watch[e["job"]] = n
 
     def tend(self, job: dict, s: dict, ref, info, backend) -> bool:
         """The presses of a held job whose session was just looked at. True when a key was pressed or may have
@@ -73,15 +75,17 @@ class KeyPresses:
         jid = job["id"]
         if info.status != "blocked":
             self._watch.pop(jid, None)
-        elif jid in self._watch and self._no_card(job, ref, backend):
-            del self._watch[jid]
-            self._new_dialog.add(jid)
-            for n in [n for n, (e, _) in self._unsure.items() if e["job"] == jid]:
-                self._arrived(n)
+        elif jid in self._watch:
+            if self._no_card(job, ref, backend):
+                del self._watch[jid]
+                self._new_dialog.add(jid)
+                for n in [n for n, (e, _) in self._unsure.items() if e["job"] == jid]:
+                    self._arrived(n)
+            elif self._watch[jid] is None:
+                del self._watch[jid]
         for n in sorted(n for n, e in self._waiting.items() if e["job"] == jid):
             e = self._waiting[n]
-            if ids.seconds_between(self._now(), e["ts"]) >= WAIT_S:
-                del self._waiting[n]        # the core gives up on it and tells him
+            if self._too_old(e):
                 continue
             why = self._why_not(job, s, n, e["body"], ref, info, backend)
             try:
@@ -95,10 +99,13 @@ class KeyPresses:
                 self._log(f"{jid}: key press {n} waits, the core did not answer: {x}")
                 return False
             del self._waiting[n]
-            if self._refused(claim) or (claim.get("body") or {}).get("by") != self._by:
+            if self._refused(claim):
+                self._outcomes[n] = (jid, MISSED, {"job": jid, "keys_seq": n, "reason": "the core refused it"})
+                continue
+            if (claim.get("body") or {}).get("by") != self._by:
                 if claim.get("type") == SENT and claim.get("source") == self._source():
                     self._unsure[n] = (e, self._now())      # another process of this machine may have pressed it
-                    self._watch[jid] = e
+                    self._watch[jid] = n
                 continue
             self._claimed(jid, claim)
             for m in [m for m, (o, _) in self._unsure.items() if o["job"] == jid]:
@@ -117,7 +124,9 @@ class KeyPresses:
 
     def settle(self) -> None:
         """Presses that may not have arrived: a session that moved on since is a sign that they did; without
-        one he is told after the wait."""
+        one he is told after the wait. A press that waited too long is dropped, also one for a job that is not
+        held here: the core gives up on it and tells him."""
+        self._waiting = {n: e for n, e in self._waiting.items() if not self._too_old(e)}
         for n, (e, since) in list(self._unsure.items()):
             b = e["body"]
             s = next((s for s in self._client().all_sessions(e["job"]) if s["id"] == b.get("session")), None)
@@ -132,7 +141,7 @@ class KeyPresses:
     def _press(self, jid: str, n: int, e: dict, ref, info, backend) -> None:
         self._unsure[n] = (e, self._now())
         if info.status == "blocked":
-            self._watch[jid] = e
+            self._watch[jid] = n
         try:
             backend.keys(ref, list(ALLOWED_KEYS[e["body"]["keys"]]), only_if=info.status)
         except NotImplementedError:
@@ -193,6 +202,9 @@ class KeyPresses:
             return False
         return bool(cards) and bool(screen.strip()) and not same_screen(cards[-1]["body"].get("text"), screen)
 
+    def _too_old(self, e: dict) -> bool:
+        return ids.seconds_between(self._now(), e["ts"]) >= WAIT_S
+
     @staticmethod
     def _seq(e: dict) -> int:
         return int((e.get("body") or {}).get("keys_seq") or 0)
@@ -212,6 +224,8 @@ class KeyPresses:
 
     def _end(self, n: int, type_: str, **more) -> None:
         jid = self._unsure.pop(n)[0]["job"]
+        if type_ == MISSED and self._watch.get(jid) == n:
+            self._watch[jid] = None
         self._outcomes[n] = (jid, type_, {"job": jid, "keys_seq": n, **more})
 
     def _flush(self) -> None:
