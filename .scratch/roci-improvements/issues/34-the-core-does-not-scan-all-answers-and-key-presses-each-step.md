@@ -15,7 +15,7 @@ Left for later, not in this ticket: the runner's start-up reads of every input a
 
 **Blocked by:** 30 (same files), live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Measured on main first: rows read per step with 1,000 settled answers and 1,000 settled key presses
 - [ ] A test that fails on main: the rows each pass looks at stay flat while settled ones are added
