@@ -33,6 +33,7 @@ from . import hosts as H
 from . import naming, recovery
 from .client import ClientError
 from .alert import NoToken
+from .closing import TRIES, Closing, screen_id
 from .context import read_context_tokens
 from .ctx import AdapterCtx
 from .native import NativeAdapter, render_text
@@ -236,6 +237,8 @@ class Runner:
         self._continue_wait: dict = {}      # job -> when it first waited for the session it continues
         self._kept_seen: dict = {}          # session id -> first time it was seen as a kept shell
         self._dialog_logged: set = set()    # dialog cards already logged (a refused pick or close)
+        self.closing = Closing(os.path.join(self.state_dir, "dialogs.json"), lambda msg: self.log(msg))
+        self._closing_logged: set = set()   # dialogs whose first failed close is logged
         self._agent_quotas: dict = {}       # agent -> latest local quota probe dict
         self._quota_refresh_seen: str | None = None   # the core's last quota refresh ask handled
         self._rl_checked: set = set()       # (job, attempt, status) already scanned for rate limits
@@ -2678,6 +2681,8 @@ class Runner:
             base = f"dialog:{jid}:{c['ask']}"
             kind, row, state = self._dialog_target(job, c, evs)
             seen, still = self._dialog_blocked(evs, s, c)
+            if not still:
+                self.closing.drop(base)     # that dialog is gone, whoever closed it
             pick = c.get("pick") if isinstance(c.get("pick"), dict) else None
             if pick and state == "open":
                 if seen:
@@ -2689,7 +2694,7 @@ class Runner:
                 waits = waits or still
             elif not pick and still and info.status == "blocked":
                 closes = True
-                self._dialog_close(job, ref, backend, c, kind, row, base, evs)
+                self._dialog_close(job, s, ref, info, backend, c, kind, row, base, evs)
         return (waits or closes) and info.status == "blocked"
 
     def _dialog_pick(self, job, card, kind, row, pick, base) -> None:
@@ -2715,13 +2720,24 @@ class Runner:
         elif not why:
             self.log(f"{jid}: {card['ask']} answered in the terminal ({option if option is not None else 'his words'})")
 
-    def _dialog_close(self, job, ref, backend, card, kind, row, base, evs) -> None:
+    def _dialog_close(self, job, s, ref, info, backend, card, kind, row, base, evs) -> None:
         """The card was answered in Roci while its dialog is still open: press `esc` once. The
-        marker is stored first, so a restart never presses it twice. A question's answer is typed
-        by the usual queue once the agent is at rest; a result card gets one line saying what Roci did."""
+        marker is stored first, with what the dialog looked like (`closing`), so a try that was cut short is
+        made again only into that dialog (`_dialog_again`). A question's answer is typed by the usual queue once
+        the agent is at rest; a result card gets one line saying what Roci did."""
         jid, key = job["id"], base + ":closed"
-        if any(e.get("key") == key for e in evs) or base in self._dialog_logged:
+        if base in self._dialog_logged:
             return
+        marker = next((e for e in evs if e.get("key") == key), None)
+        if marker is not None:
+            if (marker.get("body") or {}).get("_rejected"):
+                return self.closing.drop(base)      # refused, and that reply was lost: left open
+            return self._dialog_again(job, s, ref, info, backend, card, base)
+        screen, _ = self._dialog_screen(ref, backend, base)
+        if screen is None:
+            self.closing.drop(base)     # pressed once all the same; a later try could not tell which dialog it is
+        else:
+            self.closing.put(base, {"session": s["id"], "turn": info.turn, "screen": screen, "tries": 0, "at": None})
         if card.get("kind") == "choice" and row and row.get("state") == "answered":
             ev = self.emit("session.input.queued", {
                 "job": jid, "from": "roci",
@@ -2743,14 +2759,76 @@ class Runner:
                 job=jid, key=key)
         if (ev.get("body") or {}).get("_rejected"):
             self._dialog_logged.add(base)
+            self.closing.drop(base)
             self.log(f"{jid}: dialog for {card['ask']} left open: {ev['body']['_rejected']}")
             return
+        self._dialog_esc(jid, ref, backend, card, base, self.closing.get(base))
+
+    def _dialog_screen(self, ref, backend, base) -> tuple:
+        """`(hash, None)` of what the terminal shows, or `(None, why)`. An empty screen tells nothing apart."""
+        try:
+            text = backend.read(ref, 0)
+        except Exception as e:  # noqa: BLE001 — a read that fails in any way must not keep the dialog open
+            if base not in self._closing_logged:
+                self._closing_logged.add(base)
+                self.log(f"{base}: its screen was not read: {type(e).__name__}: {e}")
+            return None, f"its screen was not read: {e}"
+        return (screen_id(text), None) if text and text.strip() else (None, "its screen is empty")
+
+    def _dialog_again(self, job, s, ref, info, backend, card, base) -> None:
+        """The marker is stored and the dialog may still be open: the runner stopped, the core's reply was lost,
+        or the key press failed. The first `esc` may have arrived all the same, and what the terminal shows now
+        may be another dialog, also one in the same turn. So `esc` is pressed only when session, turn and screen
+        are those from before the first try. A press that failed gets the start grace to arrive."""
+        row = self.closing.get(base)
+        if row is None:
+            return              # closed, given up, or a marker of an older version: it cannot be told
+        if row.get("session") != s["id"] or row.get("turn") != info.turn:
+            self.closing.drop(base)
+            self.log(f"{job['id']}: dialog for {card['ask']} is not the one open now: no key is pressed")
+            return
+        if row["tries"] and row.get("at") and ids.seconds_between(self.now, row["at"]) < self.resume_wait_s:
+            return
+        if row["tries"] >= TRIES:
+            return self._dialog_failed(job["id"], card, base, row, "the runner stopped at the last one")
+        screen, why = self._dialog_screen(ref, backend, base)
+        if screen is not None and screen == row.get("screen"):
+            self._dialog_esc(job["id"], ref, backend, card, base, row)
+        else:
+            self._dialog_failed(job["id"], card, base, {**row, "tries": row["tries"] + 1},
+                                why or "its screen is not the same any more")
+
+    def _dialog_esc(self, jid, ref, backend, card, base, row) -> None:
+        """`row` is None when its screen was not read: then this is the only try."""
+        if row is not None:
+            row = {**row, "tries": row["tries"] + 1, "at": self.now}
+            self.closing.put(base, row)     # first: a runner that stops in the press does not know what it did
         try:
             backend.keys(ref, ["esc"], only_if="blocked", kind="question")
-            self.log(f"{jid}: closed the dialog for {card['ask']} (answered in Roci)")
         except (BackendError, NotImplementedError) as e:
-            self._dialog_logged.add(base)
-            self.log(f"{jid}: dialog for {card['ask']} not closed: {e}")
+            if row is None or isinstance(e, NotImplementedError) or e.kind == "status_mismatch":
+                self.closing.drop(base)     # no keys at all, or the agent does not wait on a question any more
+                self.log(f"{jid}: dialog for {card['ask']} not closed: {e}")
+            else:
+                self._dialog_failed(jid, card, base, row, str(e))
+            return
+        self.closing.drop(base)
+        self.log(f"{jid}: closed the dialog for {card['ask']} (answered in Roci)")
+
+    def _dialog_failed(self, jid, card, base, row, why: str) -> None:
+        """Tried again after the start grace, `TRIES` times in all. Logged at the first failure and at the end."""
+        if row["tries"] >= TRIES:
+            self.closing.drop(base)
+            self.log(f"{jid}: dialog for {card['ask']} not closed, given up after {row['tries']} tries: {why}")
+            return
+        # the clock, not this pass's time: the failed call itself can take long
+        self.closing.put(base, {**row, "at": self.clock()})
+        self._log_dialog(base, f"{jid}: dialog for {card['ask']} not closed yet, tried again: {why}")
+
+    def _log_dialog(self, base: str, msg: str) -> None:
+        if base not in self._closing_logged:
+            self._closing_logged.add(base)
+            self.log(msg)
 
     def _capture_rate_limit(self, job: dict, s: dict | None, backend, ref, text: str | None = None) -> dict | None:
         """Scan error output for a rate-limit / quota-exhaustion message; when detected, record

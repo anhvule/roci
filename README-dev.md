@@ -1020,6 +1020,17 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `inbox:<seq>:withdrawn`. While the job is active in that session, or done with it open, the line waits and is
   typed once. Nobody is told: the line is a note to one agent, and the answer on a choice card is the
   workflow's. The core pass needs `tell_undelivered=True` like the one above.
+- Closing such a dialog when the first try was cut short (the runner stopped, the reply to the marker was lost, the
+  key press failed): the marker says that the dialog was to be closed, not whether esc was pressed. So before it
+  stores the marker, the runner keeps what the dialog looked like in `<state_dir>/dialogs.json`
+  (`roci/runner/closing.py`, `runner.closing`): per `dialog:<job>:<ask>` the session, its turn, a hash of the screen,
+  the tries and the time of the last one. `Runner._dialog_again` presses esc again only while the session has been
+  blocked ever since the card, in the same session and turn and with the same screen; otherwise it cannot tell that
+  dialog from a later one and presses nothing. A try that may have arrived gets the start grace first. After 5 tries
+  (`TRIES`, also across restarts) it gives up; the log gets a line at the first failure and one at the end. The entry
+  goes when esc was pressed, was refused (`status_mismatch`), or the session was seen not blocked. The file is no
+  part of the event log. A marker with no entry (an older runner's, a lost file) is never followed by esc. A screen
+  that cannot be read before the first press, or is empty, leaves no entry: esc is pressed once and not again.
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.
