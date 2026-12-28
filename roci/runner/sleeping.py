@@ -8,7 +8,8 @@ and rotates a session whose context window reached its worker's cap. The runner 
 The event is stored first and the terminal changes after it: a core that does not take `session.slept` or
 `session.woke` costs no terminal. What is left when the runner stops in between is read from the events:
 a mark whose terminal still runs, or is gone, is carried out by `tend_sleep`; a wake whose terminal never
-started (`waking`) is started again by `tend_asleep`.
+started (`waking`) is started again by `tend_asleep`, a few times and further and further apart; after that
+(`gave_up`) the runner treats it as a session it cannot recover.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from . import recovery
 from .client import ClientError
 
 WAKE_LABEL = "roci.wake"    # on a terminal a wake started: it holds no queued words (an older runner sets none)
+WAKE_WAIT_S = 30            # after a wake's first start that failed; doubled after each one that follows
+WAKE_WAIT_MAX_S = 600
 
 
 class SessionSleeper:
@@ -41,6 +44,7 @@ class SessionSleeper:
         self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
         self._refused: set = set()          # keys of the events whose refusal is logged
+        self._start_fails: dict = {}        # key of a wake -> (its starts that failed, when the last one did)
 
     @property
     def now(self) -> str:
@@ -191,6 +195,22 @@ class SessionSleeper:
         resumed = self._newest(job, s["id"], "session.resumed")
         return woke if resumed is None or int(resumed["seq"]) < int(woke["seq"]) else None
 
+    def start_failed(self, key: str, what: str, error, at: str) -> None:
+        """The terminal of the wake stored as `key` did not start. Logged for the first one only."""
+        n = self._start_fails.get(key, (0, at))[0] + 1
+        self._start_fails[key] = (n, at)
+        if n == 1:
+            self.log(f"{what} did not start for its wake, tried again later: {error}")
+
+    def gave_up(self, woke: dict, max_resumes: int) -> bool:
+        """Whether the wake and `max_resumes` more starts for it failed. Counted by this runner: one that
+        restarted tries again."""
+        return self._start_fails.get(woke.get("key"), (0, None))[0] > max_resumes
+
+    def _start_waits(self, woke: dict) -> bool:
+        n, at = self._start_fails.get(woke.get("key"), (0, None))
+        return n > 0 and ids.seconds_between(self.now, at) < min(WAKE_WAIT_S * 2 ** (n - 1), WAKE_WAIT_MAX_S)
+
     @staticmethod
     def woken_terminal(s, info) -> bool:
         """Whether this is the terminal a wake started, not one from before the sleep (same address)."""
@@ -215,12 +235,13 @@ class SessionSleeper:
         """An active (waiting) job whose session is asleep: nothing happens until words are queued
         for it; then the same session row opens again (`session.woke{reopen}`) and, once the core took that,
         a new terminal starts (`session.resumed`). `woke`: the row is open since that event but the terminal
-        did not start (`waking`): only the start is tried again. The queued words are never its first message: the
-        runner types them at rest like any others (`Runner._type_input`), so `session.input.sent` is stored
-        first and a start that fails or is repeated types nothing twice. The first message is the worker's
-        resume command; words that begin with it bring it themselves, so for them it is empty."""
+        did not start (`waking`): only the start is tried again, once its wait is over. The queued words are
+        never its first message: the runner types them at rest like any others (`Runner._type_input`), so
+        `session.input.sent` is stored first and a start that fails or is repeated types nothing twice. The
+        first message is the worker's resume command; words that begin with it bring it themselves, so for
+        them it is empty."""
         pending = self._pending(job)
-        if not pending:
+        if not pending or (woke is not None and self._start_waits(woke)):
             return
         if worker is None:
             return
