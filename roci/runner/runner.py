@@ -3206,6 +3206,7 @@ class Runner:
             body["reason"] = resume_reason
         prompt_flag = "" if (one_shot or agent is None) else agent.prompt_flag
         started_ref = None
+        stopping = False
         try:
             if a.kind == "in_place":
                 line_argv = [*argv, *(([prompt_flag, text] if prompt_flag else [text]) if text else [])]
@@ -3214,7 +3215,9 @@ class Runner:
                                                  turn=turn, now=self.now)
             else:
                 if info.exists:
+                    stopping = True
                     backend.stop(ref)
+                    stopping = False
                     self._drop_live_row(backend.name, info.name, info.address)
                 labels = dict(s.get("labels") or {})
                 if before_emit:
@@ -3245,8 +3248,12 @@ class Runner:
                     return False
                 self._lost(job, f"talk: resume failed: {e}"[:300], key_part="resume")
                 return False
-            m = recovery.after_resume(mem, new_terminal=a.kind == "new_terminal", fresh=how == "fresh")
-            m.resume_pending = False
+            if stopping and not count_resume:
+                # a rotation whose old terminal still runs: what was typed into it still counts
+                m = replace(mem)
+            else:
+                m = recovery.after_resume(mem, new_terminal=a.kind == "new_terminal", fresh=how == "fresh")
+                m.resume_pending = False
             m.resume_failed = True
             self.mem[(jid, att)] = m
             return False

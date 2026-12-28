@@ -71,12 +71,13 @@ class WaitCase(UnstoredCase):
 
 class WaitTest(WaitCase):
     def test_it_does_not_spin(self):
-        """60 passes in five minutes: a check a minute, and one more after the turn the words started."""
+        """60 passes in five minutes: a check a minute, and one more after each turn (the words, "go on")."""
         for how in self.each("paused", "logged out"):
-            self.over()
+            self.running()
+            self.queue(self.j, WORDS)
             self.hold(how)
             self.quick(60)
-            self.assertLessEqual(len(self.reads), 7)
+            self.assertLessEqual(len(self.reads), 8)
             [line] = self.said()
             self.assertIn(self.j, line)
             self.assertIn(self.name, line)
@@ -88,10 +89,11 @@ class WaitTest(WaitCase):
             self.hold(how)
             self.quick(1)
             self.assertEqual((self.arrived, self.store.inbox(self.j)), ([WORDS], []))
-            self.quick(2)
+            self.record("job.resumed", {}, job=self.j)
             self.queue(self.j, LATER)
             self.quick(30)
-            self.assertEqual((self.arrived, self.store.inbox(self.j)), ([WORDS, LATER], []))
+            self.assertEqual([x for x in self.arrived if x != CMD], [WORDS, LATER])
+            self.assertEqual((self.did(), self.store.inbox(self.j)), ((0, 0), []))
 
     def test_it_rotates_when_the_wait_ends(self):
         for how in self.each("paused", "logged out"):
@@ -175,6 +177,33 @@ class StopFailsTest(WaitCase):
         self.assertLessEqual(len(self.stops), 8)
         self.assertEqual((self.did()[0], self.rotations()), (0, []))
 
+    def test_the_agent_is_not_told_to_go_on_after_every_try(self):
+        self.running()
+        self.hold("stop")
+        self.quick(60)
+        self.assertEqual(self.arrived, [CMD])
+
+    def test_it_is_no_resume_of_the_attempt(self):
+        """A crash after it is recovered as before, with a fresh agent."""
+        self.running()
+        self.hold("stop")
+        self.quick(60)
+        self.backend.lose(self.name)
+        self.quick(3)
+        self.assertEqual((self.did()[0], len(self.store.events(type=RESUMED))), (1, 1))
+        self.assertNotEqual(self.row()["agent_session"], self.old)
+
+    def test_a_stop_that_timed_out_but_worked(self):
+        self.over()
+        stop = self.backend.stop
+
+        def late(ref):
+            self.backend.stop = stop
+            stop(ref)
+            raise BackendError("stop timed out", "timeout")
+        self.backend.stop = late
+        self.rotated(starts=1, stops=1)
+
     def test_it_rotates_once_it_can(self):
         self.running()
         over = self.hold("stop")
@@ -197,6 +226,7 @@ class StaysTest(WaitCase):
         self.over()
         self.backend.fail_next_start = BackendError("hc run failed", "error")
         self.rotated(starts=2, stops=1)
+        self.assertEqual(self.runner.mem[(self.j, 1)].resumes, 2, "the failed start counts, as before")
 
     def test_a_pause_that_begins_after_the_check(self):
         """The check before the start passes and the one in `_resume` does not: nothing is stopped."""
