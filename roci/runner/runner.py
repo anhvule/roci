@@ -77,6 +77,9 @@ TALK = "talk"
 WATCHED_MODES = ("run", TALK)
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
+# on a new terminal of a resume (not of a wake): the key of its `session.resumed`, and the agent's id
+RESUMED_LABEL = "roci.resumed"
+AGENT_SESSION_LABEL = "roci.agent_session"
 
 
 @dataclass
@@ -187,6 +190,8 @@ class Runner:
         self.adapters: dict[str, object] = {}
         self.typed: set = set()
         self._started_at: dict[str, str | None] = {}
+        self._resumed_stored: set = set()   # `RESUMED_LABEL` keys the core is known to have
+        self._resumed_found: set = set()    # those whose terminal was found before it was stored
         self.paused: str | None = None
         self._probe: dict | None = None     # the machine status probe's last result (`[status] probe`)
         self._probe_at = 0.0
@@ -1303,17 +1308,18 @@ class Runner:
     def _locate(self, backend, s: dict, jid: str) -> tuple:
         """`(ref, info)` of a session's terminal. A terminal of another job at the recorded address
         (hc reused it) or under the name is not ours: then the job's own one is looked up by name,
-        else the result is GONE."""
+        else the result is GONE. `ref` has the address the terminal has now: the recorded one is old
+        when its `session.resumed` was not stored, and a stop there would miss it."""
         name, addr = s.get("terminal_name") or "", s.get("terminal_address") or ""
         ref = SessionRef(backend.name, self.machine, name, addr)
         info = backend.info(ref)
         if info.exists and info.labels.get("roci.job") not in (None, jid) and addr and name:
             ref = SessionRef(backend.name, self.machine, name)
             info = backend.info(ref)
-            if info.exists and info.labels.get("roci.job") == jid:
-                ref = SessionRef(backend.name, self.machine, name, info.address)
         if info.exists and info.labels.get("roci.job") not in (None, jid):
             return ref, GONE
+        if info.exists and info.address and info.address != ref.terminal_address:
+            ref = SessionRef(backend.name, self.machine, name, info.address)    # found by name
         return ref, info
 
     def _drop_live_row(self, backend_name: str, name: str | None = None, address: str | None = None) -> None:
@@ -1889,9 +1895,6 @@ class Runner:
         host = (session or {}).get("agent_host")
         if self.sleeping.typed_before(job, session, item, self._job_worker(job, None if host in ("", "none") else host)):
             return False
-        if info.address and ref.terminal_address and info.address != ref.terminal_address:
-            # found by name: the stored address is an old one (its `session.resumed` was not stored)
-            ref = SessionRef(ref.backend, ref.machine, ref.terminal_name, info.address)
         guard = None
         if getattr(backend, "rest_status", True):
             guard = self._rest_guard(backend, ref, info)
@@ -2379,6 +2382,8 @@ class Runner:
                 mem.start_since = self.now      # its agent may not have shown itself yet
             if self.sleeping.found_started(job, s, info, worker, waking):
                 return
+        elif self._store_resumed(job, s, info):
+            return
         if not info.exists and self.sleeping.asleep(s, job) and not self.sleeping.crashed(s, job):
             return      # closed for its sleep, not crashed: `tend_sleep` stores that
         prev_status = s.get("status")
@@ -2438,6 +2443,46 @@ class Runner:
             if a.kind == "ask_blocked" and dialog_open:
                 continue        # blocked on a card the owner already has in Roci: no second question
             self._do(a, job, s, ref, info, backend, worker)
+
+    def _store_resumed(self, job, s, info) -> bool:
+        """`_resume` names a new terminal's `session.resumed` in its labels. When that event is not stored
+        (no answer, a start that timed out, a runner that stopped), it is stored now and the terminal is
+        kept: True. While the core does not take it, the pass goes on with the new agent's id in `s`: the
+        row has the id of the agent before, whose context is not this one's."""
+        key = info.labels.get(RESUMED_LABEL) if info.exists else None
+        if not key or key in self._resumed_stored or not key.startswith(f"{s['id']}:"):
+            return False
+        evs = [e for e in self.client.events(goal=job["goal"], type="session.resumed", all_pages=True)
+               if (e.get("body") or {}).get("session") == s["id"]]
+        mine = next((e for e in evs if e.get("key") == key), None)
+        if mine is not None and any(int(e["seq"]) >= int(mine["seq"]) and not e["body"].get("_rejected")
+                                    for e in evs):
+            self._resumed_stored.add(key)       # it, or a later one, is in the row
+            return False
+        agent_session = info.labels.get(AGENT_SESSION_LABEL)
+        if key not in self._resumed_found:
+            self._resumed_found.add(key)
+            mem = self.memory(job, s, s.get("status"))
+            mem.resume_failed, mem.start_turn, mem.input_turn = False, 0, 0
+            if not mem.resume_pending:
+                mem.start_since = self.now      # its agent may not have shown itself yet
+            self._lookups.pop(s["id"], None)
+        what = f"{job['id']}: the new terminal {s.get('terminal_name')}"
+        body = {"session": s["id"], "status": "starting", "agent_session": agent_session,
+                "how": "new_terminal" if agent_session and agent_session == s.get("agent_session") else "fresh",
+                "terminal_name": s.get("terminal_name"), "terminal_address": info.address}
+        if key.startswith(f"{s['id']}:rotate:"):
+            body["reason"] = "context_limit"
+        try:
+            ev = mine or self.emit("session.resumed", body, job=job["id"], key=key)
+            if self.sleeping._taken(ev, key, what):
+                self._resumed_stored.add(key)
+                self.log(f"{what} was already started: kept")
+                return True
+        except ClientError as e:
+            self._log_once(f"{what} is not stored yet: {e}")
+        s["agent_session"] = agent_session
+        return False
 
     def _workdir_ok(self, s: dict) -> bool:
         return all(self.workdir_exists(p) for p in (s.get("cwd"), s.get("run_dir")) if p)
@@ -3074,7 +3119,10 @@ class Runner:
         woken = before_emit() if callable(before_emit) else None
         if before_emit is not None and not woken:
             return False    # nothing is started for a wake the core does not take
-        n = mem.resumes + 1
+        if woken:
+            key = f"{woken}:resumed"    # its own for each wake
+        else:   # its own for each terminal: a count starts again with the runner
+            key = f"{s['id']}:{'rotate' if resume_reason else 'resume'}:{att}:{uuid.uuid4().hex[:12]}"
         body = {"session": s["id"], "how": how, "agent_session": agent_session, "status": "starting"}
         if resume_reason:
             body["reason"] = resume_reason
@@ -3090,11 +3138,18 @@ class Runner:
                 if info.exists:
                     backend.stop(ref)
                     self._drop_live_row(backend.name, info.name, info.address)
+                labels = dict(s.get("labels") or {})
+                if before_emit:
+                    labels[WAKE_LABEL] = "1"
+                else:
+                    labels[RESUMED_LABEL] = key
+                    if agent_session:
+                        labels[AGENT_SESSION_LABEL] = agent_session
                 new = backend.start(SessionSpec(
                     name=s.get("terminal_name") or naming.session_name(job["goal"], worker.name, jid, att),
                     cwd=s.get("cwd") or s.get("run_dir") or self.state_dir, argv=argv,
                     first_message=text, prompt_flag=prompt_flag,
-                    labels={**(s.get("labels") or {}), **({WAKE_LABEL: "1"} if before_emit else {})},
+                    labels=labels,
                     env=self._env(jid), space=s.get("space"), tab=(s.get("labels") or {}).get("herdr.tab"),
                     keep=True))
                 started_ref = new
@@ -3126,15 +3181,6 @@ class Runner:
             m.restarted, m.reported = False, False
             m.talk_wait_first = False   # nothing is typed at a resume, so no first turn to wait for
             m.talk_base = 0 if a.kind == "new_terminal" else int(info.turn or 0)
-        if not count_resume and resume_reason:
-            prev_rot = len([x for x in self.client.events(goal=job["goal"], type="session.resumed", all_pages=True)
-                            if (x.get("body") or {}).get("session") == s["id"]
-                            and (x.get("body") or {}).get("reason") == resume_reason])
-            key = f"{s['id']}:rotate:{att}:{prev_rot + 1}"
-        elif woken:
-            key = f"{woken}:resumed"    # its own for each wake: `n` starts again with the runner
-        else:
-            key = f"{s['id']}:resume:{att}:{n}"
         self.emit("session.resumed", body, job=jid, key=key)
         self.log(f"{jid}: resumed {s.get('terminal_name')} ({how})")
         if how == "fresh":

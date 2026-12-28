@@ -389,7 +389,9 @@ class RunnerRecoveryTest(RunnerCase):
         new = self.backend.find(s["terminal_name"])
         self.assertIsNotNone(new)
         self.assertNotEqual(new.address, old.address)
-        self.assertEqual(new.labels, old.labels)
+        ev = self.store.events(job=j, type="session.resumed")[-1]
+        self.assertEqual(new.labels, {**old.labels, "roci.resumed": ev.key,
+                                      "roci.agent_session": s["agent_session"]})
         self.assertEqual(new.space, old.space)
         self.assertTrue(new.keep)
         self.assertEqual(new.argv, ["claude", "--model", "test-model", "--resume", s["agent_session"]])

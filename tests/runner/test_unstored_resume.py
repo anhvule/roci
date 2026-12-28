@@ -3,6 +3,7 @@ that stopped): a context rotation ends, the waiting words are typed once, and no
 missed. `did` counts the starts and stops the runner tried."""
 
 import unittest
+from unittest import mock
 
 from roci.backends.base import BackendError
 
@@ -23,8 +24,8 @@ class UnstoredCase(OrderCase):
         return 500 if agent_session == self.old else 1
 
     def restart(self):
-        super().restart()
-        self.runner.context_reader = self.read
+        with mock.patch("roci.runner.runner.read_context_tokens", self.read):     # also for its first pass
+            super().restart()
 
     def waiting(self):
         """A job that waits quietly, its session at rest."""
@@ -162,6 +163,17 @@ class RotationTest(UnstoredCase):
         self.over()
         self.backend.fail_next_start = BackendError("hc run failed", "error")
         self.rotated(starts=2, stops=1)
+
+    def test_a_terminal_without_the_label_is_replaced_once(self):
+        """One an older runner started: the stop reaches it, and the loop ends."""
+        self.over()
+        self.fault(RESUMED, "down", 1)
+        self.quick(1)
+        [t] = self.terminals()
+        for label in ("roci.resumed", "roci.agent_session"):
+            t.labels.pop(label, None)
+        self.restart()
+        self.rotated(starts=2)
 
     def test_the_new_agent_is_rotated_when_it_is_over_the_cap_itself(self):
         self.over()
