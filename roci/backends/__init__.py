@@ -7,6 +7,7 @@ from .base import (STATUSES, BackendError, SessionBackend, SessionInfo, SessionR
                    ours)
 
 NAMES = ("hc", "tmux", "headless", "fake")
+NO_REST_STATUS = ("tmux",)      # those with `rest_status = False`, for the core, which builds no backend
 
 
 def make_backend(name: str, machine: str, *, app_host: dict | None = None,
@@ -31,4 +32,4 @@ def make_backend(name: str, machine: str, *, app_host: dict | None = None,
 
 
 __all__ = ["STATUSES", "BackendError", "SessionBackend", "SessionInfo", "SessionRef",
-           "SessionSpec", "ours", "make_backend", "NAMES"]
+           "SessionSpec", "ours", "make_backend", "NAMES", "NO_REST_STATUS"]

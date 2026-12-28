@@ -539,6 +539,11 @@ def _unsure_text(store, job: dict, seq, late: bool, owners) -> str | None:
         return _lost_answer(store, gid, sender[len(_ANSWER):], seq, owners)
     if late and sender not in owners:
         return None
+    unsent = store.event_by_key(f"inbox:{seq}:withdrawn") if late and job.get("state") == "done" else None
+    if unsent is not None and not unsent.rejected:      # certainly not typed (`Runner._give_up_words`)
+        why = str((unsent.body or {}).get("reason") or "").removeprefix("not delivered: ")
+        return (f"{gid}: your words were not delivered ({why}). If they still matter, type them in its terminal "
+                f"yourself. They were: {_shown((q.body or {}).get('text'))}")
     return (f"{gid}: a message may not have reached the agent. Roci could not confirm it and did not "
             "type it again. Look at the session, and send it again if it is missing. It was: "
             f"{_shown((q.body or {}).get('text'))}")
@@ -548,7 +553,8 @@ def tell_unsure(store, registry, events, now: str) -> list:
     """For each message that `events` name as one which may not have reached the agent: one
     `telegram.send` problem, keyed by it, with its words. A talk job's result names them in
     `unsure_inputs`; `session.input.unconfirmed` names one typed into the session of a run job or of a
-    done talk job, told only when the owner wrote it (workflow input is not his to send again). An answer to
+    done talk job, told only when the owner wrote it (workflow input is not his to send again), or withdrawn
+    from a done job because it could not be typed safely: then he is told so, and why. An answer to
     a question is told only when he gave it, with the question (`_lost_answer`). Both come from the
     runner; an older one sends neither. Nothing is queued again: they may have arrived. An error on one message
     is raised after the others were told. Returns the seqs told now."""

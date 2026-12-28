@@ -213,7 +213,9 @@ class Runner:
         self._open_seeded = False
         self._untyped: dict = {}            # input seq -> [job, goal, body to queue again, since]: `sent` was not
         #                                     answered, so this runner never typed it
-        self._unwoken: dict = {}            # job whose wake did not start -> [(attempt, since it is over), its words to tell]
+        # job whose wake did not start, or a done one whose words cannot be typed (`_give_up_words`) ->
+        # [(attempt, since it is over), its words to tell, why]
+        self._unwoken: dict = {}
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
@@ -1781,7 +1783,9 @@ class Runner:
     def _may_type(self, job, backend, info, item) -> bool:
         """Queued input goes in only while the agent program runs and at rest (§ 12). A backend
         without a rest status (tmux) types it when it is the answer to the job's question, or
-        once the worker reported through the CLI after it was queued (and after the last typed)."""
+        once the worker reported through the CLI after it was queued (and after the last typed).
+        A done job's agent may have nothing more to report: there its own result counts too, and a
+        report from before the input was queued, as long as nothing was typed since."""
         if not (info.alive and info.agent):
             return False
         if (info.labels or {}).get("roci.job") != job["id"]:
@@ -1791,8 +1795,13 @@ class Runner:
         if self._is_answer(item):
             return True
         evs = [e for e in self.client.events(goal=job["goal"], all_pages=True) if e.get("job") == job["id"]]
-        after = max([item["seq"]] + [e["seq"] for e in evs if e.get("type") == "session.input.sent"])
-        return any(e["seq"] > after and e.get("type") in CLI_REPORTS
+        sent, kinds = [e for e in evs if e.get("type") == SENT], CLI_REPORTS
+        if job.get("state") == "done":
+            again = {e.get("key") for e in evs if e.get("type") == QUEUED}      # not typed: queued again
+            sent = [e for e in sent if f"inbox:{e['body'].get('input_seq')}:again" not in again]
+            kinds = (*CLI_REPORTS, "job.result")
+        after = max([0 if job.get("state") == "done" else item["seq"]] + [e["seq"] for e in sent])
+        return any(e["seq"] > after and e.get("type") in kinds
                    and str(e.get("actor") or "").startswith("worker:")
                    and e.get("source") != self.observe_source for e in evs)
 
@@ -1801,7 +1810,7 @@ class Runner:
         return str(item.get("sender") or "").startswith("answer:")
 
     def _next_input(self, job, backend, info, pending: list) -> dict | None:
-        """The input of an active run job to type now: the first in line, when it may be typed. Without a rest
+        """The input of a run job or a done job to type now: the first in line, when it may be typed. Without a rest
         status it may wait for a report of the agent, which gives none while it waits for an answer: then the
         first answer in line goes before it. (With one, either all of them may be typed or none.)"""
         line = pending[:1] + [i for i in pending[1:] if self._is_answer(i)][:1]
@@ -2004,7 +2013,8 @@ class Runner:
     def _tell_unwoken(self) -> None:
         """The owner's own words to a job that is cancelled, failed or lost while its session could not be
         woken for them. They were never typed: unless the job is retried within the start grace they are
-        withdrawn, so a later retry does not type them, and the core tells him (`session.input.unconfirmed`)."""
+        withdrawn, so a later retry does not type them, and the core tells him (`session.input.unconfirmed`).
+        The same, at once, for the words `_give_up_words` names."""
         for jid, item in sorted(self._unwoken.items()):
             try:
                 if item[1] is None:
@@ -2022,7 +2032,7 @@ class Runner:
                                if self._told_when_over(job, {"from": i.get("sender")})]
                 for seq in item[1]:
                     ev = self.emit("session.input.withdrawn", {
-                        "job": jid, "input_seq": seq, "reason": "not delivered: its session could not be woken"},
+                        "job": jid, "input_seq": seq, "reason": f"not delivered: {item[2]}"},
                         job=jid, key=f"inbox:{seq}:withdrawn")
                     if not (ev.get("body") or {}).get("_rejected"):
                         self.emit(UNCONFIRMED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:unconfirmed")
@@ -2296,8 +2306,29 @@ class Runner:
                 self.log(f"{jid}: queued input {pending[0]['seq']} held: the session was used after "
                          "the job's result")
             return
-        if self._may_type(job, backend, info, pending[0]):
-            self._type_input(job, backend, ref, info, pending[0], s)
+        item = self._next_input(job, backend, info, pending)
+        if item is not None:
+            self._type_input(job, backend, ref, info, item, s)
+        elif not getattr(backend, "rest_status", True):
+            self._give_up_words(job, backend, info, pending)
+
+    def _give_up_words(self, job, backend, info, pending: list) -> None:
+        """The owner's own words to a done job on a backend without a rest status, when the agent reported
+        nothing since the last input: that may have led it into a dialog, which typed words and their Enter
+        would answer. After the start grace, counted from the words and from the last input, they are withdrawn
+        and he is told (`_tell_unwoken`). Workflow input goes on waiting for a report."""
+        jid = job["id"]
+        if not (info.alive and info.agent) or (info.labels or {}).get("roci.job") != jid:
+            return                      # not typed for another reason
+        evs = [e for e in self.client.events(goal=job["goal"], all_pages=True) if e.get("job") == jid]
+        queued = {e["seq"]: e["ts"] for e in evs if e.get("type") == QUEUED}
+        last = max((e["ts"] for e in evs if e.get("type") == SENT), default="")
+        late = [i["seq"] for i in pending if self._from_owner(i) and i["seq"] in queued
+                and ids.seconds_between(self.now, max(queued[i["seq"]], last)) >= self.resume_wait_s]
+        if late:
+            self._unwoken[jid] = [None, late, f"on {backend.name} Roci cannot see whether the agent is at rest, and "
+                                              "it reported nothing since its last input"]
+            self._tell_unwoken()
 
     def _from_owner(self, item) -> bool:
         return str(item.get("sender") or "") in (self.owner_actor, TAP_BY)
@@ -3263,7 +3294,7 @@ class Runner:
             if woken and not talk:
                 # the clock, not this pass's time: a start that times out can take longer than the wait
                 self.sleeping.start_failed(woken, f"{jid}: the terminal {s.get('terminal_name')}", e, self.clock())
-                self._unwoken.setdefault(jid, [None, None])
+                self._unwoken.setdefault(jid, [None, None, "its session could not be woken"])
             else:
                 self.log(f"{jid}: resume ({how}) failed: {e}")
             if talk:

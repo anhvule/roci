@@ -5,10 +5,8 @@ real core, runner and CLI. The owner's side goes through the HTTP routes the boa
 Each test ends with `whole_record`: everything that reached the stub agent's terminal, so words or
 a key that went in twice show there, whatever the event log says.
 
-The last class holds what the rehearsal showed to be broken: tests that are expected to fail.
+The last class holds what the rehearsal showed to be broken on the tmux backend, and is fixed now.
 """
-
-import unittest
 
 from ._home import Home, RehearsalCase
 
@@ -177,10 +175,8 @@ class RestartTest(JobCase):
 
 class TmuxDeliveryTest(RehearsalCase):
     """Words on the tmux backend. There the runner types waiting words only after the agent reported
-    through the CLI once more; an answer goes in at once, also before words that wait. One bug has a
-    test that is expected to fail until it is fixed (then take the mark off).
-
-    What leads up to them is done here, where a failure is not an expected one."""
+    through the CLI once more; an answer goes in at once, also before words that wait. The result of a
+    done job is such a report too."""
 
     @classmethod
     def setUpClass(cls):
@@ -214,9 +210,8 @@ class TmuxDeliveryTest(RehearsalCase):
         # the agent waits for the answer and so reports nothing: the words before it go on waiting
         self.assertIn(self.answer, self.typed(self.asking))
 
-    @unittest.expectedFailure
     def test_words_to_a_done_job_are_typed_or_the_owner_is_told(self):
-        # its agent has nothing more to report, so they are never typed, and nobody is told
+        # its agent has nothing more to report: its result was the report that lets them in
         told = [e for e in self.home.events("effect.requested", goal=self.done)
                 if "And the tests." in str(e["body"])]
         self.assertTrue(told or self.words in self.typed(self.done))
