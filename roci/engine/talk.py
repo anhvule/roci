@@ -341,6 +341,18 @@ def _tell_undelivered(store, registry, gid: str, q: dict, why: str, now: str) ->
         "kind": "problem", "goal": gid, "text": text})], now, registry)
 
 
+def _of_earlier_attempt(store, q: dict, job: dict) -> str | None:
+    """Why the answer to `q` is not for the job's newest session: the job was started again after the question
+    (what `Runner._stale_question` drops). None when it is, or when the new session is not started yet."""
+    sessions = _sorted(store.list_sessions(job=job["id"]))
+    if not sessions or int(sessions[-1].get("attempt") or 1) <= 1:
+        return None
+    started = next((e.ts for e in store.events(job=job["id"], type="session.started")
+                    if (e.body or {}).get("session") == sessions[-1]["id"]), None)
+    return (f"{job['id']} was started again after the question, and the new session gets no answer to an older one"
+            if started and q["created"] < started else None)
+
+
 def _never_typed(store, q: dict, job: dict, queued: bool, upto: int) -> str | None:
     """Why the answer to `q` can never be typed into the session of `job` (which holds it when it is
     `queued`), or None while it still can. Events after `upto` are not evaluated yet: the workflow may
@@ -349,13 +361,7 @@ def _never_typed(store, q: dict, job: dict, queued: bool, upto: int) -> str | No
     sessions = _sorted(store.list_sessions(job=jid))
     s = sessions[-1] if sessions else None
     if state in JOB_ACTIVE:
-        if queued or s is None or int(job.get("attempt") or 1) <= 1:
-            return None
-        # what `Runner._stale_question` drops
-        started = next((e.ts for e in store.events(job=jid, type="session.started")
-                        if (e.body or {}).get("session") == s["id"]), None)
-        return (f"{jid} was started again after the question, and the new session gets no answer to an older one"
-                if started and q["created"] < started else None)
+        return _of_earlier_attempt(store, q, job)
     if state in ("failed", "lost"):
         ends = store.events(job=jid, type=["job.result", "job.lost"])
         if ends and ends[-1].seq > upto:
@@ -365,6 +371,9 @@ def _never_typed(store, q: dict, job: dict, queued: bool, upto: int) -> str | No
         return f"{jid} was cancelled" if state == "cancelled" else f"{jid} is over and its session closed"
     if not queued or s is None or job.get("mode") not in ("run", talk.TALK):    # the runner types into no other done job
         return f"{jid} had already finished"
+    earlier = _of_earlier_attempt(store, q, job)
+    if earlier:
+        return earlier
     if not s.get("closed") and s.get("status") not in talk.GONE:
         return None                 # typed once the agent is at rest
     if _asleep(store, job):
@@ -395,7 +404,14 @@ def undelivered(store, registry, now: str, upto: int, owner_name: str = "Owner")
     out = []
     for q, item in found + [(q, None) for q in store.unqueued_answers(int(cutover))]:
         job = store.get_job(item["job"] if item else q["job"])
-        if job is None or not _typed_for_him(store, q):
+        if job is None or q is None:
+            continue
+        if not _typed_for_him(store, q):
+            why = _of_earlier_attempt(store, q, job) if item else None
+            if why:                 # not his to hear of, but it must not wait there for ever
+                store.record(Event("session.input.withdrawn", {
+                    "job": job["id"], "input_seq": item["seq"], "reason": f"not delivered: {why}"[:500]},
+                    source="core", actor="core", job=job["id"], key=f"inbox:{item['seq']}:rehome", ts=now))
             continue
         why = _never_typed(store, q, job, item is not None, upto)
         if why is None:

@@ -1798,6 +1798,7 @@ class Runner:
             item["only_at"] = only.get(item["seq"])
             item["body"] = bodies.get(item["seq"]) or {}
         pending = self._without_old_presses(job, pending, bodies)
+        pending = self._without_stale_answers(job, pending)
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
@@ -1828,6 +1829,19 @@ class Runner:
             except ClientError as e:
                 self.log(f"{job['id']}: old key press {i['seq']} not withdrawn yet: {e}")
         return keep
+
+    def _without_stale_answers(self, job, pending: list) -> list:
+        """An answer queued before its job was started again is not for the new session, whose agent never
+        asked (`_stale_question`). The core withdraws it and tells the owner (`engine.talk.undelivered`)."""
+        asked = {str(i.get("sender"))[len("answer:"):] for i in pending
+                 if str(i.get("sender") or "").startswith("answer:")}
+        if not asked or int(job.get("attempt") or 1) <= 1:
+            return pending
+        sessions = self.client.all_sessions(job["id"])
+        s = sessions[-1] if sessions else None
+        stale = {f"answer:{q['id']}" for q in self.client.questions(job["id"])
+                 if q["id"] in asked and self._stale_question(job, s, q)}
+        return [i for i in pending if i.get("sender") not in stale]
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
         """Type one queued input at most once: `session.input.sent` is stored before the text is
@@ -2500,7 +2514,7 @@ class Runner:
 
     def _stale_question(self, job, s, q) -> bool:
         """A question asked before this session started belongs to an earlier attempt: its answer
-        is never typed into the fresh session of a retry."""
+        is never typed into the fresh session of a retry (`_without_stale_answers`: nor one queued before)."""
         if s is None or int(s.get("attempt") or 1) <= 1 or not q.get("created"):
             return False
         started = self._session_started_at(job, s)

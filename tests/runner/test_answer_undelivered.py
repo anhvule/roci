@@ -8,6 +8,7 @@ import unittest
 from roci.model import PICK_VIA
 
 from .test_answer_unsure import BY_MANAGER, V1, V2, AnswerCase
+from .test_talk_runner import WORDS
 from .test_typing_outcome import SENT
 
 OVER = {"failed": ("job.result", {"verdict": "failed", "summary": "x"}), "lost": ("job.lost", {"reason": "lease"}),
@@ -127,15 +128,86 @@ class QueuedTest(UndeliveredCase):
                 self.at_rest(j, 1)
                 self.told(q)
 
-    def test_a_retry_before_the_core_step_types_it_as_before(self):
-        j, q = self.queued()
+    def retry(self, j, attempt=2):
+        """The job is lost and started again before the core has looked at it."""
         self.record("job.lost", {"reason": "lease"}, job=j)
-        self.record("job.retry", {"attempt": 2}, job=j)
+        self.record("job.retry", {"attempt": attempt}, job=j)
         self.tick(5)
-        self.core.step(self.clock())
+
+    WHY = "{} was started again after the question, and the new session gets no answer to an older one"
+
+    def test_a_retry_before_the_core_step_drops_it(self):
+        for core_first in (False, True):
+            with self.subTest(core_first=core_first):
+                self.setUp()
+                j, q = self.queued()
+                self.retry(j)
+                if core_first:
+                    self.core.step(self.clock())
+                self.at_rest(j, 1)
+                self.tick(2)
+                self.told(q, why=self.WHY.format(j))
+                self.assertEqual(self.store.get_job(j)["state"], "running")
+
+    def test_a_second_retry(self):
+        j, q = self.queued()
+        self.retry(j)
+        self.retry(j, 3)
         self.at_rest(j, 1)
         self.tick(2)
+        self.told(q, why=self.WHY.format(j))
+
+    def test_words_behind_a_dropped_answer_are_typed(self):
+        j, q = self.queued()
+        self.queue(j)
+        self.retry(j)
+        self.at_rest(j, 1)
+        self.tick(2)
+        self.assertEqual([t for t in self.tried if t in (V1, V2, WORDS)], [WORDS])
+        self.told(q)
+
+    def test_an_answer_of_the_manager_is_dropped_without_a_message(self):
+        j, q = self.queued(self.manager)
+        self.retry(j)
+        self.at_rest(j, 1)
+        self.tick(2)
+        self.assertNotIn(BY_MANAGER, self.tried)
+        self.told()
+        self.assertNotIn(BY_MANAGER, self.tried)
+
+    def test_the_retried_job_is_done_before_the_core_looks(self):
+        j, q = self.queued()
+        self.retry(j)
+        self.at_rest(j, 1, "working")
+        self.tick(2)
+        self.end(j)
+        self.at_rest(j, 2, "done")
+        self.tick(2)
+        self.told(q, why=self.WHY.format(j))
+
+    def test_an_answer_to_a_question_of_the_new_session_is_typed(self):
+        j, _ = self.busy()
+        self.retry(j)
+        self.at_rest(j, 1, "working")
+        self.clock.advance(5)
+        q = self.ask(j, "And now?")
+        self.tap(q)
+        self.tick(2)
+        self.core.step(self.clock())
+        self.assertEqual(len(self.store.inbox(job=j)), 1, "it waits for the busy agent")
+        self.at_rest(j, 2)
+        self.tick(2)
         self.told(typed=1)
+
+    def test_an_older_core_leaves_it_in_the_inbox(self):
+        """It does not withdraw such an answer; the runner still does not type it, and words go on."""
+        j, _ = self.queued()
+        self.queue(j)
+        self.retry(j)
+        self.at_rest(j, 1)
+        for _ in range(3):
+            self.tick(61)
+        self.assertEqual([t for t in self.tried if t in (V1, V2, WORDS)], [WORDS])
 
     def test_a_talk_job_that_is_over(self):
         for how, why in (("failed", "the talk job {} that held it ended failed"),
