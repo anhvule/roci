@@ -79,6 +79,17 @@ def not_found(msg):
     return ApiError(404, "not_found", msg)
 
 
+def _whole_capacity(capacity: dict) -> dict:
+    """A lease request's `capacity` with each value as a whole number; one that is none is a 400."""
+    out = {}
+    for worker, n in capacity.items():
+        try:
+            out[worker] = int(n)
+        except (TypeError, ValueError, OverflowError):
+            raise bad(f"capacity.{worker} must be a number") from None
+    return out
+
+
 def forbidden(msg):
     return ApiError(403, "forbidden", msg)
 
@@ -2315,6 +2326,7 @@ class Api:
         agents = data.get("agents") or {}
         if not isinstance(agents, dict) or not all(isinstance(v, list) for v in agents.values()):
             raise bad("agents must be an object of worker name to a list of agents")
+        capacity = _whole_capacity(capacity)
         now = self.clock()
         self._runner_seen(runner, machine, now)
         caps = data.get("capabilities")

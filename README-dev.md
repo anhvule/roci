@@ -149,6 +149,11 @@ What the fold does beyond the § 4 table:
   raises instead (the simulator does). Events a goal misses while paused, parked or erroring
   are held (kv `core:held:<goal>` = last delivered seq) and handed back on its next
   evaluation; `core.resumed` re-evaluates every goal with held events.
+  The two passes that tell the owner about single events of a batch (`engine.talk.tell_unsure`,
+  `engine.presses.tell`) take one event at a time (`Core._tell`). One that raises is logged once and
+  kept in kv `core:untold:<unsure|keys>:<seq>`; `Core.tell_again` tries it on each later step until it
+  works, and its `…:told` key keeps it from being told twice. When it cannot be kept either (a locked
+  database), the step raises before the cursor moves, and the next step reads the batch again.
 - `goal_created_event(registry, kind, title, inputs=…, links=…, parent=…, source=…,
   actor=…)` — how the API, CLI and agents start a goal (workflow, start step, space).
 
@@ -229,7 +234,9 @@ goals are in the core:
 - Peer rows also carry `sessions` (open sessions of their jobs: id, job, status, turn).
 - `SendInput.only_at = "<step>"` (in the `session.input.queued` body): the runner types it only
   while the job's goal is at that step, else appends `session.input.withdrawn{job, input_seq,
-  reason}` (the inbox row is closed, never typed).
+  reason}` (the inbox row is closed, never typed). When the core does not take that, the item is only left
+  out (`Runner._withdraw`, as for an old key press and the line of a closed dialog) and tried again on the
+  next pass, also on a done job.
 - The runner keeps watching the open session of a `done` run job while its goal is active: it
   still appends `session.status` (a workflow may wait for the run to be at rest) and types queued
   input. It never types when the session was used after the result: hc's `turn` counts finished
@@ -319,7 +326,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   (anything else is 403).
 - The lease route skips a `live = false` worker (and appends `job.progress "worker not live"`
   once per attempt), a parked or final goal, a paused scope (`all`, machine, pack, goal,
-  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`.
+  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`. The route checks all
+  of `capacity` first: one value that is not a number is a 400, and nothing is leased or renewed.
 - Results: `PUT|GET /v1/jobs/{id}/files/{name}` under `<state>/results/<job>/`; `name` may hold
   `/` but never `..`, `.`, empty parts, a leading `/` or `~`; 20 MB at most.
 - Owner actions append: goal `stop|park` → `goal.state`; `pause|resume` → `core.paused|resumed
@@ -366,13 +374,23 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - Sleeping sessions live in `roci/runner/sleeping.py`: `SessionSleeper`, built once by `Runner` as
   `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups. There a session that goes
   wrong (its terminal cannot be read, say) is left as it is and tried again on a later pass, and the others
-  go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. `tend()` calls
+  go on; only a core that does not answer (`ClientError` with no `code`, or a 5xx) ends the pass. Words cancel a
+  sleep only when they would be typed into the session: `would_type(job)` is `Runner._pending(job,
+  withdraw=False)`, which leaves out the same words as the pass that types and stores nothing. `tend()` calls
   `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
   queued input. The event is always stored before the terminal changes (`session.slept` before the stop,
   `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in
   between leaves is read from the events: a session marked asleep whose terminal is gone is closed by
   `tend_sleep()`, not recovered as a crash (unless the agent was at work when it went: `crashed(…)`); one that was opened again with nothing stored about its terminal
-  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). The
+  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). A
+  start that fails (`start_failed(…)`) is tried again after 30 s, then after twice as long each time, at most
+  10 minutes. Once the wake and `max_resumes` (3) more starts failed (`gave_up(…)`, counted in memory),
+  `tend()` hands the job to `recovery.decide`, which asks the manager. When such a job is cancelled, failed or
+  lost and not retried within `resume_wait_s`, the runner withdraws the owner's own words and stores
+  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). A
+  context rotation that cannot go ahead (the preflight fails, or the old terminal does not stop) keeps the
+  mark of its context check, so it is tried again with the next check (`CONTEXT_CHECK_S`, or after a new turn)
+  and logged once; `tend()` goes on with the job, and waiting words are typed into the old terminal. The
   new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
   resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
@@ -400,7 +418,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - tmux delivery rule (a backend with `rest_status = False`): queued input is typed while the
   pane's program runs, when it is the answer to the job's question (`from: answer:<Q>`), or once
   the worker reported through the CLI (`job.progress | question.asked | job.handoff`, actor
-  `worker:…`) after the item was queued and after the last typed input. Events from the adapter's
+  `worker:…`) after the item was queued and after the last typed input. In an active run job an answer
+  goes before items that still wait for such a report (`Runner._next_input`): an agent that waits for
+  the answer reports nothing. They follow it in their order, each after a new report. Events from the adapter's
   `observe()` carry source `runner:<machine>:observe` and never count (a CLI report through the
   API has source `runner:<machine>`, so the runner's plain source cannot tell them apart).
 - `runner/scrub.py` — `scrub(text, known)` masks known secrets (the held job tokens) and
@@ -435,6 +455,13 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   run job of the goal.
 - Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
   Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
+- Smoke check of a running instance, e.g. after an update, from a home's `core/`:
+  `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]... [--tell]`.
+  Read-only: both processes run and were started from the commit now in `core/`, `roci doctor`, the
+  API, the paused packs, no `core:error:*` key, no traceback in the logs since the start. Exit 1 when
+  a check fails. `--tell` sends the owner one Telegram message with the outcome.
+- `core.started`, and the `runner.online` a runner stores when it starts, have an optional `commit`
+  (`roci/commit.py`, 12 digits; empty when `core/` is not a git checkout of its own).
 
 ## Agent hosts, the watch both ways, a second machine (go-live round 2)
 
@@ -942,7 +969,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   hc backend) run `stub_agent.py`: it follows the steps given to `start_goal` (ask, wait for words,
   show a dialog, report a result) with the real `roci` CLI and keeps a record of all it saw typed.
   `test_start_stop.py` starts and stops the instance; `test_job.py` plays jobs on it. It skips without
-  tmux.
+  tmux. `test_instance_smoke.py` runs the smoke check of `tests/live/` against it.
 - Ops scripts outside core: `../bin/start.sh`, `../bin/stop.sh` (tested with a fake `hc` in
   `packs/dev/tests/test_bin.py`); the instance config `../instance/roci.toml`.
 
@@ -1010,13 +1037,18 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   only stores kv `core:rehome:cutover` (the newest seq then; older input is never replayed). Per item:
   `session.input.withdrawn` (key `inbox:<seq>:rehome`) and `message(…, key rehome:<seq>, extra
   {rehomed_from: <seq>})`, so it applies once; after a reboot (sessions marked gone) his words still
-  arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
+  arrive. An item that would move but is for a step the goal is not at (`only_at`) is only withdrawn, under the
+  same key and with the runner's reason: no job starts for it and nobody is told. An item with a reason, or
+  whose plan refuses, is withdrawn under the same key and one
   `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words. `tell_unsure`
   does the same for words that may not have arrived (runner side, "Delivery" and "Done run and talk jobs").
   A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
 - Undelivered answers: `engine.talk.undelivered` runs in `Core.step` after the workflow rounds and before the
   keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
-  `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
+  `<Q>:typed` event. Of those it reads only the ones answered since its last pass (`Store.answered_after`) and the
+  ones that still waited then: kv `core:settled:answers` keeps both (`_unqueued`), so a settled answer costs a step
+  nothing. `presses.give_up` does the same for key presses with kv `core:settled:keys`. `Store.rebuild` drops both
+  keys, and the next step looks at everything once. `_never_typed` says why one can never be typed: its job failed, was
   lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
   not asleep; or a retry started a new session after the question, whether the answer was queued before it
   or not (`_of_earlier_attempt`; the runner types neither: `_stale_question`, `_without_stale_answers`). A queued
@@ -1149,9 +1181,11 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   stores `session.keys.sent` (key `keys:<seq>:claim`, `by` = this process) and presses only when the core confirms its
   own claim. One outcome follows (key `keys:<seq>:outcome`): `session.keys.pressed`, or `session.keys.missed {reason,
   unsure?}`. A press that is not made gets `session.keys.missed` under the claim's key, so it excludes a claim. A
-  press with no known outcome waits the start grace for the session to move on (`pressed {seen: true}`), else it is
-  `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
-  other status seen in between gets a card of its own when a press runs into it (`new_dialog`).
+  claim the core refused presses nothing: it is `missed` at once, as the outcome, because the refused event may keep
+  the claim's key. A press with no known outcome waits the start grace for the session to move on
+  (`pressed {seen: true}`), else it is `missed {unsure: true}`; after a restart the runner reads its own back. A dialog that follows another one with no
+  other status seen in between gets a card of its own when a press runs into it (`new_dialog`), or when it comes after
+  a press (`_watch`, which ends one look after that press was missed).
   `engine/presses.py`: `give_up` ends a press nobody claimed when its job is over, its session closed or 60 s have
   passed (`WAIT_S`; only with `tell_undelivered=True`), and `tell` sends one `telegram.send` problem per `missed` (key
   `keys:<seq>:told`). An older runner ignores these events. Presses that an older core stored as

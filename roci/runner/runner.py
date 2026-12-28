@@ -21,7 +21,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 
-from .. import ids, instance, talk as talk_plan
+from .. import commit, ids, instance, talk as talk_plan
 from ..backends.base import GONE, BackendError, SessionBackend, SessionRef, SessionSpec, ours
 from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_worker_overrides, worker_role_args
 from ..engine.templates import TemplateError
@@ -204,6 +204,7 @@ class Runner:
         self._named: set = set()            # (backend, space) named or being named by this runner
         self._inq_seq = 0                   # last `session.input.queued` seen for finished jobs
         self._finished_inbox: set = set()
+        self._not_withdrawn: set = set()    # jobs with left-out input whose withdrawal the core did not take
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
         self._unsure: dict = {}             # input seq -> (job, goal, since): stored as unsure, may be lost
@@ -212,6 +213,7 @@ class Runner:
         self._open_seeded = False
         self._untyped: dict = {}            # input seq -> [job, goal, body to queue again, since]: `sent` was not
         #                                     answered, so this runner never typed it
+        self._unwoken: dict = {}            # job whose wake did not start -> [(attempt, since it is over), its words to tell]
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
         self._held_logged: set = set()
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
@@ -261,6 +263,7 @@ class Runner:
             emit=lambda *a, **kw: self.emit(*a, **kw), log=lambda msg: self.log(msg),
             adapter=lambda worker: self.adapter(worker), locate=lambda *a: self._locate(*a),
             drop_live_row=lambda *a: self._drop_live_row(*a), pending=lambda job: self._pending(job),
+            would_type=lambda job: self._pending(job, withdraw=False),
             preflight_ok=lambda *a: self._preflight_ok(*a), resume=lambda *a, **kw: self._resume(*a, **kw),
             watching_stop=lambda jid: self._watching_stop(jid))
         self.talking = TalkJobs(
@@ -436,7 +439,8 @@ class Runner:
     def start(self, now: str | None = None) -> None:
         self.now = now or self.clock()
         self.talking.new_pass()
-        self.emit("runner.online", {"machine": self.machine, "runner": self.runner_id})
+        self.emit("runner.online", {"machine": self.machine, "runner": self.runner_id,
+                                    "commit": commit.at_start()})
         jobs = {j["id"]: j for j in self.client.list_jobs()}
         mine = [j["id"] for j in jobs.values()
                 if j.get("lease_owner") == self.runner_id and j["state"] in JOB_HOLDS_LEASE]
@@ -1784,7 +1788,7 @@ class Runner:
             return False        # never into a terminal that does not carry this job's label
         if getattr(backend, "rest_status", True):
             return recovery.at_rest(info.status, info.agent)
-        if str(item.get("sender") or "").startswith("answer:"):
+        if self._is_answer(item):
             return True
         evs = [e for e in self.client.events(goal=job["goal"], all_pages=True) if e.get("job") == job["id"]]
         after = max([item["seq"]] + [e["seq"] for e in evs if e.get("type") == "session.input.sent"])
@@ -1792,9 +1796,23 @@ class Runner:
                    and str(e.get("actor") or "").startswith("worker:")
                    and e.get("source") != self.observe_source for e in evs)
 
-    def _pending(self, job) -> list:
-        """The job's unsent inbox in delivery order. A re-queued item (`order` in its
-        `session.input.queued` body) keeps the place of the item it replaces (§ 12)."""
+    @staticmethod
+    def _is_answer(item) -> bool:
+        return str(item.get("sender") or "").startswith("answer:")
+
+    def _next_input(self, job, backend, info, pending: list) -> dict | None:
+        """The input of an active run job to type now: the first in line, when it may be typed. Without a rest
+        status it may wait for a report of the agent, which gives none while it waits for an answer: then the
+        first answer in line goes before it. (With one, either all of them may be typed or none.)"""
+        line = pending[:1] + [i for i in pending[1:] if self._is_answer(i)][:1]
+        return next((i for i in line if self._may_type(job, backend, info, i)), None)
+
+    def _pending(self, job, withdraw: bool = True) -> list:
+        """The job's unsent inbox in delivery order, without what is never typed into its session. A re-queued
+        item (`order` in its `session.input.queued` body) keeps the place of the item it replaces (§ 12).
+        What is left out is withdrawn, unless the caller only looks (`withdraw=False`: nothing is stored)."""
+        if withdraw:
+            self._not_withdrawn.discard(job["id"])
         pending = self.client.inbox(job["id"])
         if not pending:
             return pending
@@ -1812,25 +1830,35 @@ class Runner:
             item["order"] = order.get(item["seq"], item["seq"])
             item["only_at"] = only.get(item["seq"])
             item["body"] = bodies.get(item["seq"]) or {}
-        pending = self._without_old_presses(job, pending, bodies)
+        pending = self._without_old_presses(job, pending, bodies, withdraw)
         pending = self._without_stale_answers(job, pending)
-        pending = self._without_other_sessions_lines(job, pending, bodies, keys)
+        pending = self._without_other_sessions_lines(job, pending, bodies, keys, withdraw)
         pending = sorted(pending, key=lambda i: (i["order"], i["seq"]))
         if any(i.get("only_at") for i in pending):
             g = self.client.get_goal(job["goal"]) or {}
             keep = []
             for i in pending:
                 if i.get("only_at") and i["only_at"] != g.get("step"):
-                    self.emit("session.input.withdrawn",
-                              {"job": job["id"], "input_seq": i["seq"],
-                               "reason": f"the goal left {i['only_at']} (now {g.get('step')})"},
-                              job=job["id"], key=f"inbox:{i['seq']}:withdrawn")
+                    if withdraw:
+                        self._withdraw(job, i["seq"], f"the goal left {i['only_at']} (now {g.get('step')})",
+                                       f"input {i['seq']} for another step")
                     continue
                 keep.append(i)
             pending = keep
         return pending
 
-    def _without_old_presses(self, job, pending: list, bodies: dict) -> list:
+    def _withdraw(self, job, seq: int, reason: str, what: str) -> None:
+        """Withdraw input that is never typed. When the core does not answer, it stays in the inbox, only left
+        out, and is looked at again on the next pass (`_not_withdrawn`: also for a done job)."""
+        jid = job["id"]
+        try:
+            self.emit("session.input.withdrawn", {"job": jid, "input_seq": seq, "reason": reason},
+                      job=jid, key=f"inbox:{seq}:withdrawn")
+        except ClientError as e:
+            self._not_withdrawn.add(jid)
+            self._log_once(f"{jid}: {what} not withdrawn yet: {e}")
+
+    def _without_old_presses(self, job, pending: list, bodies: dict, withdraw: bool) -> list:
         """A key press that a core before `session.keys.queued` stored as input is never typed. One the core
         does not take the withdrawal of is only left out, and looked at again on the next pass."""
         keep = []
@@ -1838,12 +1866,8 @@ class Runner:
             if not old_press(bodies.get, i["seq"]):
                 keep.append(i)
                 continue
-            try:
-                self.emit("session.input.withdrawn", {"job": job["id"], "input_seq": i["seq"],
-                                                      "reason": "a key press stored by an older version"},
-                          job=job["id"], key=f"inbox:{i['seq']}:withdrawn")
-            except ClientError as e:
-                self.log(f"{job['id']}: old key press {i['seq']} not withdrawn yet: {e}")
+            if withdraw:
+                self._withdraw(job, i["seq"], "a key press stored by an older version", f"old key press {i['seq']}")
         return keep
 
     def _without_stale_answers(self, job, pending: list) -> list:
@@ -1859,7 +1883,8 @@ class Runner:
                  if q["id"] in asked and self._stale_question(job, s, q)}
         return [i for i in pending if i.get("sender") not in stale]
 
-    def _without_other_sessions_lines(self, job, pending: list, bodies: dict, keys: dict) -> list:
+    def _without_other_sessions_lines(self, job, pending: list, bodies: dict, keys: dict,
+                                      withdraw: bool) -> list:
         """The line Roci queued when it closed a dialog (`_dialog_close`) is for the session that had the
         dialog: the job's newest one started before the line (`talk.session_before`). Once the job has a
         newer session, or the line was moved to another job, it is never typed, and it is withdrawn so that it
@@ -1883,13 +1908,9 @@ class Runner:
                                  and (bodies.get(first) or {}).get("job", jid) == jid):
                 keep.append(i)
                 continue
-            try:
-                self.emit("session.input.withdrawn", {
-                    "job": jid, "input_seq": i["seq"],
-                    "reason": "not delivered: the session that had the dialog is not this one"},
-                    job=jid, key=f"inbox:{i['seq']}:withdrawn")
-            except ClientError as e:
-                self.log(f"{jid}: the line of a closed dialog ({i['seq']}) is not withdrawn yet: {e}")
+            if withdraw:
+                self._withdraw(job, i["seq"], "not delivered: the session that had the dialog is not this one",
+                               f"the line of a closed dialog ({i['seq']}) is")
         return keep
 
     def _type_input(self, job, backend, ref, info, item, session: dict | None = None) -> bool:
@@ -1980,6 +2001,37 @@ class Runner:
                 continue
             del self._untyped[seq]
 
+    def _tell_unwoken(self) -> None:
+        """The owner's own words to a job that is cancelled, failed or lost while its session could not be
+        woken for them. They were never typed: unless the job is retried within the start grace they are
+        withdrawn, so a later retry does not type them, and the core tells him (`session.input.unconfirmed`)."""
+        for jid, item in sorted(self._unwoken.items()):
+            try:
+                if item[1] is None:
+                    job = self.client.get_job(jid)
+                    if job is None or job.get("state") == "done":
+                        del self._unwoken[jid]
+                        continue
+                    if job.get("state") in JOB_ACTIVE:
+                        continue
+                    if item[0] is None or item[0][0] != job.get("attempt"):
+                        item[0] = (job.get("attempt"), self.now)    # a retry that ended too waits again
+                    if ids.seconds_between(self.now, item[0][1]) < self.resume_wait_s:
+                        continue
+                    item[1] = [i["seq"] for i in self.client.inbox(jid)
+                               if self._told_when_over(job, {"from": i.get("sender")})]
+                for seq in item[1]:
+                    ev = self.emit("session.input.withdrawn", {
+                        "job": jid, "input_seq": seq, "reason": "not delivered: its session could not be woken"},
+                        job=jid, key=f"inbox:{seq}:withdrawn")
+                    if not (ev.get("body") or {}).get("_rejected"):
+                        self.emit(UNCONFIRMED, {"job": jid, "input_seq": seq}, job=jid, key=f"inbox:{seq}:unconfirmed")
+            except Exception as e:  # noqa: BLE001 — kept, and the rest of the pass goes on
+                self.log(f"{jid}: that its words were not typed is not stored, again next tick: "
+                         f"{type(e).__name__}: {e}")
+                continue
+            del self._unwoken[jid]
+
     def _told_when_over(self, job, body: dict) -> bool:
         """Untyped input of a job that is cancelled, failed or lost, which is followed up like one that may be
         lost instead of being queued again. That is the owner's own words, because nobody would tell him about
@@ -2020,6 +2072,7 @@ class Runner:
         """Before anything is typed in a pass: queue untyped input again, store the outcomes the core did not
         take, and after a restart find this machine's inputs that have none, or that are unsure and not settled."""
         self._queue_untyped()
+        self._tell_unwoken()
         try:
             for seq, (type_, body, kw) in sorted(self._outbox.items()):
                 self.emit(type_, body, **kw)
@@ -2198,7 +2251,8 @@ class Runner:
         if self._held_back(jid, pending):
             return
         if not pending:
-            self._finished_inbox.discard(jid)
+            if jid not in self._not_withdrawn:
+                self._finished_inbox.discard(jid)
             return
         sessions = self.client.sessions(jid)
         if not sessions:
@@ -2412,9 +2466,15 @@ class Runner:
                 return self.sleeping.tend_asleep(job, s, backend, worker)
         ref, info = self._locate(backend, s, jid)
         waking = self.sleeping.waking(job, s)
-        if waking:
-            if not self.sleeping.woken_terminal(s, info):
+        spent = False
+        if not waking:
+            self._unwoken.pop(jid, None)
+        if waking and not self.sleeping.woken_terminal(s, info):
+            spent = self.sleeping.gave_up(waking, self.max_resumes) and bool(self._pending(job))
+            if not spent:
                 return self.sleeping.tend_asleep(job, s, backend, worker, waking)
+            info = GONE         # what runs there, if anything, is from before the sleep
+        elif waking:
             mem = self.memory(job, s)
             if not mem.resume_pending:
                 mem.start_since = self.now      # its agent may not have shown itself yet
@@ -2425,7 +2485,8 @@ class Runner:
         if not info.exists and self.sleeping.asleep(s, job) and not self.sleeping.crashed(s, job):
             return      # closed for its sleep, not crashed: `tend_sleep` stores that
         prev_status = s.get("status")
-        observed, emitted = self._status(job, s, info, worker)
+        # not stored for a wake that did not start: after a restart it is still that wake, not a crash
+        observed, emitted = (False, False) if spent else self._status(job, s, info, worker)
         if emitted:
             job = self.client.get_job(jid) or job
             if job["state"] not in ("running", "waiting"):
@@ -2453,8 +2514,9 @@ class Runner:
         if not dialog_open and self.sleeping.maybe_rotate_context(job, s, ref, info, backend, worker,
                                                                   pending):
             return
-        if pending and self._may_type(job, backend, info, pending[0]):
-            if self._type_input(job, backend, ref, info, pending[0], s):
+        item = self._next_input(job, backend, info, pending)
+        if item is not None:
+            if self._type_input(job, backend, ref, info, item, s):
                 mem.input_turn = info.turn
             return
 
@@ -3099,7 +3161,8 @@ class Runner:
 
     def _watching_stop(self, jid: str) -> None:
         self._finished.discard(jid)
-        self._finished_inbox.discard(jid)
+        if jid not in self._not_withdrawn:      # else the core would send on what is still to be withdrawn
+            self._finished_inbox.discard(jid)
 
     def _talk_unsure(self, job) -> tuple:
         """What of a talk job's words may not have arrived (`talking.unsure_inputs`)."""
@@ -3166,6 +3229,7 @@ class Runner:
             body["reason"] = resume_reason
         prompt_flag = "" if (one_shot or agent is None) else agent.prompt_flag
         started_ref = None
+        stopping = False
         try:
             if a.kind == "in_place":
                 line_argv = [*argv, *(([prompt_flag, text] if prompt_flag else [text]) if text else [])]
@@ -3174,7 +3238,9 @@ class Runner:
                                                  turn=turn, now=self.now)
             else:
                 if info.exists:
+                    stopping = True
                     backend.stop(ref)
+                    stopping = False
                     self._drop_live_row(backend.name, info.name, info.address)
                 labels = dict(s.get("labels") or {})
                 if before_emit:
@@ -3194,14 +3260,23 @@ class Runner:
                 body.update(terminal_name=new.terminal_name, terminal_address=new.terminal_address)
                 next_mem = recovery.after_resume(mem, new_terminal=True, fresh=how == "fresh", now=self.now)
         except BackendError as e:
-            self.log(f"{jid}: resume ({how}) failed: {e}")
+            if woken and not talk:
+                # the clock, not this pass's time: a start that times out can take longer than the wait
+                self.sleeping.start_failed(woken, f"{jid}: the terminal {s.get('terminal_name')}", e, self.clock())
+                self._unwoken.setdefault(jid, [None, None])
+            else:
+                self.log(f"{jid}: resume ({how}) failed: {e}")
             if talk:
                 if self.talking.talk_retry(job, "resume", e):
                     return False
                 self._lost(job, f"talk: resume failed: {e}"[:300], key_part="resume")
                 return False
-            m = recovery.after_resume(mem, new_terminal=a.kind == "new_terminal", fresh=how == "fresh")
-            m.resume_pending = False
+            if stopping and not count_resume:
+                # a rotation whose old terminal still runs: what was typed into it still counts
+                m = replace(mem)
+            else:
+                m = recovery.after_resume(mem, new_terminal=a.kind == "new_terminal", fresh=how == "fresh")
+                m.resume_pending = False
             m.resume_failed = True
             self.mem[(jid, att)] = m
             return False

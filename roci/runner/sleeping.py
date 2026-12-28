@@ -8,7 +8,8 @@ and rotates a session whose context window reached its worker's cap. The runner 
 The event is stored first and the terminal changes after it: a core that does not take `session.slept` or
 `session.woke` costs no terminal. What is left when the runner stops in between is read from the events:
 a mark whose terminal still runs, or is gone, is carried out by `tend_sleep`; a wake whose terminal never
-started (`waking`) is started again by `tend_asleep`.
+started (`waking`) is started again by `tend_asleep`, a few times and further and further apart; after that
+(`gave_up`) the runner treats it as a session it cannot recover.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from . import recovery
 from .client import ClientError
 
 WAKE_LABEL = "roci.wake"    # on a terminal a wake started: it holds no queued words (an older runner sets none)
+WAKE_WAIT_S = 30            # after a wake's first start that failed; doubled after each one that follows
+WAKE_WAIT_MAX_S = 600
 
 
 class SessionSleeper:
@@ -26,21 +29,25 @@ class SessionSleeper:
 
     Every argument is a function that asks the runner when it is called. The first five return what the
     runner has at that moment (a pass sets its `now`; a client or context reader can be set on a running
-    runner); the others call the runner's method of the same name, which its other code uses too."""
+    runner); the others call the runner's method of the same name, which its other code uses too.
+    `would_type` is `pending` for a look only: the words it leaves out are not withdrawn."""
 
     def __init__(self, *, now, client, backends, machine, context_reader, emit, log, adapter, locate,
-                 drop_live_row, pending, preflight_ok, resume, watching_stop):
+                 drop_live_row, pending, would_type, preflight_ok, resume, watching_stop):
         self._now, self._client, self._backends = now, client, backends
         self._machine, self._context_reader = machine, context_reader
         self.emit, self.log, self.adapter = emit, log, adapter
         self._locate, self._drop_live_row, self._pending = locate, drop_live_row, pending
+        self._would_type = would_type
         self._preflight_ok, self._resume, self._watching_stop = preflight_ok, resume, watching_stop
         self._sleep_at: str | None = None   # when `tend_sleep` last ran
         self._slept_seq = 0                 # last `session.slept` handled (`tend_sleep`)
         self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
         self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
+        self._ctx_waits: dict = {}          # session id -> the agent session whose rotation waits (logged once)
         self._refused: set = set()          # keys of the events whose refusal is logged
+        self._start_fails: dict = {}        # key of a wake -> (its starts that failed, when the last one did)
 
     @property
     def now(self) -> str:
@@ -100,8 +107,9 @@ class SessionSleeper:
     def tend_sleep(self) -> None:
         """Carry out the core's `session.slept` marks for terminals on this machine: close one that
         is still at rest with nothing to type (`session.closed`, reason `sleep`); cancel with
-        `session.woke` when the agent turned busy or words wait for it. One whose terminal is gone already is
-        closed even when words wait: they wake it like any sleeping session. When it went while the agent was
+        `session.woke` when the agent turned busy or words wait for it, only such that would be typed into it
+        (`would_type`: looking withdraws nothing). One whose terminal is gone already is closed even when
+        words wait: they wake it like any sleeping session. When it went while the agent was
         at work (`crashed`), the mark is cancelled and the runner recovers it like any other crash. A session
         that goes wrong (its terminal cannot be read, say) stays as it is until a later pass, and the others
         go on. Only a core that does not answer (or answers 5xx) ends the pass: the others would wait too."""
@@ -139,7 +147,7 @@ class SessionSleeper:
                     continue
                 ref, info = self._locate(backend, s, jid)
                 busy = info.exists and info.alive and not recovery.at_rest(info.status, info.agent)
-                pending = info.exists and bool(self.client.inbox(jid))
+                pending = info.exists and bool(self._would_type(job))
                 crashed = not info.exists and self.crashed(s, job)
                 if busy or pending or crashed:
                     why = "the agent turned busy" if busy else "words wait for it" if pending \
@@ -191,6 +199,22 @@ class SessionSleeper:
         resumed = self._newest(job, s["id"], "session.resumed")
         return woke if resumed is None or int(resumed["seq"]) < int(woke["seq"]) else None
 
+    def start_failed(self, key: str, what: str, error, at: str) -> None:
+        """The terminal of the wake stored as `key` did not start. Logged for the first one only."""
+        n = self._start_fails.get(key, (0, at))[0] + 1
+        self._start_fails[key] = (n, at)
+        if n == 1:
+            self.log(f"{what} did not start for its wake, tried again later: {error}")
+
+    def gave_up(self, woke: dict, max_resumes: int) -> bool:
+        """Whether the wake and `max_resumes` more starts for it failed. Counted by this runner: one that
+        restarted tries again."""
+        return self._start_fails.get(woke.get("key"), (0, None))[0] > max_resumes
+
+    def _start_waits(self, woke: dict) -> bool:
+        n, at = self._start_fails.get(woke.get("key"), (0, None))
+        return n > 0 and ids.seconds_between(self.now, at) < min(WAKE_WAIT_S * 2 ** (n - 1), WAKE_WAIT_MAX_S)
+
     @staticmethod
     def woken_terminal(s, info) -> bool:
         """Whether this is the terminal a wake started, not one from before the sleep (same address)."""
@@ -215,12 +239,13 @@ class SessionSleeper:
         """An active (waiting) job whose session is asleep: nothing happens until words are queued
         for it; then the same session row opens again (`session.woke{reopen}`) and, once the core took that,
         a new terminal starts (`session.resumed`). `woke`: the row is open since that event but the terminal
-        did not start (`waking`): only the start is tried again. The queued words are never its first message: the
-        runner types them at rest like any others (`Runner._type_input`), so `session.input.sent` is stored
-        first and a start that fails or is repeated types nothing twice. The first message is the worker's
-        resume command; words that begin with it bring it themselves, so for them it is empty."""
+        did not start (`waking`): only the start is tried again, once its wait is over. The queued words are
+        never its first message: the runner types them at rest like any others (`Runner._type_input`), so
+        `session.input.sent` is stored first and a start that fails or is repeated types nothing twice. The
+        first message is the worker's resume command; words that begin with it bring it themselves, so for
+        them it is empty."""
         pending = self._pending(job)
-        if not pending:
+        if not pending or (woke is not None and self._start_waits(woke)):
             return
         if worker is None:
             return
@@ -304,11 +329,20 @@ class SessionSleeper:
 
     CONTEXT_CHECK_S = 60
 
+    def _rotation_waits(self, s, msg: str) -> None:
+        """Logged for the first try of this agent's rotation only."""
+        if self._ctx_waits.get(s["id"]) != s.get("agent_session"):
+            self._ctx_waits[s["id"]] = s.get("agent_session")
+            self.log(msg)
+
     def maybe_rotate_context(self, job, s, ref, info, backend, worker, pending) -> bool:
         """Close or rotate an at-rest session whose worker sets `[sleep] max_context_tokens` with
         `wake = "fresh"` once its context window reaches that cap. With pending words (or a running
         job), spawns a fresh session immediately; while waiting quietly on listed waits, puts the
-        session to sleep so the next event wakes a fresh session."""
+        session to sleep so the next event wakes a fresh session. True: the terminal changed, or may have,
+        and this pass of the job is over. A rotation that cannot go ahead (the runner is paused, the agent
+        cannot start, the old terminal does not stop) is tried again at a later check; until then the job is
+        tended as if it were under the cap, so its words go into the terminal that runs."""
         if worker is None:
             return False
         cfg = sleep_rules.config(worker)
@@ -340,12 +374,16 @@ class SessionSleeper:
         if tokens is None or tokens < limit:
             return False
         if pending or job.get("state") == "running" or on not in cfg["while_waiting"]:
-            self._ctx_checked.pop(sid, None)
+            if not self._preflight_ok(worker, s.get("agent_host") or worker.host):
+                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} waits: the runner is "
+                                        "paused or its agent cannot start now")
+                return False
             ok = self._resume(recovery.Action(kind="new_terminal", reason="context_limit", fresh=True),
                               job, s, ref, info, backend, worker, count_resume=False, resume_reason="context_limit")
             if not ok:
-                self.log(f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
+                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
                 return True
+            self._ctx_checked.pop(sid, None)
             self.emit("job.progress", {
                 "text": f"Rotated {s.get('terminal_name')} to a fresh session "
                         f"(context {tokens // 1000}k >= {limit // 1000}k tokens)."},
