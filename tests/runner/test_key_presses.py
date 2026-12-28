@@ -565,6 +565,7 @@ class NoRunnerTest(KeyCase):
         self.press()
         self.go(2)
         kinds = [e.type for e in self.store.events() if e.type.startswith("session.keys.")]
+        self.assertEqual(kinds, [QUEUED, SENT, PRESSED])
         self.store.rebuild()
         self.assertEqual([e.type for e in self.store.events() if e.type.startswith("session.keys.")], kinds)
         self.assertEqual(self.store.list_effects(kind="telegram.send"), [])

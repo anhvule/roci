@@ -23,14 +23,48 @@ Rules:
 
 **Blocked by:** 19 (Words whose stored `sent` lost its answer are delivered)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Reproduced on main first, for all four keys, on run and talk jobs
-- [ ] An agent that is blocked, busy, at rest, exited or asleep, and a dialog that changed or closed, are covered by tests
-- [ ] Old key presses, waiting words, several key presses, and a job that ends, is lost, is cancelled or is retried are covered by tests
-- [ ] The core's machine, another machine, and a direct press that may have worked are covered by tests
-- [ ] A lost reply, a failed press, a runner that stops before and after it, and a backend without keys are covered by tests
-- [ ] An older runner with this core and the reverse are covered by tests
-- [ ] The full test suite still passes
+- [x] Reproduced on main first, for all four keys, on run and talk jobs
+- [x] An agent that is blocked, busy, at rest, exited or asleep, and a dialog that changed or closed, are covered by tests
+- [x] Old key presses, waiting words, several key presses, and a job that ends, is lost, is cancelled or is retried are covered by tests
+- [x] The core's machine, another machine, and a direct press that may have worked are covered by tests
+- [x] A lost reply, a failed press, a runner that stops before and after it, and a backend without keys are covered by tests
+- [x] An older runner with this core and the reverse are covered by tests
+- [x] The full test suite still passes
 - [ ] Each home's pack suites pass against the change
-- [ ] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+- [x] Lands as its own branch and pull request (the owner asked for a PR per ticket)
+
+## Answer
+
+A key press is no input any more. `keypress.press` serves the board's route and Telegram: on the core's machine it presses at once, else it stores `session.keys.queued` with what the owner saw. The runner (`runner/presses.py`) presses it before any words, once, and only while that still holds. The core (`engine/presses.py`) gives up on a press that waits 60 s or whose job or session is over, and tells him once.
+
+| The agent now | y, enter | esc, ctrl-c |
+| --- | --- | --- |
+| Blocked on the dialog he saw | pressed | pressed |
+| Blocked on another dialog | not pressed, and the new dialog gets a card | the same |
+| Still busy with the turn he saw | not pressed | pressed, unless it came from a card |
+| At rest, exited, asleep, or in a new session | not pressed | not pressed |
+
+- **At most once:** the runner stores a claim (`keys:<seq>:claim`) and presses only when the core confirms it as its own. The core gives up under the same key, so only one of the two can happen. After a lost answer the runner knows that it pressed nothing and tries again within the 60 s.
+- **May have been pressed:** after a failed call or a stop in the middle, a session that moves on within 60 s counts as a sign. Without one he is told that the key may not have been pressed.
+- **Several presses:** once one was pressed, those he made before it are dropped, and he is told for each.
+- **Mixed versions:** main's runner with this core types nothing, and he is told after 60 s. This runner with main's core drops the press, and nobody is told, because that core does not know the new events.
+
+Three things the ticket did not say:
+
+- A press stored on main could also reach another session as words when its own session closed, and he could be told that his words "y" were lost. Old presses are now withdrawn before that.
+- When one dialog followed another before the runner looked, the second got no card. With the new check he could then never answer it from a card, so a press that runs into such a dialog now raises its card.
+- A stop between the claim and the press looks like one after it. He is then told that it may not have been pressed, although it was not.
+
+63 of the 66 new tests fail on main; the other 3 guard what must stay. Six existing test methods expected the old storage and were changed: two in `test_audit_wave1_frontdoor_api.py`, one in `test_audit_wave2_board.py`, one in `test_run_unsure.py` and two in `test_untyped_words.py`. 40 of 41 deliberate breaks of the fix are caught; the other one only skips the rest of a pass after a press. Pull request: #24.
+
+Left open:
+
+- An answer that was queued before its job was lost and retried is typed into the new session. Reproduced on main after #23.
+- On a done job, when the reply to `session.input.unsure` is lost, he is told only after the next runner restart. Reproduced on main after #23.
+- The homes' pack suites were not run, because they are not in this repo.
+- Tested with the fake backend and a stub `hc`, not with live agents. A dialog whose screen changes by itself (a clock, say) would never match its card: its keys are then not pressed, and he is told each time.
+- The check and the press are two `hc` calls. A dialog that changes between them gets the key.
+- A press from the board's Peek on the core's machine, for a job with no dialog card, goes in at once and unchecked, as before.
+- A runner that stops in the middle of a press and never comes back leaves it unsettled, and he is not told.
