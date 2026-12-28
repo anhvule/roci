@@ -177,8 +177,9 @@ class TendAsleepTests(SleeperCase):
 
     def test_words_that_open_with_the_command_go_in_first(self):
         self.wake("Go on. The parent is ready.")
-        self.assertEqual(self.resumes[0][2], "Go on. The parent is ready.")
-        self.assertEqual(self.got("session.input.sent")[0]["body"]["input_seq"], 7)
+        self.assertEqual(self.resumes[0][2], "", "typed at rest, with no command before them")
+        self.assertIs(self.got("session.woke")[0]["body"]["typed"], False)
+        self.assertEqual(self.got("session.input.sent"), [], "the runner stores it when it types them")
 
     def test_wake_by_id(self):
         self.worker.raw["sleep"]["wake"] = "resume"

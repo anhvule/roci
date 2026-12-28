@@ -37,7 +37,7 @@ from .ctx import AdapterCtx
 from .native import NativeAdapter, render_text
 from .scrub import scrub
 from .session_ids import LOOKUP_S, SessionIds, pick
-from .sleeping import SessionSleeper
+from .sleeping import WAKE_LABEL, SessionSleeper
 from .sweep import sweep
 from .talking import SENT, TYPED, UNCONFIRMED, UNSURE, TalkJobs, open_inputs, unsure_inputs
 
@@ -1799,6 +1799,12 @@ class Runner:
         """Type one queued input at most once: `session.input.sent` is stored before the text is
         typed, and nothing is typed when storing it fails (§ 12)."""
         jid, seq = job["id"], item["seq"]
+        host = (session or {}).get("agent_host")
+        if self.sleeping.typed_before(job, session, item, self._job_worker(job, None if host in ("", "none") else host)):
+            return False
+        if info.address and ref.terminal_address and info.address != ref.terminal_address:
+            # found by name: the stored address is an old one (its `session.resumed` was not stored)
+            ref = SessionRef(ref.backend, ref.machine, ref.terminal_name, info.address)
         guard = None
         if getattr(backend, "rest_status", True):
             guard = self._rest_guard(backend, ref, info)
@@ -2850,7 +2856,8 @@ class Runner:
                 new = backend.start(SessionSpec(
                     name=s.get("terminal_name") or naming.session_name(job["goal"], worker.name, jid, att),
                     cwd=s.get("cwd") or s.get("run_dir") or self.state_dir, argv=argv,
-                    first_message=text, prompt_flag=prompt_flag, labels=dict(s.get("labels") or {}),
+                    first_message=text, prompt_flag=prompt_flag,
+                    labels={**(s.get("labels") or {}), **({WAKE_LABEL: "1"} if before_emit else {})},
                     env=self._env(jid), space=s.get("space"), tab=(s.get("labels") or {}).get("herdr.tab"),
                     keep=True))
                 started_ref = new

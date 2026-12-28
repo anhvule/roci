@@ -12,6 +12,8 @@ from .. import ids, sleep as sleep_rules
 from ..backends.base import BackendError, SessionRef
 from . import recovery
 
+WAKE_LABEL = "roci.wake"    # on a terminal a wake started: it holds no queued words (an older runner sets none)
+
 
 class SessionSleeper:
     """Sleep, wake and context rotation of the sessions on one machine.
@@ -120,9 +122,11 @@ class SessionSleeper:
 
     def tend_asleep(self, job, s, backend, worker) -> None:
         """An active (waiting) job whose session is asleep: nothing happens until words are queued
-        for it; then a new terminal starts first, the same session row opens again
-        (`session.woke{reopen}` + `session.resumed`), and words sent as the first message are
-        marked sent only after the start succeeded."""
+        for it; then a new terminal starts first and the same session row opens again
+        (`session.woke{reopen}` + `session.resumed`). The queued words are never its first message: the
+        runner types them at rest like any others (`Runner._type_input`), so `session.input.sent` is stored
+        first and a start that fails or is repeated types nothing twice. The first message is the worker's
+        resume command; words that begin with it bring it themselves, so for them it is empty."""
         pending = self._pending(job)
         if not pending:
             return
@@ -137,31 +141,65 @@ class SessionSleeper:
         except Exception as e:  # noqa: BLE001 — a template the job lacks: no command, his words only
             self.log(f"{jid}: resume text: {type(e).__name__}: {e}")
             resume_text = ""
-        first = resume_text
         item = pending[0]
-        if resume_text and str(item.get("text") or "").startswith(resume_text):
-            first = item["text"]
-        else:
-            item = None
+        brings = bool(resume_text) and str(item.get("text") or "").startswith(resume_text)
+        # a backend without a rest status types only once the worker reported something: never start it empty
+        first = "" if brings and getattr(backend, "rest_status", True) else resume_text
         s_open = dict(s, closed=None, status="starting")
         ref = SessionRef(backend.name, self.machine, s.get("terminal_name") or "", None)
         info = backend.info(ref)
         fresh = cfg["wake"] == "fresh"
 
         def _reopen() -> bool:
-            woke = self.emit(sleep_rules.WOKE, {"session": s["id"], "reopen": True,
-                                                "reason": f"input {pending[0]['seq']} queued"},
-                             job=jid, key=f"{s['id']}:woke:{pending[0]['seq']}")
+            body = {"session": s["id"], "reopen": True, "reason": f"input {item['seq']} queued"}
+            if brings and not older:
+                body["typed"] = False       # tells it from an older runner's wake (`typed_before`)
+            woke = self.emit(sleep_rules.WOKE, body, job=jid, key=self._woke_key(s, item))
             return not (woke.get("body") or {}).get("_rejected")
+
+        # an older runner stopped after it started this terminal with the words as its first message: keep it
+        # and only reopen the session. The address of before the sleep: a terminal that was never closed.
+        labels = info.labels or {}
+        older = brings and info.exists and labels.get("roci.job") == jid and WAKE_LABEL not in labels \
+            and bool(s.get("terminal_address")) and info.address != s["terminal_address"]
+        if older:
+            self.log(f"{jid}: {s.get('terminal_name')} was already started for input {item['seq']}")
+            _reopen()
+            return
 
         ok = self._resume(recovery.Action(kind="new_terminal", reason="woke from sleep", fresh=fresh),
                           job, s_open, ref, info, backend, worker, first=first, before_emit=_reopen)
         if not ok:
             return
-        if item is not None:
-            self.emit("session.input.sent", {"job": jid, "input_seq": item["seq"], "turn": 0, "session": s["id"]},
-                      job=jid, key=f"inbox:{item['seq']}:sent")
-        self.log(f"{jid}: woke {s.get('terminal_name')} for input {pending[0]['seq']} ({'fresh' if fresh else 'by id'})")
+        self.log(f"{jid}: woke {s.get('terminal_name')} for input {item['seq']} ({'fresh' if fresh else 'by id'})")
+
+    @staticmethod
+    def _woke_key(s, item) -> str:
+        return f"{s['id']}:woke:{item['seq']}"
+
+    def typed_before(self, job, s, item, worker) -> bool:
+        """An older runner woke session `s` with these words as the first message and stopped before it
+        stored `session.input.sent`. That is stored now as it would have been, without `tracked`: they are
+        never typed again and nobody is told. Only its `session.woke` has no `typed: false`."""
+        if worker is None or not s:
+            return False
+        key = self._woke_key(s, item)
+        woke = next((e for e in self.client.events(goal=job["goal"], type=sleep_rules.WOKE, all_pages=True)
+                     if e.get("key") == key), None)
+        body = (woke or {}).get("body") or {}
+        if woke is None or body.get("typed") is False or body.get("_rejected"):
+            return False
+        try:
+            resume_text = self.adapter(worker).resume_text(job).strip()
+        except Exception as e:  # noqa: BLE001 — no command: the words were not the first message
+            self.log(f"{job['id']}: resume text: {type(e).__name__}: {e}")
+            return False
+        if not resume_text or not str(item.get("text") or "").startswith(resume_text):
+            return False
+        self.emit("session.input.sent", {"job": job["id"], "input_seq": item["seq"], "turn": 0, "session": s["id"]},
+                  job=job["id"], key=f"inbox:{item['seq']}:sent")
+        self.log(f"{job['id']}: input {item['seq']} was typed by an older runner when it woke the session")
+        return True
 
     CONTEXT_CHECK_S = 60
 

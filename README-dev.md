@@ -362,7 +362,11 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - Sleeping sessions live in `roci/runner/sleeping.py`: `SessionSleeper`, built once by `Runner` as
   `runner.sleeping`. The pass calls `tend_sleep()` after the session id lookups; `tend()` calls
   `asleep(…)` and `tend_asleep(…)` for a closed session, and `maybe_rotate_context(…)` before it types
-  queued input. The new terminal is still started by the runner's `_resume`. Each argument is a
+  queued input. The new terminal is still started by the runner's `_resume`. Queued words are never its first
+  message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
+  resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
+  terminal a wake starts has the label `roci.wake`. A wake with neither came from an older runner, which gave
+  such words to the terminal at its start: they are not typed again (`tend_asleep`, `typed_before`). Each argument is a
   function that asks the runner at the call, so what is set on a running runner counts at once. A test
   can build one with no `Runner` and no store (`tests/runner/test_sleeping.py`).
 - Talk jobs live in `roci/runner/talking.py`: `TalkJobs`, built once by `Runner` as `runner.talking`.
@@ -1053,7 +1057,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `session.input.typed {seen: true}` when `talking.unsure_inputs` finds a sign that it arrived; on a job that
   is over `session.input.unsure`, followed up as below; on an active run job what a known failure gets (next
   point) once the start grace has passed, or just before a nudge. An active talk job counts it when it ends. A
-  `session.input.sent` without `tracked` (an older runner, or a sleeping session woken by the words) is
+  `session.input.sent` without `tracked` (an older runner, or words one typed when it woke the session) is
   never open.
 - An active run job (any active job but a talk job) whose input may not have arrived gets the
   `inbox:<seq>:unsure` progress note at once and, beside it, the same `session.input.unsure`, wait and
