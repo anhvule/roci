@@ -174,6 +174,8 @@ def rehome(store, registry, now: str, owner_actors=None) -> list:
     The first run stores a cutover (kv `core:rehome:cutover` = the newest event seq then): input
     queued at or before it is never rehomed, so old unsent words are not replayed after a deploy.
     A moved item's new body carries `rehomed_from: <its seq>`, and such an item never moves again.
+    An item for a step the goal is not at (`only_at`) is withdrawn where it waits, as the runner does with one
+    in an open session: no talk job starts for it, and nobody is told.
     An item that cannot move (a second hop, a goal that is over, a talk job that ended failed or
     lost, a plan that refuses) is withdrawn with the reason and the owner is told once
     (`telegram.send`, kind problem, keyed by the item), so it is never looked at again."""
@@ -206,6 +208,13 @@ def rehome(store, registry, now: str, owner_actors=None) -> list:
             if store.event_by_key(f"inbox:{seq}:rehome") is not None:
                 continue
             e = events[seq]
+            only_at = (e.body or {}).get("only_at") if e is not None else None
+            if why is None and only_at and only_at != g.get("step"):
+                why = f"the goal left {only_at} (now {g.get('step')})"      # the runner's words (`Runner._pending`)
+                store.record(Event("session.input.withdrawn", {"job": item["job"], "input_seq": seq, "reason": why},
+                                   source="core", actor="core", job=item["job"], key=f"inbox:{seq}:rehome", ts=now))
+                out.append((seq, None, why))
+                continue
             with store.tx():
                 p = None
                 if why is None:

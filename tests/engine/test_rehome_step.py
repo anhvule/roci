@@ -68,6 +68,8 @@ class AnotherStepTest(StepCase):
         self.queue(jid, text="Pat (via Roci): one more", sender="pat")
         self.queue(jid, "review", text="look at the review")
         self.sleeps(jid, s)
+        self.step()
+        self.assertEqual(len(self.talk_jobs(gid)), 1, "in the same step")
         self.assert_withdrawn(gid, seq)
         [talk] = self.talk_jobs(gid)
         self.assertEqual([i["text"] for i in self.store.inbox(talk["id"])],
@@ -113,6 +115,16 @@ class AsBeforeTest(StepCase):
         self.step()
         [talk] = self.talk_jobs(gid)
         self.assertEqual(len(self.store.inbox(talk["id"])), 1)
+
+    def test_words_that_could_not_move_anyway_are_told(self):
+        """They moved once already: that reason stands, also when the goal has left their step."""
+        gid, jid, s = self.delivered()
+        seq = self.queue(jid, "build", rehomed_from=1)
+        self.sleeps(jid, s)
+        self.step()
+        self.step()
+        self.assertEqual(self.withdrawals(seq), ["not delivered: it was already moved once from a closed session"])
+        self.assertEqual((len(self.told(gid)), self.talk_jobs(gid)), (1, []))
 
     def test_an_open_session_is_left_to_the_runner(self):
         gid, jid, _ = self.delivered()

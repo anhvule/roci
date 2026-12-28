@@ -1031,7 +1031,9 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   only stores kv `core:rehome:cutover` (the newest seq then; older input is never replayed). Per item:
   `session.input.withdrawn` (key `inbox:<seq>:rehome`) and `message(…, key rehome:<seq>, extra
   {rehomed_from: <seq>})`, so it applies once; after a reboot (sessions marked gone) his words still
-  arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
+  arrive. An item that would move but is for a step the goal is not at (`only_at`) is only withdrawn, under the
+  same key and with the runner's reason: no job starts for it and nobody is told. An item with a reason, or
+  whose plan refuses, is withdrawn under the same key and one
   `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words. `tell_unsure`
   does the same for words that may not have arrived (runner side, "Delivery" and "Done run and talk jobs").
   A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
