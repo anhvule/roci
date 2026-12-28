@@ -9,17 +9,22 @@
             home.events("job.started")           # the stored events of a type
             home.roci("now")                     # the real CLI, as the owner
             home.stub_screen("J-1")              # what the stub agent of a job shows
+            goal = home.start_goal(["ask", "--text", "Ship it?"], ["wait"])   # a script for the stub
+            home.record(goal)                    # what the stub agent of a goal wrote down
+            with home.explained(): ...           # a failure in here shows the events and terminals
             home.stop()                          # bin/stop.sh
             home.leftovers()                     # what of the instance is still there
 
 The home is one temp folder, and the instance reads and writes nothing outside it:
 
     core/            a copy of this checkout's bin/, roci/ and packs/
-    instance/        <name>.toml: tmux backend, no Telegram user (the console bot), the fake agent
+    instance/        <name>.toml: the tmux backend, and the hc backend on hc_tmux.py; no Telegram
+                     user (the console bot); the fake agent
     packs/rehearsal  a copy of tests/rehearsal/pack
     bin/             python3 (the interpreter that runs the tests), roci, hc (hc_tmux.py),
                      stub-agent, fake-agent; first on the instance's PATH
     rehearsal/       the three scripts those wrappers run
+    scripts/         what the stub agents follow, and the records they write
     state/           the state dir: database, logs, results
     user/            the instance's HOME
     tmp/             the instance's TMPDIR
@@ -35,6 +40,7 @@ names the home and removes the folder.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -119,6 +125,7 @@ class Home:
         self.core_terminal = f"{self.name}-core"
         self.runner_terminal = f"{self.name}-runner-{self.machine}"
         self.client = Client(self.url, timeout=5)
+        self.scripts: dict = {}     # goal -> the script its stub agent follows
         self.seen: set = set()      # (pid, start time) of every process of the instance seen so far
         self._closed = False
         if len(self.socket_path.encode()) > SOCKET_PATH_MAX:
@@ -137,7 +144,8 @@ class Home:
         os.makedirs(scripts)
         for f in ("hc_tmux.py", "stub_agent.py", "fake_agent.py"):
             shutil.copy(os.path.join(REHEARSAL, f), scripts)
-        for d in (self.bin, self.tmp, os.path.join(self.root, "user"), os.path.dirname(self.config)):
+        for d in (self.bin, self.tmp, os.path.join(self.root, "user"), os.path.join(self.root, "scripts"),
+                  os.path.dirname(self.config)):
             os.makedirs(d)
         self._wrapper("python3")
         self._wrapper("roci", os.path.join(self.core, "bin", "roci"))
@@ -154,8 +162,9 @@ class Home:
         os.chmod(path, 0o755)
 
     def config_text(self) -> str:
-        """The instance config. No `[telegram] user_id`: the console bot. Only the tmux backend:
-        the core pack's one-shot workers (the daily brief) have no runner here."""
+        """The instance config. No `[telegram] user_id`: the console bot. No headless backend: the
+        core pack's one-shot workers (the daily brief) have no runner here. Its worker for live
+        checks with real agents is off, so no agent CLI is looked for."""
         q = json.dumps
         return "\n".join([
             f"machine = {q(self.machine)}",
@@ -163,12 +172,13 @@ class Home:
             "", "[instance]", f"name = {q(self.name)}",
             "", "[api]", f"port = {self.port}",
             "", "[packs]", 'paths = ["../core/packs/core", "../packs/rehearsal"]',
-            "", "[runner]", 'backends = ["tmux"]', "tick_s = 1", "wake_min_s = 0.2",
+            "", "[runner]", 'backends = ["tmux", "hc"]', "tick_s = 1", "wake_min_s = 0.2",
             "keep_awake = false",
             "", "[runner.tmux]", f"socket = {q(self.socket)}",
+            "", "[runner.workers]", "smoke-agent = { enabled = false }",
             "", "[effects]", 'live = ["telegram.send"]',
             "", "[agents]", f"claude_bin = {q(os.path.join(self.bin, 'fake-agent'))}",
-            "", "[restart]", f"hc = {q(os.path.join(self.bin, 'hc'))}",
+            "", "[restart]", f"hc = {q(os.path.join(self.bin, 'hc'))}", "check_s = 0.2",
             ""])
 
     def env(self) -> dict:
@@ -210,10 +220,17 @@ class Home:
         """The real `roci` CLI, as the owner: no job env."""
         return self.run([os.path.join(self.bin, "roci"), *args], ROCI_URL=self.url)
 
-    def start_goal(self, title: str = "A rehearsal", **inputs) -> str:
-        """Start a goal of the rehearsal pack as the owner (`POST /v1/goals`); returns its id."""
-        return self.client.post("/v1/goals", {"kind": "rehearsal", "title": title,
-                                              "inputs": inputs})["goal"]
+    def start_goal(self, *steps: list, kind: str = "rehearsal", title: str = "A rehearsal",
+                   **inputs) -> str:
+        """Start a goal of the rehearsal pack as the owner (`POST /v1/goals`); returns its id. Its
+        stub agent follows `steps` (`stub_agent.py`)."""
+        script = os.path.join(self.root, "scripts", f"{len(self.scripts) + 1}.json")
+        with open(script, "w", encoding="utf-8") as f:
+            json.dump(steps, f)
+        goal = self.client.post("/v1/goals", {"kind": kind, "title": title,
+                                              "inputs": {"script": script, **inputs}})["goal"]
+        self.scripts[goal] = script
+        return goal
 
     # --- what the instance stored --------------------------------------------------------
 
@@ -285,6 +302,40 @@ class Home:
         name = self.job_terminal(job)
         return self.screen(name) if name else ""
 
+    # --- what the stub agent wrote down ----------------------------------------------------
+
+    def record(self, goal: str) -> list:
+        """The lines the stub agent of `goal` wrote down so far (`stub_agent.py`)."""
+        try:
+            with open(self.scripts[goal] + ".record", encoding="utf-8") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def wait_record(self, goal: str, line: str) -> None:
+        """Until the stub agent of `goal` wrote down `line`."""
+        self.until(lambda: line in self.record(goal), f"the stub agent's line {line!r}")
+
+    def whole_record(self, goal: str, job: str) -> list:
+        """The record of a stub agent at rest, with everything that reached its terminal up to now:
+        a mark is typed after it (straight into tmux, not through Roci), and what was typed before
+        the mark is read before it."""
+        mark = f"mark {uuid.uuid4().hex[:8]}"
+        pane = f"={self.job_terminal(job)}:"
+        self.tmux("send-keys", "-t", pane, "-l", mark)
+        self.tmux("send-keys", "-t", pane, "Enter")
+        self.wait_record(goal, f"typed {mark}")
+        return [x for x in self.record(goal) if not x.startswith("typed mark ")]
+
+    def runner_pass(self) -> None:
+        """Until the runner made a whole pass that began after this call, so that what it would do
+        again on a later pass is done. Seen by two goals, one after the other: a pass leases and
+        starts jobs first and looks at the finished ones last, so the pass that started the first
+        goal's job is over once a later one started the second's."""
+        for n in (1, 2):
+            goal = self.start_goal(["result", "--ok", "--summary", "a runner pass"], title=f"Runner pass {n}")
+            self.wait_event("job.started", lambda e: e["goal"] == goal)
+
     # --- processes and what is left ------------------------------------------------------
 
     def _processes(self) -> dict:
@@ -321,6 +372,16 @@ class Home:
             if not left or time.monotonic() >= end:
                 return left
             time.sleep(0.05)
+
+    @contextlib.contextmanager
+    def explained(self):
+        """A failure in the block also shows the last events and the terminals (`report`)."""
+        try:
+            yield
+        except Exception as e:
+            if "last events:" in str(e):        # a wait that timed out has said it
+                raise
+            raise AssertionError(f"{type(e).__name__}: {e}\n{self.report()}") from e
 
     def report(self) -> str:
         """The last events, each terminal's screen and the ends of the logs, for a failure message."""

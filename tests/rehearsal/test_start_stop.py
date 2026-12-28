@@ -9,10 +9,12 @@ server; its own calls are checked at the end.
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 
@@ -134,14 +136,31 @@ class ScriptsTest(unittest.TestCase):
 
     def test_the_stub_agent_says_it_is_ready_and_rests_until_its_input_ends(self):
         out = io.StringIO()
-        self.assertEqual(stub_agent.main(self.ENV, io.StringIO("typed words\n"), out), 0)
-        self.assertEqual(out.getvalue(), "stub: ready job=J-7 url=http://127.0.0.1:9 token=set\n")
+        self.assertEqual(stub_agent.main(["stub-agent"], self.ENV, io.StringIO("words\n"), out), 0)
+        self.assertEqual(out.getvalue(), "stub: ready job=J-7 url=http://127.0.0.1:9 token=set\n"
+                                         "stub: typed words\n")
 
     def test_the_stub_agent_outside_a_job_says_what_is_missing(self):
         out = io.StringIO()
         env = {k: v for k, v in self.ENV.items() if k != "ROCI_TOKEN"}
-        self.assertEqual(stub_agent.main(env, io.StringIO(""), out), 2)
+        self.assertEqual(stub_agent.main(["stub-agent"], env, io.StringIO(""), out), 2)
         self.assertEqual(out.getvalue(), "stub: not in a job: no ROCI_TOKEN\n")
+
+    def test_the_stub_agent_follows_its_script_and_writes_down_what_it_did(self):
+        tmp = tempfile.mkdtemp(prefix="roci-stub-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        script = os.path.join(tmp, "1.json")
+        with open(script, "w", encoding="utf-8") as f:
+            json.dump([["wait"], ["dialog", "Overwrite?"]], f)
+        out = io.StringIO()
+        first = f"Follow the script {script}\n\nReport to Roci."
+        # Enter as a terminal sends it; the second "y" and Enter are typed after the dialog closed
+        typed = io.StringIO("an answer\ry\ry\r")
+        self.assertEqual(stub_agent.main(["stub-agent", first], self.ENV, typed, out), 0)
+        with open(script + ".record", encoding="utf-8") as f:
+            record = f.read().splitlines()
+        self.assertEqual(record[1:], ["typed an answer", "dialog Overwrite?", "key y", "key enter", "typed y"])
+        self.assertEqual(out.getvalue(), "".join(f"stub: {x}\n" for x in record))
 
     def test_the_fake_agent_answers_a_turn_with_one_note_at_no_cost(self):
         p = subprocess.run([sys.executable, os.path.join(REHEARSAL, "fake_agent.py"), "-p", "--model", "x"],
@@ -183,7 +202,8 @@ class HcStandInTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
 
     def test_a_terminal_is_started_ended_and_removed(self):
-        self.assertEqual(self.hc("get", "--json", "one"), (1, "", ""))
+        rc, out, err = self.hc("get", "--json", "one")
+        self.assertEqual((rc, out, json.loads(err)["error"]["kind"]), (1, "", "not_found"))
         self.run_terminal("one", "/bin/sh", "-c", "trap 'exit 0' TERM; while :; do sleep 0.05; done")
         t = self.get("one")
         self.assertEqual((t["state"], t["labels"]), ("running", {"roci": "x", "roci.role": "system"}))
@@ -209,6 +229,36 @@ class HcStandInTest(unittest.TestCase):
         self.assertEqual(self.get("stays")["state"], "finished")
         self.assertIsNone(self.get("goes"))
         self.assertEqual(self.hc("rm", "stays")[0], 0)
+
+    def test_a_terminal_is_typed_into_read_and_listed_and_says_how_it_is(self):
+        """The calls the runner's hc backend makes for a worker's terminal."""
+        me = f"{shlex.quote(sys.executable)} {shlex.quote(os.path.join(REHEARSAL, 'hc_tmux.py'))} {self.socket}"
+        self.run_terminal("cat", "/bin/sh", "-c", f"{me} report working; {me} report idle; exec cat")
+        self.run_terminal("other", "/bin/sh", "-c", "exec cat")
+        self.wait_until(lambda: (self.get("cat").get("status") or {}).get("state") == "idle")
+        self.assertEqual((self.get("cat")["turn"], self.get("other").get("status")), (1, None))
+
+        rc, _, err = self.hc("send", "--json", "--if", "working", "--", "cat", "not typed")
+        self.assertEqual((rc, json.loads(err)["error"]["kind"]), (1, "status_mismatch"))
+        self.assertEqual(self.hc("send", "--json", "--if", "idle", "--", "cat", "-- typed"), (0, '{"turn": 1}\n', ""))
+        self.assertEqual(self.hc("keys", "cat", "y", "enter")[0], 0)
+        # each line twice: what was typed, and what `cat` says
+        self.wait_until(lambda: self.hc("read", "--lines", "0", "cat")[1].split("\n")[:4]
+                        == ["-- typed", "-- typed", "y", "y"])
+        for call in (("send", "--", "none", "x"), ("keys", "none", "y"), ("read", "none")):
+            rc, _, err = self.hc(*call)
+            self.assertEqual((rc, json.loads(err)["error"]["kind"]), (1, "not_found"), call)
+
+        rows = json.loads(self.hc("ls", "--json", "--all", "--label", "roci=x")[1])["terminals"]
+        self.assertEqual(sorted(t["name"] for t in rows), ["cat", "other"])
+        self.assertEqual(json.loads(self.hc("ls", "--json", "--label", "roci=y")[1]), {"terminals": []})
+        self.assertIn(f"TMUX_TMPDIR={self.tmp}", self.hc("exec", "--", "env")[1].splitlines())
+
+    def wait_until(self, fn):
+        end = time.monotonic() + 15
+        while not fn():
+            self.assertLess(time.monotonic(), end, self.hc("read", "--lines", "0", "cat"))
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,26 @@
+# One job on the stub agent, on the hc backend unless the goal's inputs name another worker. The
+# goal stays open when the job is done, so the owner can still send words to it: a goal that is
+# done takes none.
+name = "rehearsal-open"
+title = "Rehearsal that stays open"
+description = "One job on the stub agent. After it the goal waits, with the job's terminal open."
+starts = "Only by hand (a `rehearsal-open` goal)."
+handles = ["rehearsal-open"]
+start = "run"
+manager = false
+
+[step.run]
+type = "job"
+note = "The stub agent runs in its own terminal."
+worker = "@route"
+on.ok = "open"
+on.partial = "open"
+on.failed = "end.dropped"
+on.lost = "end.dropped"
+
+[step.open]
+type = "wait"
+note = "Open for more words, until the rehearsal ends."
+for = ["rehearsal.close"]
+on."rehearsal.close" = "end.done"
+after = "1h -> end.parked"
