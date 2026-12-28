@@ -437,7 +437,14 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   the worker reported through the CLI (`job.progress | question.asked | job.handoff`, actor
   `worker:…`) after the item was queued and after the last typed input. In an active run job an answer
   goes before items that still wait for such a report (`Runner._next_input`): an agent that waits for
-  the answer reports nothing. They follow it in their order, each after a new report. Events from the adapter's
+  the answer reports nothing. They follow it in their order, each after a new report. In a done job the agent's
+  own `job.result` counts as a report too, also for input queued after it, so the first input goes in at once;
+  each later one needs a new report (one the fold refuses, `roci progress` of a done job, counts), because what
+  was typed may have led the agent into a dialog that typed words and their Enter would answer. The owner's own
+  words that get none for the start grace (`resume_wait_s`, 60 s from the words and from the last input) are
+  withdrawn (`Runner._give_up_words`), `session.input.unconfirmed` follows, and `tell_unsure` tells him once that
+  they were not delivered and why, with the reason of the withdrawal. Workflow input goes on waiting. The reply to
+  a message says so (`talk.plan`, `backends.NO_REST_STATUS`). Events from the adapter's
   `observe()` carry source `runner:<machine>:observe` and never count (a CLI report through the
   API has source `runner:<machine>`, so the runner's plain source cannot tell them apart).
 - `runner/scrub.py` — `scrub(text, known)` masks known secrets (the held job tokens) and

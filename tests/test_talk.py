@@ -87,6 +87,17 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p.text, "G-9: I will type this into the open Codex session 01a1ecec (terminal "
                                  "g9-app-north-codex-j1, space roci-dev) of J-1 (done) when it is at rest.")
 
+    def test_done_job_on_a_backend_without_a_rest_status_promises_no_typing(self):
+        s = {**session("S-1", "J-1", "working", agent_session=CODEX_ID), "backend": "tmux"}
+        p = self.plan(goal(), [job("J-1", "done")], [s])
+        self.assertEqual((p.how, p.job, p.session), ("live", "J-1", "S-1"))
+        self.assertNotIn("when it is at rest", p.text)
+        self.assertIn("You are told if it is not typed.", p.text)
+        for backend in ("hc", "fake"):
+            self.assertTrue(self.plan(goal(), [job("J-1", "done")], [{**s, "backend": backend}]).text.endswith(
+                "of J-1 (done) when it is at rest."), backend)
+        self.assertNotIn("told", self.plan(goal(), [job("J-1", "done")], [s], reason="open").text)
+
     def test_newest_open_session_wins_over_older_ones(self):
         jobs = [job("J-1", "done"), job("J-2", "done", worker="app-north-claude")]
         sessions = [session("S-1", "J-1", "idle"), session("S-2", "J-2", "idle", host="claude",
