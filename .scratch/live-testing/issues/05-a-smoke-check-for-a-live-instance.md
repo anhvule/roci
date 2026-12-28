@@ -22,9 +22,52 @@ Rules:
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The rehearsal tests above pass
+- [x] The rehearsal tests above pass
 - [ ] Run by hand against the owner's live instance as it is today, without `--tell`: the output is in the answer, and nothing was written
-- [ ] The full test suite still passes
+- [x] The full test suite still passes
 - [ ] Lands as its own branch and pull request
+
+## Answer
+
+`tests/live/instance_smoke.py` prints one line per check (`ok`, `FAIL`, or `note` for what it cannot know or does not judge), then `PASSED` or `FAILED`. It exits 0, 1 when a check failed, 2 when the config cannot be read.
+
+- **Running:** it looks in the process list for a `roci serve` and a `roci runner` of this config. The API alone would not do: it still shows a runner as seen for a while after it stopped.
+- **Commit:** nothing stored said it. `core.started`, and the `runner.online` a runner stores at its start, now have an optional `commit` (`roci/commit.py`), read once per process. It is empty unless `core/` is a git checkout of its own: in a home that holds the core as a copy inside its own repo, HEAD says nothing about the core. `core/` is the one beside the config's folder, so the script also works from another checkout.
+- **Unknown or failed:** a plain copy says "unknown". When `core/` is a checkout and the running process stored no commit although that core stores one, it was not restarted since: that fails.
+- **Paused:** exactly the packs named with `--paused`. A paused goal, worker or machine is listed, not judged; a pause of everything counts as a pack named `all`.
+- **Logs:** entries since the process started, also in the rotated files. The line shows the last one.
+- **`--tell`:** one plain message through `make_bot`, straight to Telegram, so no goal is started. When the config has a user id and the token cannot be read, that is a failed check.
+- **Writes nothing:** no `__pycache__`, and the database is opened read-only. On a stopped instance even a read-only connection leaves `-wal` and `-shm` files, so there it is read as a fixed file, and `roci doctor`, which would leave them, is not run (it counts as failed).
+
+`tests/rehearsal/test_instance_smoke.py` runs it on a rehearsal instance whose `core/` is a git checkout:
+
+| Check | Result |
+| --- | --- |
+| As started | passes; no file outside `state/` and no event is new |
+| Runner stopped; a `core:error:*` key; a named pack not paused; a paused pack not named | each fails with its own line only |
+| `core/` one commit further; a traceback in the core's log | each fails with its own line only |
+| `core/` a plain copy | passes, both commits "unknown" |
+| Instance stopped | fails, and no file in the whole home changed |
+| `--tell`, passed and failed | one message each, on the console bot |
+| The module, 12 runs: 3 side by side, on Python 3.11, 3.12 and 3.15 | all pass, 10 to 14 s a run |
+| The whole suite under `tests.leakcheck`, in parts | 2,334 tests pass, 6 of them skipped (`tests/e2e`, as before) |
+
+**After the merge with ticket 02 (ro-e9t):** 8 tests of `test_instance_smoke.py` failed on the doctor line, and doctor was right. Ticket 02 gave the rehearsal instance the hc backend, and with it `roci doctor` checks the login of each agent that a live worker names. The core pack's `brief` and `smoke-agent` name `claude`, `codex` and `agy`; the home has none of them and did not say so. Its config now does, with `[packs] agents_off`, in place of the line that turned `smoke-agent` off on the runner. The script, its tests and `roci doctor` are unchanged. The core's own agent turns still run on the fake agent.
+
+| Check after the merge | Result |
+| --- | --- |
+| `tests/rehearsal`, 5 runs under `tests.leakcheck`, its modules side by side | all pass; the 2 expected failures of ticket 02 each time |
+| The whole suite under `tests.leakcheck`, in parts, 3 at a time | 2,342 tests: 2 expected failures, 6 skipped (`tests/e2e`, as before), the rest pass |
+
+Left open:
+
+- Not run against a live instance; that box is the overseer's. No Telegram message was sent, so the live bot path of `--tell` is not tested.
+- `roci doctor` wants a tailnet route to the API's port. The rehearsal has a stand-in for `tailscale` for that. A home without a route fails the doctor line, as it fails `roci doctor`.
+- Nothing in the core ever removes a `core:error:*` key. A goal's old engine error fails this check until someone deletes the key, and the key has no time. Not changed here.
+- Uncommitted changes in `core/` are not seen: only the commit is compared.
+- It checks the core's machine only, not a runner on another machine.
+- The runner's log holds errors as one line without a traceback, so for the runner that check finds little.
+- Not run on Linux or in CI. `ruff` is not installed here; unused imports were checked with a small script.
+- `roci doctor` does not look at `[runner.workers] <worker> = { enabled = false }`: it asks for the login of an agent that only a worker turned off on this machine uses. The runner does not. Not changed here.

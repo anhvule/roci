@@ -163,8 +163,9 @@ class Home:
 
     def config_text(self) -> str:
         """The instance config. No `[telegram] user_id`: the console bot. No headless backend: the
-        core pack's one-shot workers (the daily brief) have no runner here. Its worker for live
-        checks with real agents is off, so no agent CLI is looked for."""
+        core pack's one-shot workers have no runner here. The home has none of the agents that pack
+        ships (`agents_off`), so its workers that need one (the daily brief, the live check with real
+        agents) are not live, and neither the runner nor `roci doctor` looks for an agent CLI."""
         q = json.dumps
         return "\n".join([
             f"machine = {q(self.machine)}",
@@ -172,10 +173,10 @@ class Home:
             "", "[instance]", f"name = {q(self.name)}",
             "", "[api]", f"port = {self.port}",
             "", "[packs]", 'paths = ["../core/packs/core", "../packs/rehearsal"]',
+            'agents_off = ["claude", "codex", "agy"]',
             "", "[runner]", 'backends = ["tmux", "hc"]', "tick_s = 1", "wake_min_s = 0.2",
             "keep_awake = false",
             "", "[runner.tmux]", f"socket = {q(self.socket)}",
-            "", "[runner.workers]", "smoke-agent = { enabled = false }",
             "", "[effects]", 'live = ["telegram.send"]',
             "", "[agents]", f"claude_bin = {q(os.path.join(self.bin, 'fake-agent'))}",
             "", "[restart]", f"hc = {q(os.path.join(self.bin, 'hc'))}", "check_s = 0.2",
