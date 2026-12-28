@@ -61,6 +61,7 @@ class SleeperCase(unittest.TestCase):
             machine=lambda: self.machine, context_reader=lambda: self.read_context, emit=self.emit,
             log=self.logs.append, adapter=lambda w: types.SimpleNamespace(resume_text=lambda job: "Go on."),
             locate=self.locate, drop_live_row=lambda *a: None, pending=lambda job: self.client.words,
+            would_type=lambda job: self.client.words,
             preflight_ok=lambda *a: self.preflight, resume=self.resume, watching_stop=self.unwatched.append)
 
     def emit(self, type_, body, *, job=None, key=None):

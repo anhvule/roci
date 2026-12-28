@@ -204,14 +204,17 @@ class StepWithdrawalTest(SleepWordsCase):
             with self.subTest(kind):
                 self.setUp()
                 self.left_out(kind, "done")
-                self.tick(5)
+                for _ in range(3):
+                    self.tick(5)
                 self.assertEqual(len(self.store.inbox(job=self.j)), 1)
+                self.assertEqual(len([x for x in self.logs if "not withdrawn yet" in x]), 1, self.logs)
                 self.down = False
                 self.tick(5)
                 self.assertEqual(self.store.inbox(job=self.j), [], self.logs)
                 n = len(self.tried)
                 self.tick(5)
                 self.assertEqual((len(self.tried), self.term(self.s).sent), (n, []), "withdrawn once, never typed")
+                self.assertNotIn(self.j, self.runner._finished_inbox, "nothing is left to do for it")
 
 
 if __name__ == "__main__":
