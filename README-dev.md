@@ -324,7 +324,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   (anything else is 403).
 - The lease route skips a `live = false` worker (and appends `job.progress "worker not live"`
   once per attempt), a parked or final goal, a paused scope (`all`, machine, pack, goal,
-  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`.
+  worker name) and a worker at its `cap` or at the runner's `capacity{worker: n}`. The route checks all
+  of `capacity` first: one value that is not a number is a 400, and nothing is leased or renewed.
 - Results: `PUT|GET /v1/jobs/{id}/files/{name}` under `<state>/results/<job>/`; `name` may hold
   `/` but never `..`, `.`, empty parts, a leading `/` or `~`; 20 MB at most.
 - Owner actions append: goal `stop|park` → `goal.state`; `pause|resume` → `core.paused|resumed
@@ -448,6 +449,13 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   run job of the goal.
 - Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
   Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
+- Smoke check of a running instance, e.g. after an update, from a home's `core/`:
+  `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]... [--tell]`.
+  Read-only: both processes run and were started from the commit now in `core/`, `roci doctor`, the
+  API, the paused packs, no `core:error:*` key, no traceback in the logs since the start. Exit 1 when
+  a check fails. `--tell` sends the owner one Telegram message with the outcome.
+- `core.started`, and the `runner.online` a runner stores when it starts, have an optional `commit`
+  (`roci/commit.py`, 12 digits; empty when `core/` is not a git checkout of its own).
 
 ## Agent hosts, the watch both ways, a second machine (go-live round 2)
 
@@ -951,7 +959,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   hc backend) run `stub_agent.py`: it follows the steps given to `start_goal` (ask, wait for words,
   show a dialog, report a result) with the real `roci` CLI and keeps a record of all it saw typed.
   `test_start_stop.py` starts and stops the instance; `test_job.py` plays jobs on it. It skips without
-  tmux.
+  tmux. `test_instance_smoke.py` runs the smoke check of `tests/live/` against it.
 - Ops scripts outside core: `../bin/start.sh`, `../bin/stop.sh` (tested with a fake `hc` in
   `packs/dev/tests/test_bin.py`); the instance config `../instance/roci.toml`.
 

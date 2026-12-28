@@ -21,7 +21,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 
-from .. import ids, instance, talk as talk_plan
+from .. import commit, ids, instance, talk as talk_plan
 from ..backends.base import GONE, BackendError, SessionBackend, SessionRef, SessionSpec, ours
 from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_worker_overrides, worker_role_args
 from ..engine.templates import TemplateError
@@ -437,7 +437,8 @@ class Runner:
     def start(self, now: str | None = None) -> None:
         self.now = now or self.clock()
         self.talking.new_pass()
-        self.emit("runner.online", {"machine": self.machine, "runner": self.runner_id})
+        self.emit("runner.online", {"machine": self.machine, "runner": self.runner_id,
+                                    "commit": commit.at_start()})
         jobs = {j["id"]: j for j in self.client.list_jobs()}
         mine = [j["id"] for j in jobs.values()
                 if j.get("lease_owner") == self.runner_id and j["state"] in JOB_HOLDS_LEASE]
