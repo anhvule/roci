@@ -986,7 +986,9 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
   `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
   lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
-  not asleep; or a retry started a new session after the question (`Runner._stale_question`). A failed or lost
+  not asleep; or a retry started a new session after the question, whether the answer was queued before it
+  or not (`_of_earlier_attempt`; the runner types neither: `_stale_question`, `_without_stale_answers`). A queued
+  one that is not his is then withdrawn with no message. A failed or lost
   job counts only once the rounds have seen it end, because the workflow may retry it at once; the answer then
   stays queued. The item is withdrawn (key `inbox:<seq>:rehome`); an answer never queued is first queued under the
   runner's own key `<Q>:typed` in the same transaction, so a late runner cannot type it. Then one `telegram.send`
