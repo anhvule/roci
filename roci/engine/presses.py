@@ -12,6 +12,8 @@ from .. import ids, keypress
 from ..keypress import MISSED, QUEUED, WAIT_S
 from ..model import JOB_ACTIVE, Event, RequestEffect
 
+SETTLED = "core:settled:keys"       # kv: every press up to this event is claimed or given up
+
 
 def withdraw_old(store, now: str) -> list:
     out = []
@@ -44,14 +46,20 @@ def _why_over(store, ev, now: str) -> str | None:
 
 def give_up(store, now: str) -> list:
     """Stored under the claim's key, so a runner that comes later cannot press it. One the runner has claimed is
-    the runner's to settle."""
-    out = []
-    for ev in store.unclaimed_keys():
+    the runner's to settle. Only presses after the mark `SETTLED` are read; one that still waits holds it back,
+    for `WAIT_S` at most."""
+    out, mark = [], int(store.kv_get(SETTLED, 0))
+    waiting, last = store.unclaimed_keys(mark)
+    for ev in waiting:
         why = _why_over(store, ev, now)
         if why:
             store.record(Event(MISSED, {"job": ev.job, "keys_seq": ev.seq, "reason": why}, source="core",
                                actor="core", job=ev.job, key=keypress.claim_key(ev.seq), ts=now))
             out.append(ev.seq)
+        else:
+            last = min(last, ev.seq - 1)
+    if last != mark:
+        store.kv_set(SETTLED, last)
     return out
 
 
