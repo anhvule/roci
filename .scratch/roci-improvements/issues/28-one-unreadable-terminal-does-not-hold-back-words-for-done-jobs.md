@@ -24,7 +24,7 @@ Not part of this: an unexpected error in `sweep` ends the runner's pass.
 - [x] The words of the unreadable job are typed once when it can be read again, also after a runner restart
 - [x] No existing test is changed, or each change is listed with its reason
 - [x] The full test suite still passes
-- [ ] Each home's pack suites pass against the change
+- [x] Each home's pack suites pass against the change
 - [x] Lands as its own branch and pull request
 
 ## Answer
@@ -52,7 +52,7 @@ Four things the ticket did not say:
 
 Left open:
 
-- The homes' pack suites were not run; the overseer runs them.
+- The 6 tests in `tests/e2e` skip here, because they need a pack that is not in this repo. The home's pack suites were run against this branch: 9 of 9 pass, with the same output as on main.
 - Tested with the fake backend, not with live agents.
 - While a terminal cannot be read, the owner is not told that words typed into it earlier may be lost. It was so before.
 - `finished sessions: listing failed: …` is still written on every pass while the listing fails. It names no job.
