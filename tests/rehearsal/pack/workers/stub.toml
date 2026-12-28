@@ -1,6 +1,7 @@
 # The stub agent: a terminal on the tmux backend that runs `stub-agent`, which the rehearsal home
 # puts on the instance's PATH (tests/rehearsal/stub_agent.py). No AI: `host = "none"`, so `args`
-# is the whole command and the first message is its last argument.
+# is the whole command and the first message is its last argument. Its first line names the script
+# the stub follows (`Home.start_goal` writes it).
 name = "stub"
 title = "Stub agent"
 role = "Stands in for an agent in a rehearsal."
@@ -10,5 +11,5 @@ host = "none"
 cap = 2
 live = true
 args = ["stub-agent"]
-kickoff = "A rehearsal of {job.id}: nothing real."
-resume = "The rehearsal of {job.id} goes on."
+kickoff = "Follow the script {goal.inputs.script}"
+resume = "Follow the script {goal.inputs.script}"
