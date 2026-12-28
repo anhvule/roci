@@ -10,7 +10,8 @@
   active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
   jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
-  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`). After
+  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`). A notice
+  about an event that failed is tried again on each later step, before the rounds (`Core.tell_again`). After
   the rounds, the owner hears of his answers that can never be typed (`engine.talk.undelivered`). Before the
   rehome pass and after the rounds, the line of a closed dialog is withdrawn when the session that had the dialog
   can never take it (`engine.talk.closed_dialogs`).
@@ -337,25 +338,56 @@ class Core:
             self.store.kv_set("core:error:rehome", f"{type(e).__name__}: {e}"[:1000])
             return []
 
+    # What the owner is told about single events. An event whose notice failed is kept in kv
+    # `core:untold:<pass>:<seq>` (its value: the error) until a later step tells it.
+
+    UNTOLD = "core:untold:"
+
+    def _tell(self, name: str, tell, events, now: str) -> list:
+        """`tell(store, registry, [event], now)` for each event on its own, so an error costs only that event's
+        notice, and only until `tell_again` succeeds. Never stops the step, unless the event cannot be kept
+        either (a locked database): then the cursor stays, and the next step reads the batch again."""
+        out = []
+        for ev in events:
+            try:
+                out += tell(self.store, self.registry, [ev], now)
+            except Exception as e:     # noqa: BLE001 — the other notices and the workflow steps must go on
+                if self.strict:
+                    raise
+                key, why = f"{self.UNTOLD}{name}:{ev.seq}", f"{type(e).__name__}: {e}"[:1000]
+                if self.store.kv_get(key) is not None:
+                    continue            # kept and logged when this batch was read before
+                with self.store.tx():
+                    self.store.kv_set(key, why)
+                    self.store.kv_set(f"core:error:{name}", why)
+                _log.exception("telling the owner about event %s (%s) failed; each later step tries again",
+                               ev.seq, ev.type)
+        return out
+
+    def tell_again(self, now: str) -> None:
+        """The notices that failed in an earlier step. One that fails again stays; its error is in the log already."""
+        passes = {"unsure": talk_apply.tell_unsure, "keys": presses.tell}
+        kept = [k[len(self.UNTOLD):].split(":") for k in self.store.kv_keys(self.UNTOLD)]
+        for name, seq in sorted(kept, key=lambda k: int(k[1])):
+            try:
+                passes[name](self.store, self.registry, [self.store.get_event(int(seq))], now)
+                self.store.kv_set(f"{self.UNTOLD}{name}:{seq}", None)
+            except Exception as e:     # noqa: BLE001 — the other notices and the workflow steps must go on
+                if self.strict:
+                    raise
+                _log.debug("telling the owner about event %s failed again: %s: %s", seq, type(e).__name__, e)
+
     def tell_unsure(self, events, now: str) -> list:
-        """The owner hears of each message that may not have reached its agent (`engine.talk.tell_unsure`).
-        Never stops the step."""
-        try:
-            return talk_apply.tell_unsure(self.store, self.registry, events, now)
-        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
-            if self.strict:
-                raise
-            _log.exception("telling the owner about unsure input failed")
-            self.store.kv_set("core:error:unsure", f"{type(e).__name__}: {e}"[:1000])
-            return []
+        """The owner hears of each message that may not have reached its agent (`engine.talk.tell_unsure`)."""
+        return self._tell("unsure", talk_apply.tell_unsure, events, now)
 
     def key_presses(self, now: str, events=None) -> None:
         """Queued key presses (`engine.presses`): before the rounds the old and the late ones, then for each
-        batch of `events` what the owner is told. Never stops the step."""
+        batch of `events` what the owner is told. Never stops the step (but see `_tell`)."""
+        if events is not None:
+            self._tell("keys", presses.tell, events, now)
+            return
         try:
-            if events is not None:
-                presses.tell(self.store, self.registry, events, now)
-                return
             presses.withdraw_old(self.store, now)
             if self.tell_undelivered:       # without a runner no key is ever pressed
                 presses.give_up(self.store, now)
@@ -446,6 +478,7 @@ class Core:
         self.closed_dialogs(now)    # nor the line of a dialog whose session is gone
         self.rehome(now)
         self._heal_final(now, rep)
+        self.tell_again(now)
         prev_defer = self._defer_leases
         self._defer_leases = defer_leases
         try:
