@@ -126,8 +126,11 @@ class ToldTest(RunCase):
         back = self.refuse(SENT, answer_lost=True)
         self.tick(2)
         back()
-        self.settled(j, WORDS)
         self.assertEqual(self.tried.count(WORDS), 0)
+        self.tick(2)
+        self.at_rest(j, 1, "done")
+        self.settled(j)
+        self.assertEqual(self.tried.count(WORDS), 1, "this runner knows that it did not type them")
 
     def test_words_the_agent_was_seen_to_act_on_are_not_told(self):
         for how, after in (("late", "working"), ("lost", "done")):

@@ -20,6 +20,7 @@ TALK_SILENT_S = 600             # a talk agent that reports no status this long 
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
 _NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
+QUEUED = "session.input.queued"
 SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too;
 #                                             `nudged`: into an active run job, true while a nudge is unanswered
 TYPED = "session.input.typed"               # the typing worked, or (`seen`) the agent was seen to act on it
@@ -94,7 +95,7 @@ def unsure_inputs(events, jid: str) -> tuple:
         if t == SENT:
             seq = b.get("input_seq")
             if seq in noted["again"]:
-                continue            # refused by the status check: queued again under a new seq
+                continue            # not typed: queued again under a new seq
             typed += 1
             last, alone = (seq, not waits and b.get("nudged") is not True) if seq in noted["unsure"] else (None, False)
             if last is not None:
@@ -124,13 +125,13 @@ class TalkJobs:
     Every argument is a function that asks the runner when it is called. The first eight return what
     the runner has at that moment (`mem` and `usage_reported` are its own dict and set, which this class
     writes to); the others call the runner's method of the same name, which its other code uses too
-    (`delivered` is `Runner._talk_delivered`, `unsure` is `Runner._talk_unsure`; without it no input
-    counts as unsure)."""
+    (`delivered` is `Runner._talk_delivered`, `unsure` is `Runner._talk_unsure`, `held_back` is
+    `Runner._held_back`; without the last two no input counts as unsure or held back)."""
 
     def __init__(self, *, now, mem, usage_reported, max_resumes, error_wait_s, resume_wait_s,
                  talk_error_wait_s, one_shot_backends, emit, log, adapter, agent_def, heartbeat,
                  start_session, lost, delivered, pending, may_type, type_input, session_usage,
-                 workdir_ok, do, unsure=None):
+                 workdir_ok, do, unsure=None, held_back=None):
         self._now, self._mem, self._get_usage_reported = now, mem, usage_reported
         self._max_resumes, self._error_wait_s = max_resumes, error_wait_s
         self._resume_wait_s, self._talk_error_wait_s = resume_wait_s, talk_error_wait_s
@@ -141,6 +142,7 @@ class TalkJobs:
         self._may_type, self._type_input, self._session_usage = may_type, type_input, session_usage
         self._workdir_ok, self._do = workdir_ok, do
         self._unsure = unsure or (lambda job: ([], 0, None))
+        self._held_back = held_back or (lambda jid, pending: False)
         self._talk_starts = 0               # talk starts this tick (TALK_STARTS_PER_TICK at most)
         self._talk_tick: str | None = None
         self._talk_fails: dict = {}         # (job, start | resume) -> failed tries (BackendError)
@@ -338,6 +340,8 @@ class TalkJobs:
                       job=jid, key=f"{jid}:a{att}:talk:silent")
             return self._lost(job, "talk: the agent never reported a status", key_part="silent")
         pending = self._pending(job)
+        if self._held_back(jid, pending):
+            return
         if pending and self._may_type(job, backend, info, pending[0]) and self._talk_ready(mem, info):
             if self._type_input(job, backend, ref, info, pending[0], s):
                 mem.input_turn, mem.busy_seen = info.turn, False

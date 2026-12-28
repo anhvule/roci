@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from .. import ids, talk
 from ..model import GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, PICK_VIA, Event, RequestEffect
@@ -193,7 +194,7 @@ def rehome(store, registry, now: str, owner_actors=None) -> list:
         # Older queues carry no routing intent of their own. The command key distinguishes
         # messages for the goal from instructions that were deliberately sent to a specific job.
         message_keys = {f"{cmd['key']}:queued" for cmd in store.commands(type="MessageGoal", goal=gid)}
-        directed = {seq for seq, e in events.items() if e and e.key in message_keys}
+        directed = {seq for seq, e in events.items() if e and _first_queued(store, e).key in message_keys}
         for item, why in talk.rehome_items(g, jobs, sessions, jobs_of[gid], owners, cutover=cutover,
                                            hopped=hopped, goal_messages=directed):
             seq = item["seq"]
@@ -228,6 +229,15 @@ def rehome(store, registry, now: str, owner_actors=None) -> list:
                         key=f"rehome:{seq}", now=now, actor="core", extra=extra)
             out.append((seq, p, None))
     return out
+
+
+def _first_queued(store, ev):
+    """The event that first queued the input of `ev`: an input the runner certainly did not type is queued
+    again (`inbox:<seq>:again`), and its `order` is the seq of the first one."""
+    order = (ev.body or {}).get("order")
+    if not re.fullmatch(r"inbox:\d+:again", str(ev.key or "")) or not isinstance(order, int):
+        return ev
+    return store.get_event(order) or ev
 
 
 def _unprefixed(text: str, p) -> str:

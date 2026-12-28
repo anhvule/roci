@@ -223,17 +223,19 @@ class DoneOutcome:
         self.wait()
         self.ends(j, WORDS)
 
-    def test_a_lost_answer_to_the_stored_words_is_told_and_nothing_is_typed(self):
+    def test_a_lost_answer_to_the_stored_words_is_not_told_and_they_are_typed(self):
         j = self.done()
         self.queue(j)
         back = self.refuse(SENT, answer_lost=True)
         self.tick(2)
         back()
+        self.tick(2)
+        self.at_rest(j, 2, "done")
         self.wait()
-        self.ends(j, WORDS)
-        self.assertEqual(self.tried, [])
+        self.ends(j)
+        self.assertEqual(self.tried, [WORDS])
 
-    def test_words_the_core_stores_after_the_answer_was_given_up_are_told(self):
+    def test_words_the_core_stores_after_the_answer_was_given_up_are_typed(self):
         j = self.done()
         self.queue(j)
         back = self.refuse(SENT)
@@ -245,9 +247,11 @@ class DoneOutcome:
                                 job=j, key=f"inbox:{self.seq(j, WORDS)}:sent")
         self.assertNotIn("_rejected", late["body"])
         self.at_rest(j, 2, "done")
+        self.tick(2)
+        self.at_rest(j, 3, "done")
         self.wait()
-        self.ends(j, WORDS)
-        self.assertEqual(self.tried, [])
+        self.ends(j)
+        self.assertEqual(self.tried, [WORDS])
 
     def test_words_the_core_never_stored_and_someone_withdrew_are_not_looked_at_for_ever(self):
         j = self.done()
@@ -466,9 +470,10 @@ class ActiveTalkOutcomeTest(OutcomeCase):
         self.tick(2)
         back()
         self.tick(2)
+        self.at_rest(j, 1, "done")
         self.wait()
-        self.check_unsure(j, self.ONE, WORDS)
-        self.assertEqual(self.tried, [])
+        self.ended_ok(j)
+        self.assertEqual((self.tried, self.told()), ([WORDS], []))
 
     def test_a_job_that_is_lost_after_the_stop_does_not_hide_them(self):
         j = self.active_talk()
@@ -575,9 +580,11 @@ class ActiveRunOutcomeTest(OutcomeCase):
         back = self.refuse(SENT, answer_lost=True)
         self.tick(2)
         back()
+        self.tick(2)
+        self.at_rest(j, 2, "done")
         self.wait()
-        self.noted(j, WORDS)
-        self.assertEqual(self.tried.count(WORDS), 0)
+        self.noted(j)
+        self.once(WORDS)
 
     def test_a_nudge_of_another_job_does_not_cut_the_wait_short(self):
         self.g, j, _ = self.started()

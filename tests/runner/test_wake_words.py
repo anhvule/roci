@@ -224,12 +224,13 @@ class ByIdTest(Faults, WakeCase):
 
 
 class MaybeLostTest(WakeCase):
-    """Once `session.input.sent` is stored the words are never typed again: the owner is told once."""
+    """Once the typing may have started the words are never typed again: the owner is told once."""
 
     def test_the_answer_to_sent_is_lost(self):
+        """The runner did not type them, so they are queued again."""
         self.asleep(READY)
         self.refuse(SENT, answer_lost=True)
-        self.ends(told=[READY])
+        self.ends(READY)
 
     def test_the_typing_fails_or_is_cut_short(self):
         for i, (error, arrived) in enumerate(((BackendError("no", "timeout"), False), (Stopped(), False),
@@ -252,12 +253,11 @@ class MaybeLostTest(WakeCase):
                     self.restart()
                 self.ends(*([READY] if arrived else []), told=[] if arrived else [READY])
 
-    def test_workflow_input_is_stored_but_not_told(self):
+    def test_workflow_input_whose_sent_lost_its_answer_is_typed(self):
         self.asleep(READY, sender="roci")
         self.refuse(SENT, answer_lost=True)
-        self.ends()
-        self.assertEqual([e.body["input_seq"] for e in self.store.events(type="session.input.unconfirmed")],
-                         self.queued)
+        self.ends(READY)
+        self.assertEqual(self.store.events(type="session.input.unconfirmed"), [])
 
     def test_nothing_is_told_while_they_only_wait(self):
         self.asleep(READY)

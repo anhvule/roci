@@ -1049,9 +1049,9 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
 - The outcome of typing (`Runner._type_input`): `session.input.sent` is stored before the text is typed and
   carries `tracked: true`, which promises an outcome: `session.input.typed {job, input_seq}` (key
   `inbox:<seq>:typed`) once the typing worked, the input queued again (`inbox:<seq>:again`) after a
-  `status_mismatch`, else the note or event of an unsure input. A tracked one with none is open
-  (`talking.open_inputs`, pure): the runner stopped in between, the core did not take the outcome, or the
-  answer to `session.input.sent` was lost, and then nothing was typed. A success or a second queueing the
+  `status_mismatch` or a lost answer to `session.input.sent` (next point), else the note or event of an unsure
+  input. A tracked one with none is open (`talking.open_inputs`, pure): the runner stopped in between, or the
+  core did not take the outcome. A success or a second queueing the
   core did not take is stored on a later pass (`_store_outcomes`); after a restart the runner reads its own
   open inputs back from the events (`_seed_open`). `_settle_open` gives each an outcome and types nothing:
   `session.input.typed {seen: true}` when `talking.unsure_inputs` finds a sign that it arrived; on a job that
@@ -1059,6 +1059,17 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   point) once the start grace has passed, or just before a nudge. An active talk job counts it when it ends. A
   `session.input.sent` without `tracked` (an older runner, or words one typed when it woke the session) is
   never open.
+- When storing `session.input.sent` fails, nothing is typed, but the core may have stored it and only its answer
+  was lost. The runner keeps such input in memory (`_untyped`) and looks at once and before each pass
+  (`_queue_untyped`): still in the inbox → it is typed as usual; `sent` stored by this runner → it is queued
+  again as it was (`_again`: every field, `order` = its old place, key `inbox:<seq>:again`) and typed once. Until
+  the core took that, nothing else is typed into the job, and it is neither nudged nor ended (`_held_back`, also
+  after a `status_mismatch`). When the job is cancelled, failed or lost by then, the owner's own words wait the
+  start grace for a retry and are then followed up as unsure, with no sign counted (`_told_when_over`); what
+  else waits in the inbox of such a job is handled as ever. A runner that stops before the second queueing does
+  not know that nothing was typed: the input is open (previous point). For `rehome` the core reads who first
+  queued such input from its `order` (`engine.talk._first_queued`), so a workflow's message to the goal still
+  moves on when the session closes.
 - An active run job (any active job but a talk job) whose input may not have arrived gets the
   `inbox:<seq>:unsure` progress note at once and, beside it, the same `session.input.unsure`, wait and
   `session.input.unconfirmed` as a done job (next point), so the owner is told once, also when the job ends, is
