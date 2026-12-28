@@ -8,6 +8,7 @@ import unittest
 
 from roci.backends.base import BackendError
 from roci.runner.client import ClientError
+from roci.runner.closing import KEEP, TRIES, Closing
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds
 
@@ -17,7 +18,6 @@ from .test_typing_outcome import Stopped
 
 ALL = ("question", *KINDS)
 SCREEN = "Which one?\n> 1. v1\n  2. v2"
-TRIES = 5       # how often esc is tried in all
 OTHER = "Delete the branch?\n> 1. yes\n  2. no"
 
 
@@ -285,6 +285,45 @@ class EndsTest(RetryCase):
         self.assertEqual(self.pressed, ["ok"])
 
 
+    def test_a_screen_that_stays_another_one_ends(self):
+        j = self.open("choice")
+        self.first("fails")
+        self.show(j, OTHER)
+        self.passes(TRIES + 3)
+        self.assertIn("given up", self.closing_lines()[-1])
+        self.show(j, SCREEN)
+        self.passes()
+        self.assertEqual(self.pressed, ["fails"])
+
+    def test_a_failed_call_that_took_long(self):
+        """The time to arrive counts from the end of the call."""
+        self.open("choice")
+        keys = self.backend.keys
+
+        def slow(*a, **kw):
+            self.backend.keys = keys
+            self.clock.advance(90)
+            return keys(*a, **kw)
+        self.backend.keys = slow
+        self.first("fails")
+        self.tick(5)
+        self.assertEqual(self.pressed, ["fails"])
+        self.tick(61)
+        self.assertEqual(self.pressed, ["fails", "ok"])
+
+    def test_a_marker_the_core_refuses(self):
+        """As before: the dialog is left open, also after a restart."""
+        j = self.open("question")
+        self.record("job.result", {"verdict": "ok", "summary": "x"}, job=j, actor="worker:agent")
+        self.record("goal.state", {"state": "parked", "reason": "test"}, goal=self.g)
+        self.tick(5)
+        self.assertIn("left open", self.closing_lines()[-1])
+        self.passes()
+        self.restart()
+        self.passes()
+        self.assertEqual(self.pressed, [])
+
+
 class ArrivedTest(RetryCase):
     """The press arrived although the runner does not know it."""
 
@@ -391,6 +430,22 @@ class AsTodayTest(RetryCase):
                 self.passes()
                 self.assertEqual(self.esc(), 0)
 
+    def test_the_new_session_is_blocked_at_the_first_look(self):
+        """Nothing in its own events tells its dialog from the one of the session before."""
+        j = self.second("result", closing=False)
+        self.show(j, SCREEN)
+        self.first("fails")
+        start = self.backend.start
+
+        def blocked(spec):
+            ref = start(spec)
+            self.backend.set_status(spec.name, "blocked", 0, SCREEN)
+            return ref
+        self.backend.start = blocked
+        self.retry(j, 3, lost=True)
+        self.passes()
+        self.assertEqual(self.esc(), 0)
+
     def test_a_job_that_is_over(self):
         for how, type_ in (("cancelled", "job.cancelled"), ("lost", "job.lost")):
             with self.subTest(how=how):
@@ -437,6 +492,20 @@ class VersionsTest(RetryCase):
                 self.first("stop")
                 self.closed_once(j, "choice")
 
+    def test_an_entry_that_cannot_be_used(self):
+        for row in (None, 1, {}, {"tries": "x"}, {"tries": 1}):
+            with self.subTest(row=row):
+                self.setUp()
+                j = self.open("choice")
+                self.steps = ["stop"]
+                self.stopped(5)
+                with open(os.path.join(self.tmp, "dialogs.json"), "w", encoding="utf-8") as f:
+                    json.dump({f"dialog:{j}:ask-result.json": row}, f)
+                self.restart()
+                self.passes()
+                self.assertEqual(self.pressed, ["stop"])
+                self.assertEqual([x for x in self.logs if "Error" in x], [])
+
     def test_a_file_that_cannot_be_written(self):
         """The running runner still knows; one that starts again does not press."""
         os.mkdir(os.path.join(self.tmp, "dialogs.json"))
@@ -455,6 +524,22 @@ class VersionsTest(RetryCase):
         self.passes()
         with open(path, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {})
+
+    def test_the_file_is_emptied_when_he_closes_the_dialog(self):
+        j = self.open("choice")
+        self.first("fails")
+        self.at_rest(j, 1)
+        self.tick(2)
+        with open(os.path.join(self.tmp, "dialogs.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {})
+
+    def test_the_oldest_entries_go(self):
+        path = os.path.join(self.tmp, "sub", "dialogs.json")
+        c = Closing(path, self.logs.append)
+        for n in range(KEEP + 2):
+            c.put(f"d{n}", {"tries": 0})
+        c = Closing(path, self.logs.append)
+        self.assertEqual([c.get(f"d{n}") for n in (0, 1, 2, KEEP + 1)], [None, None, {"tries": 0}, {"tries": 0}])
 
 
 if __name__ == "__main__":

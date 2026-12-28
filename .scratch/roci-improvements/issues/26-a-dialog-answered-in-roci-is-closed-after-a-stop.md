@@ -16,11 +16,47 @@ Rules:
 
 **Blocked by:** 23
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests first, failing on main: a stop, a lost reply and a failed key press, for a result, a choice and a question card
-- [ ] A press that arrived although its reply was lost, followed by a new dialog or prompt, gets no second esc
-- [ ] No existing test is changed, or each change is listed with its reason
-- [ ] The full test suite still passes
+- [x] Tests first, failing on main: a stop, a lost reply and a failed key press, for a result, a choice and a question card
+- [x] A press that arrived although its reply was lost, followed by a new dialog or prompt, gets no second esc
+- [x] No existing test is changed, or each change is listed with its reason
+- [x] The full test suite still passes
 - [ ] Each home's pack suites pass against the change
 - [ ] Lands as its own branch and pull request
+
+## Answer
+
+The dialog is closed once the runner can, and esc is pressed again only into that same dialog. When the runner cannot tell, it presses nothing and the dialog stays open, as before.
+
+- **Were the guards enough?** No. `still` and `only_if="blocked"` see only the status. When the first press arrived and another dialog opened before the runner looked again, both say "blocked" and the new dialog would get the esc. The turn is not enough either, because one dialog can follow another in the same turn (ticket 20).
+- **What was added:** before it stores the marker, the runner keeps the session, its turn and a hash of the screen (`roci/runner/closing.py`). A later try needs all three to be the same (`Runner._dialog_again`), on top of the two guards.
+- **Where it is kept:** in a small file, `dialogs.json`, in the runner's state dir, because it has to outlive the runner. No event kind or field was added. This is the one new thing on disk; the owner may want to look at that choice. The other way was a new field on a stored event, which the ticket rules out.
+- **How often:** 5 tries in all, also across restarts. A try that may have arrived gets 60 s first; after a lost reply nothing was pressed, so the next pass presses. The log gets one line at the first failure and one at the end.
+
+| What happened | Before | Now |
+| --- | --- | --- |
+| The runner stopped before the key | open for ever | closed about 60 s after the restart |
+| The reply to the marker was lost | open for ever | closed on the next pass |
+| The key press failed | open for ever | tried again after 60 s, 5 times in all |
+| The press arrived, and another dialog or prompt is open | not pressed again | the same |
+| The terminal says it waits on something else than a question | not pressed again | the same |
+
+Three things the ticket did not say:
+
+- `repro26.py` shows its two `stop` rows as not closed under any fix. Its `restart()` starts the runner before the test's card adapter is there, so the new runner never sees a card. With the adapter there first, all six rows fail on main and pass now.
+- When the screen cannot be read before the first press, the dialog is now closed one or more passes later instead of at once. Without the screen a later try could not be told apart.
+- A runner that stops at every press would have gone on for ever; the stops count as tries.
+
+15 of the 34 new test methods fail with main's runner; the other 19 guard what must stay. No existing test was changed. All 23 deliberate breaks of the fix are caught. All 2223 tests pass (6 of them skip themselves), and `roci test` prints the same as on main for the three built-in packs. `roci replay` was not run: the change is only in the runner, which it does not use. The pull request is the overseer's to open.
+
+Left open:
+
+- The homes' pack suites were not run, because they are not in this repo.
+- Tested with the fake backend, not with live agents.
+- A dialog that a runner before this version left open is not closed: nothing says whether its press arrived. The same when `dialogs.json` is lost or could not be written before a restart.
+- A dialog whose screen changes by itself (a clock, say), or in which the owner moved the cursor, does not match any more. It gets no second esc.
+- Two dialogs that look exactly the same, in the same turn and with nothing seen in between, count as one: the second would get the esc. The same goes for a terminal whose screen reads as empty both times.
+- The look at the screen and the press are separate calls. A dialog that changes between them gets the key, as in ticket 20.
+- After the 5th try the dialog stays open until the owner closes it, and nobody is told, as before.
+- The first press has the guards it had. If he closes the dialog himself and another one opens between two looks of the runner, that one still gets the first esc. Read in the code, not reproduced.
