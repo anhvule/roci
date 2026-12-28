@@ -378,7 +378,12 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   `session.woke` before the start), so one the core does not take costs no terminal. What a stop or an error in
   between leaves is read from the events: a session marked asleep whose terminal is gone is closed by
   `tend_sleep()`, not recovered as a crash (unless the agent was at work when it went: `crashed(…)`); one that was opened again with nothing stored about its terminal
-  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). The
+  (`waking(…)`) is started again by `tend_asleep(…)`, or, when its terminal runs, kept (`found_started(…)`). A
+  start that fails (`start_failed(…)`) is tried again after 30 s, then after twice as long each time, at most
+  10 minutes. Once the wake and `max_resumes` (3) more starts failed (`gave_up(…)`, counted in memory),
+  `tend()` hands the job to `recovery.decide`, which asks the manager. When such a job is cancelled, failed or
+  lost and not retried within `resume_wait_s`, the runner withdraws the owner's own words and stores
+  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). The
   new terminal is still started by the runner's `_resume`. Queued words are never its first
   message: `_type_input` types them at rest and stores `session.input.sent` first. The first message is the
   resume command, or nothing when the words begin with it (then `session.woke` carries `typed: false`). Every
@@ -441,6 +446,13 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   run job of the goal.
 - Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
   Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
+- Smoke check of a running instance, e.g. after an update, from a home's `core/`:
+  `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]... [--tell]`.
+  Read-only: both processes run and were started from the commit now in `core/`, `roci doctor`, the
+  API, the paused packs, no `core:error:*` key, no traceback in the logs since the start. Exit 1 when
+  a check fails. `--tell` sends the owner one Telegram message with the outcome.
+- `core.started`, and the `runner.online` a runner stores when it starts, have an optional `commit`
+  (`roci/commit.py`, 12 digits; empty when `core/` is not a git checkout of its own).
 
 ## Agent hosts, the watch both ways, a second machine (go-live round 2)
 
@@ -944,7 +956,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   hc backend) run `stub_agent.py`: it follows the steps given to `start_goal` (ask, wait for words,
   show a dialog, report a result) with the real `roci` CLI and keeps a record of all it saw typed.
   `test_start_stop.py` starts and stops the instance; `test_job.py` plays jobs on it. It skips without
-  tmux.
+  tmux. `test_instance_smoke.py` runs the smoke check of `tests/live/` against it.
 - Ops scripts outside core: `../bin/start.sh`, `../bin/stop.sh` (tested with a fake `hc` in
   `packs/dev/tests/test_bin.py`); the instance config `../instance/roci.toml`.
 
