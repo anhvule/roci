@@ -46,6 +46,23 @@ There is no install step. Run the tests with:
 python3 -m unittest discover -s tests -t .
 ```
 
+That is the short form. CI (`.github/workflows/tests.yml`) runs two checks on every push and pull
+request, and by hand from the Actions page. Run both before a commit:
+
+```
+python3 -W error::ResourceWarning -m tests.leakcheck --no-skips discover -s tests -t .
+uvx --with-requirements requirements-lint.txt ruff check .
+```
+
+- The first is the same suite, where a resource left open or a skipped test fails the run. It needs
+  tmux and Chrome; without them some tests skip, so leave out `--no-skips` there.
+- The second looks for unused and undefined names and syntax errors (`ruff.toml`). The ruff version is
+  pinned in `requirements-lint.txt`, and only there. `uvx` comes with uv: it downloads that version
+  into its cache and installs nothing for good. ruff is a tool for the checkout, not a dependency.
+- The rehearsal (`tests/rehearsal/`) is part of the suite: it starts a whole instance as real
+  processes, from a throwaway home with a stub in place of the agent, so nothing leaves the machine
+  and no quota is spent. It needs tmux and skips without it. To run it alone:
+  `python3 -m unittest discover -s tests/rehearsal -t .`
 - `tests/__init__.py` puts the repo root on `sys.path`. A new area folder needs its own
   `__init__.py`, or discovery skips it; copy `tests/store/__init__.py`.
 - Inside a test package, share helpers with a relative import (`from ._util import …`). To use

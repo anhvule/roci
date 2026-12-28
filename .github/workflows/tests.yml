@@ -3,6 +3,8 @@ name: tests
 on:
   push:
     branches: ["**"]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,9 +20,9 @@ jobs:
         with:
           python-version: "3.13"
 
-      # Pinned, so a new ruff release cannot turn a green branch red.
+      # The version is pinned in that file, which the docs use too.
       - name: Install ruff
-        run: python3 -m pip install ruff==0.16.9
+        run: python3 -m pip install -r requirements-lint.txt
 
       # The rules are in ruff.toml.
       - name: Check for lint findings
