@@ -9,7 +9,8 @@
   active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
   evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
   jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
-  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`).
+  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`). After
+  the rounds, the owner hears of his answers that can never be typed (`engine.talk.undelivered`).
   No threads; the runtime loop (T4) calls `step` on a wake-up or every 30 s.
 - `goal_created_event(...)` builds a `goal.created` event the way the engine would (workflow,
   start step, space); the API, the CLI and agents use it to start goals.
@@ -286,8 +287,12 @@ class Core:
 
     def __init__(self, store, registry, *, max_rounds: int = 50, strict: bool = False,
                  lease_grace_s: int = LEASE_GRACE_S, keep_sessions: bool = True,
-                 auto_agent_default: bool = False):
+                 auto_agent_default: bool = False, tell_undelivered: bool = False,
+                 owner_name: str = "Owner"):
         self.store, self.registry = store, registry
+        # on in the daemon only: without a runner (`engine/sim.py`, a pack's tests) no answer is ever typed
+        self.tell_undelivered = tell_undelivered
+        self.owner_name = owner_name            # who he is in an answer that is typed (`talk.format_answer`)
         self.keep_sessions = keep_sessions      # off only in tests of other passes
         self.auto_agent_default = auto_agent_default
         self.max_rounds, self.strict, self.lease_grace_s = max_rounds, strict, lease_grace_s
@@ -338,6 +343,21 @@ class Core:
                 raise
             _log.exception("telling the owner about unsure input failed")
             self.store.kv_set("core:error:unsure", f"{type(e).__name__}: {e}"[:1000])
+            return []
+
+    def undelivered(self, now: str) -> list:
+        """The owner hears of each answer of his that can never be typed (`engine.talk.undelivered`).
+        Never stops the step."""
+        if not self.tell_undelivered:
+            return []
+        try:
+            return talk_apply.undelivered(self.store, self.registry, now,
+                                          int(self.store.kv_get(self.CURSOR, 0) or 0), self.owner_name)
+        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
+            if self.strict:
+                raise
+            _log.exception("telling the owner about undelivered answers failed")
+            self.store.kv_set("core:error:undelivered", f"{type(e).__name__}: {e}"[:1000])
             return []
 
     def keep(self, now: str) -> list:
@@ -421,7 +441,9 @@ class Core:
                                  self.max_rounds, self.store.kv_get(self.CURSOR, 0))
         finally:
             self._defer_leases = prev_defer
-        # after the workflow rounds: a goal they just finished or started a job for needs no keep job
+        # after the workflow rounds: they may have started a lost job again
+        self.undelivered(now)
+        # and a goal they just finished or started a job for needs no keep job
         self.keep(now)
         return rep
 

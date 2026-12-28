@@ -27,6 +27,7 @@ from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_w
 from ..engine.templates import TemplateError
 from ..model import GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOLDS_LEASE, PICK_VIA, is_own_space
 from ..quota import detect_rate_limit, job_role
+from ..talk import format_answer
 from . import hosts as H
 from . import naming, recovery
 from .client import ClientError
@@ -116,23 +117,6 @@ def _same_reading(status: str, turn, s: dict) -> bool:
 
 def _continue_key(jid: str, att: int) -> str:
     return f"{jid}:a{att}:continue:"
-
-
-def format_answer(q: dict, owner: str = DEFAULT_OWNER, actor: str = DEFAULT_OWNER_ACTOR) -> str:
-    """How an answer reaches the session as typed text (CONTRACTS § 9)."""
-    by = q.get("answered_by") or ""
-    answer = q.get("answer")
-    option = q.get("option")
-    if isinstance(answer, dict):
-        option = option or answer.get("option")
-        answer = answer.get("text")
-    if by in (actor, TAP_BY):
-        if option:
-            label = next((o.get("label") for o in q.get("options") or []
-                          if isinstance(o, dict) and o.get("id") == option), None) or answer or ""
-            return f"{owner} chose {option}: {label}"
-        return f"{owner} (via Roci): {answer or ''}"
-    return f"Answer ({by}, source {q.get('source') or 'none'}): {answer if answer is not None else option}"
 
 
 class Runner:
@@ -2050,7 +2034,7 @@ class Runner:
                 self._finished_inbox.discard(jid)
                 continue
             owner = self._from_owner(pending[0])
-            kept = owner and info.alive and not info.agent and ours(info.labels) \
+            kept = (owner or self._his_answer(pending[0], job)) and info.alive and not info.agent and ours(info.labels) \
                 and info.labels.get("roci.job") == jid
             if not kept:
                 self._kept_seen.pop(s["id"], None)
@@ -2059,7 +2043,8 @@ class Runner:
                 self._kept_seen.setdefault(s["id"], self.now)
                 continue                    # read twice, KEPT_SHELL_S apart, before closing it
             else:
-                # a kept shell: the agent exited. Close it so the core sends his words on (rehome)
+                # a kept shell: the agent exited. Close it so the core sends his words on (rehome), or
+                # tells him that his answer did not arrive (undelivered)
                 self.log(f"{jid}: the agent in {s.get('terminal_name')} exited while input "
                          f"{pending[0]['seq']} waits; closing it so the words go on")
                 self._close_session(s, "agent exited")
@@ -2079,6 +2064,13 @@ class Runner:
 
     def _from_owner(self, item) -> bool:
         return str(item.get("sender") or "") in (self.owner_actor, TAP_BY)
+
+    def _his_answer(self, item, job) -> bool:
+        """An answer he gave himself to a question of the job's goal."""
+        sender = str(item.get("sender") or "")
+        return sender.startswith("answer:") and any(
+            q["id"] == sender[len("answer:"):] and q.get("answered_by") in (self.owner_actor, TAP_BY)
+            for q in self.client.questions(goal=job["goal"], state="answered"))
 
     def _snapshot(self, backend):
         """`{job id: [SessionInfo]}` of every Roci terminal, one listing per backend and pass

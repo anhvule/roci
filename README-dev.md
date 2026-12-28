@@ -406,7 +406,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   (`<owner> chose <id>: <label>`, `<owner> (via Roci): …`, `Answer (<by>, source <s>): …`; the
   owner's name is `[owner] name` in the instance config, `Config.owner_name`, default `Owner`) and the waiting
   job gets `job.resumed`. A question the runner asked for a `blocked` agent (tags `approval`,
-  `blocked`) is never typed: the owner handles the dialog in the terminal.
+  `blocked`) is never typed: the owner handles the dialog in the terminal. An answer the owner gave that
+  can never be typed is told to him by the core (`engine.talk.undelivered`, see "Undelivered answers").
 - Cleanup jobs (`mode = "cleanup"`): with a cleanup text the runner starts a session for it and,
   when it reports `ok`, closes the target jobs' sessions and appends `job.cleaned` for them and
   for itself; with no text it does that at once. Targets: `inputs.jobs`, else every finished
@@ -975,6 +976,23 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   arrive. An item with a reason, or whose plan refuses, is withdrawn under the same key and one
   `telegram.send` problem (key `inbox:<seq>:rehome:told`) tells him, quoting his words. `tell_unsure`
   does the same for words that may not have arrived (runner side, "Delivery" and "Done run and talk jobs").
+  A dropped answer (`from = "answer:<Q>"`) gets the text and key of the next point, and only when it is his.
+- Undelivered answers: `engine.talk.undelivered` runs in `Core.step` after the workflow rounds and before the
+  keep pass. It looks at each `answer:<Q>` item in the inbox and at each answered question of a job with no
+  `<Q>:typed` event (`Store.unqueued_answers`). `_never_typed` says why one can never be typed: its job failed, was
+  lost, cancelled or cleaned; it is done and the answer was not queued, or its session is closed or gone and
+  not asleep; or a retry started a new session after the question (`Runner._stale_question`). A failed or lost
+  job counts only once the rounds have seen it end, because the workflow may retry it at once; the answer then
+  stays queued. The item is withdrawn (key `inbox:<seq>:rehome`); an answer never queued is first queued under the
+  runner's own key `<Q>:typed` in the same transaction, so a late runner cannot type it. Then one `telegram.send`
+  problem (key `answer:<Q>:undelivered:told`) quotes the question and his answer. An item with a
+  `session.input.sent` cannot be withdrawn: `tell_unsure` has it. Not told: an answer he did not give himself, a
+  `blocked` question, a pick in the session's own dialog, a question the core asked (a workflow reads the
+  answer), and a question asked at or before kv `core:undelivered:cutover` (`mark_answers`). An active job
+  whose session is asleep gets no `_queue_answers` pass, so an answer given just before is queued here
+  (`talk.format_answer`), which wakes it. All of this is off unless
+  `Core(…, tell_undelivered=True)`, which only the daemon sets: the simulator and a pack's tests have no runner, so
+  every answer would look undelivered there.
 - The manager agent never sees talk jobs (no retry/resume; they do not count as a goal's progress).
   `StoreClient.lease` follows the API's lease rules (`talk=`, parked/final goals, caps); `ApiClient.lease`
   passes `talk=True` through.
@@ -1048,7 +1066,8 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
 - Done run and talk jobs (`WATCHED_MODES`) keep their session watched (`_watch_finished`,
   `_tend_finished_inputs`). The owner's input (sender = the owner actor or `you`) is never held by
   `_used_since_result`. A kept shell (alive, no agent, our labels) with his words waiting is stopped
-  and `session.closed {reason: "agent exited"}` so the core rehomes them; workflow input is left.
+  and `session.closed {reason: "agent exited"}` so the core rehomes them; workflow input is left. An
+  answer he gave himself (`Runner._his_answer`) closes it too; the core then tells him instead of moving it.
   Input whose typing failed with anything but `status_mismatch` is never typed again. A done job takes no
   progress note and sends no new result, so the runner stores `session.input.unsure {job, input_seq, session,
   turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended (or was lost or cancelled) during the typing. Once the start
