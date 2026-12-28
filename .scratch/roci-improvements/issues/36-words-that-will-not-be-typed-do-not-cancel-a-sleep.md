@@ -11,7 +11,7 @@ Rules:
 
 **Blocked by:** 32 (same file), live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Tests first, failing on main: one for each kind of words left out
 - [ ] No existing test is changed, or each change is listed with its reason
