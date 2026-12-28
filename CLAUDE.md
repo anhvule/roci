@@ -42,7 +42,13 @@ and those steps done for every home in the same session.
 
 ## Working here
 
-- Run the tests before every commit: `python3 -m unittest discover -s tests -t .`
+- Run what CI runs (`.github/workflows/tests.yml`) before every commit:
+  - the tests, where a leak or a skipped test fails the run:
+    `python3 -W error::ResourceWarning -m tests.leakcheck --no-skips discover -s tests -t .`
+    Without tmux or Chrome some tests skip: leave out `--no-skips` there.
+    The short form, without these checks: `python3 -m unittest discover -s tests -t .`
+  - the lint check: `uvx --with-requirements requirements-lint.txt ruff check .`
+    (`uvx` comes with uv; it runs the pinned ruff without installing it for good).
 - When you touch anything a pack can see (adapters, effects, config, events, CLI, HTTP), also run
   each home's pack suites against your change, as that home's CLAUDE.md says. Do not push a core
   change that fails them.

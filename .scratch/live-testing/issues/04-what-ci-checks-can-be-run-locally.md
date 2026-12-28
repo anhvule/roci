@@ -14,7 +14,7 @@ Rules:
 
 **Blocked by:** 03 (the same workflow file)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A fresh checkout can run both commands from the docs as written
 - [ ] The workflow is green on a pull request and on a manual run

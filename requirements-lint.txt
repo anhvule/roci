@@ -1,0 +1,4 @@
+# The ruff version of the lint check: the one place it is written. CI installs it from here, and
+# CLAUDE.md and README-dev.md run it from here. It is pinned so that a new ruff release cannot turn
+# a green branch red. A tool for this checkout only: the package needs nothing but Python.
+ruff==0.16.9
