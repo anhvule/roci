@@ -6,6 +6,7 @@ The presses go through the HTTP route of a core on another machine; the core ste
 
 import json
 import unittest
+from unittest import mock
 
 from roci.api.app import Api, Request
 from roci.backends.base import BackendError, SessionRef
@@ -13,6 +14,7 @@ from roci.engine import Core
 from roci.engine import talk as talk_apply
 from roci.keypress import CARD_SCREEN, same_screen
 from roci.runner.runner import BLOCKED_SCREEN_MAX
+from roci.store import fold
 
 from .test_talk_runner import WORDS
 from .test_talk_unsure import SECOND
@@ -536,6 +538,130 @@ class RunJobTest(EveryJob, KeyCase):
         self.assertEqual((done.key, done.body), (f"keys:{n}:outcome", {"job": self.j, "keys_seq": n}))
         self.assertEqual(self.store.inbox(job=self.j), [])
         self.assertEqual(self.store.events(type=OLD), [])
+
+
+class RefusedClaimTest(KeyCase):
+    """The core refuses `session.keys.sent`. It keeps the refused event under the claim's key, so it does not give
+    up on that press itself."""
+
+    def refuse_claims(self):
+        def no(conn, ev):
+            raise fold.Rejected("not now")
+        p = mock.patch.dict(fold.HANDLERS, {SENT: no})
+        p.start()
+        self.addCleanup(p.stop)
+        return p.stop
+
+    def refused(self):
+        self.press()
+        back = self.refuse_claims()
+        self.go(1)
+        back()
+        [ev] = self.store.events(type=SENT)
+        self.assertEqual((ev.body["_rejected"], ev.body["by"]), ("not now", self.runner.presses._by))
+
+    def test_a_turn_that_ends_by_itself_is_no_sign_of_it(self):
+        self.refused()
+        self.look("done", turn=2)
+        self.go()
+        self.ends((), [WAS_NOT])
+        self.assertIn("the core refused it", self.messages()[0])
+
+    def test_an_agent_that_stays_on_the_dialog(self):
+        self.refused()
+        self.assertEqual(len(self.messages()), 1, "told at once: there is nothing to wait for")
+        self.go()
+        self.ends((), [WAS_NOT])
+
+    def test_a_lost_answer_to_the_miss(self):
+        for i, stored in enumerate((True, False)):
+            with self.subTest(stored=stored):
+                if i:
+                    self.setUp()
+                back = self.refuse(MISSED, answer_lost=stored)
+                self.refused()
+                self.go(8)
+                back()
+                self.look("done", turn=2)
+                self.go()
+                self.ends((), [WAS_NOT])
+
+    def test_the_next_press_is_made(self):
+        self.refused()
+        self.press("esc")
+        self.go()
+        self.ends(["esc"], [WAS_NOT])
+
+
+class LeftoverTest(KeyCase):
+    """What the runner keeps about a press ends with it."""
+
+    def cost(self):
+        """How often one pass reads a terminal, and all cards of the goal."""
+        reads, cards = [], []
+        read, events = self.backend.read, self.client.events
+
+        def count_read(*a, **kw):
+            reads.append(a)
+            return read(*a, **kw)
+
+        def count_events(*a, **kw):
+            if kw.get("type") == "question.asked":
+                cards.append(kw)
+            return events(*a, **kw)
+        with mock.patch.object(self.backend, "read", count_read), \
+                mock.patch.object(self.client, "events", count_events):
+            self.go(1)
+        return len(reads), len(cards)
+
+    def test_a_missed_press_costs_nothing_while_the_dialog_stays_open(self):
+        for i, error in enumerate((BackendError("x", "timeout"), BackendError("x", "not_found"),
+                                   BackendError("x", "status_mismatch"), NotImplementedError())):
+            with self.subTest(error=repr(error)):
+                if i:
+                    self.setUp()
+                self.go(2)
+                before = self.cost()
+                self.press()
+                self.fail_keys(error)
+                self.go()
+                self.assertEqual(len(self.messages()), 1)
+                self.assertEqual(self.cost(), before)
+
+    def test_a_press_another_runner_claimed_costs_nothing_once_it_is_missed(self):
+        self.go(2)
+        before = self.cost()
+        n = self.press()
+        self.record(SENT, {"job": self.j, "keys_seq": n, "session": self.session(self.j)["id"], "by": "other"},
+                    job=self.j, key=f"keys:{n}:claim", source=self.runner.source)
+        self.go()
+        self.assertIn(MAY_NOT, self.messages()[0])
+        self.assertEqual(self.cost(), before)
+
+    def test_a_dialog_that_came_just_before_the_press_gets_a_card(self):
+        """The agent moved on between the look and the press, and is blocked again at the next look."""
+        self.press()
+        real = self.backend.keys
+
+        def keys(*a, **kw):
+            self.backend.keys = real
+            self.t(self.j).screen = "Run curl?"
+            raise BackendError("x", "status_mismatch")
+        self.backend.keys = keys
+        self.go()
+        self.assertEqual(len(self.store.list_questions(job=self.j)), 2)
+        self.ends((), [WAS_NOT])
+
+    def test_a_press_for_a_job_the_runner_does_not_hold_is_dropped(self):
+        self.park()
+        self.record("job.cancelled", {"reason": "x"}, job=self.j)
+        self.go(1)
+        self.assertNotIn(self.j, self.runner.held)
+        self.record(QUEUED, {"job": self.j, "keys": "y", "from": "owner"}, job=self.j)
+        self.go(2)
+        self.assertEqual(len(self.runner.presses._waiting), 1, "the job may still come back in time")
+        self.go(6)
+        self.assertEqual(self.runner.presses._waiting, {})
 
 
 class TalkJobTest(EveryJob, KeyCase):

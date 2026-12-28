@@ -15,7 +15,7 @@ Rules:
 
 **Blocked by:** live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Tests first, failing on main: own claim refused, then the agent's turn ends by itself
 - [ ] Tests for the two leaks: reads per pass after a missed press; entries after the job is gone
