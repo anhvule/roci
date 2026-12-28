@@ -298,6 +298,14 @@ class Store:
         return self._list("questions", _ORDER_ID, since=since, state=state, goal=goal, job=job,
                           asked_of=asked_of)
 
+    def unqueued_answers(self, after: int) -> list:
+        """Answered questions of a job, asked after event `after`, whose answer was never
+        queued for typing (no event with the key `<Q>:typed`), in the order they were asked."""
+        return self._rows("questions", (
+            "SELECT q.* FROM events a JOIN questions q ON q.id = a.question WHERE a.type = 'question.asked'"
+            " AND a.seq > ? AND q.state = 'answered' AND q.job IS NOT NULL"
+            " AND NOT EXISTS (SELECT 1 FROM events t WHERE t.key = q.id || ':typed') ORDER BY a.seq"), (after,))
+
     def get_effect(self, ident):
         return self._one("effects", ident)
 

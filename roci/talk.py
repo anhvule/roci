@@ -486,6 +486,25 @@ def talk_inputs(p: Plan, goal: dict) -> dict:
     return out
 
 
+# --- answers ---------------------------------------------------------------------------------
+
+def format_answer(q: dict, owner: str = "Owner", actor: str = "owner") -> str:
+    """How an answer reaches the session as typed text (CONTRACTS § 9)."""
+    by = q.get("answered_by") or ""
+    answer = q.get("answer")
+    option = q.get("option")
+    if isinstance(answer, dict):
+        option = option or answer.get("option")
+        answer = answer.get("text")
+    if by in (actor, "you"):
+        if option:
+            label = next((o.get("label") for o in q.get("options") or []
+                          if isinstance(o, dict) and o.get("id") == option), None) or answer or ""
+            return f"{owner} chose {option}: {label}"
+        return f"{owner} (via Roci): {answer or ''}"
+    return f"Answer ({by}, source {q.get('source') or 'none'}): {answer if answer is not None else option}"
+
+
 # --- rehome ----------------------------------------------------------------------------------
 
 def rehome_items(goal: dict, jobs: list, sessions: list, inbox: list, owner_actors, *,

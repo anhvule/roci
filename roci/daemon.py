@@ -108,7 +108,7 @@ class Daemon:
         self.ctx = Ctx(config, self.store, name="core", clock=clock, logger=self.log,
                        scrubber=self.scrubber, **kw)
         rcfg = routing_config(config)
-        self.core = Core(self.store, self.registry,
+        self.core = Core(self.store, self.registry, tell_undelivered=True, owner_name=config.owner_name,
                          auto_agent_default=bool(rcfg.get("enabled") and rcfg.get("auto_default")))
         self.effects = EffectWorker(self.store, self.registry, config, self.ctx, clock=clock,
                                     log=self.log.getChild("effects"))

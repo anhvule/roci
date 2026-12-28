@@ -13,6 +13,8 @@
   could not confirm (`unsure_inputs` in its result) or that may not have reached the session of a run
   job or a done job (`session.input.unconfirmed`), and about each such answer he gave to a job's question.
 - `mark_answers(store)`: at the first core step with this code, where the answers he is told about begin.
+- `undelivered(store, registry, now, upto)`: tells the owner once about each answer he gave to a job's question
+  that can never be typed (its job is over, or a retry dropped it), after making sure that it never is.
 - `keep(store, registry, now)`: the core step's pass that keeps every unfinished goal's agent
   session open: a goal with no live session gets a keep talk job (resume by id, idle; else a fresh
   agent with nothing typed), once per lost terminal.
@@ -23,10 +25,11 @@ from __future__ import annotations
 import logging
 
 from .. import ids, talk
-from ..model import GOAL_ACTIVE, Event, RequestEffect
+from ..model import GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, PICK_VIA, Event, RequestEffect
 
 CUTOVER = "core:rehome:cutover"
 ANSWERS_CUTOVER = "core:answers:cutover"
+UNDELIVERED_CUTOVER = "core:undelivered:cutover"
 _ANSWER = "answer:"             # `from` of a typed answer: `answer:<Q>` (`Runner._queue_answers`)
 _log = logging.getLogger("roci.engine.talk")
 
@@ -256,6 +259,12 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
     store.record(Event("session.input.withdrawn", {"job": item["job"], "input_seq": seq,
                                                    "reason": f"not delivered: {why}"[:500]},
                        source="core", actor="core", job=item["job"], key=f"inbox:{seq}:rehome", ts=now))
+    sender = str(item.get("sender") or "")
+    if sender.startswith(_ANSWER):
+        q = store.get_question(sender[len(_ANSWER):])
+        if _typed_for_him(store, q):
+            _tell_undelivered(store, registry, gid, q, why, now)
+        return
     shown = _shown(item.get("text"))
     apply(store, [RequestEffect(key=f"inbox:{seq}:rehome:told", goal=gid, kind="telegram.send", payload={
         "kind": "problem", "goal": gid,
@@ -264,9 +273,24 @@ def _drop(store, registry, gid: str, item: dict, why: str, now: str) -> None:
 
 def mark_answers(store) -> None:
     """The first core step with this code stores a cutover (kv `core:answers:cutover` = the newest event
-    seq then): an answer typed at or before it never causes a message."""
-    if store.kv_get(ANSWERS_CUTOVER) is None:
-        store.kv_set(ANSWERS_CUTOVER, store.last_seq())
+    seq then): an answer typed at or before it never causes a message. `core:undelivered:cutover` does the
+    same for answers that are never typed: a question asked at or before it never causes one."""
+    for key in (ANSWERS_CUTOVER, UNDELIVERED_CUTOVER):
+        if store.kv_get(key) is None:
+            store.kv_set(key, store.last_seq())
+
+
+def _owners(store) -> set:
+    return {getattr(store, "owner_actor", "owner"), "you"}
+
+
+def _his_answer(q: dict) -> str:
+    """The question and his answer, on lines of their own (a question may end without a full stop)."""
+    answer, option = q.get("answer"), q.get("option")
+    if option:
+        label = next((o.get("label") for o in q.get("options") or [] if o.get("id") == option), None)
+        answer = f"{option}: {label}" if label and label != option else option
+    return f"The question was: {_shown(q.get('text'))}\nYour answer was: {_shown(answer)}"
 
 
 def _lost_answer(store, gid: str, qid: str, seq: int, owners) -> str | None:
@@ -279,13 +303,108 @@ def _lost_answer(store, gid: str, qid: str, seq: int, owners) -> str | None:
     cutover, sent = store.kv_get(ANSWERS_CUTOVER), store.event_by_key(f"inbox:{seq}:sent")
     if cutover is None or sent is None or sent.seq <= int(cutover):
         return None
-    answer, option = q.get("answer"), q.get("option")
-    if option:
-        label = next((o.get("label") for o in q.get("options") or [] if o.get("id") == option), None)
-        answer = f"{option}: {label}" if label and label != option else option
     return (f"{gid}: your answer to {qid} may not have reached the agent. Roci could not confirm it and did not "
             "type it again. Look at the session, and send it again if it is missing.\n"
-            f"The question was: {_shown(q.get('text'))}\nYour answer was: {_shown(answer)}")
+            f"{_his_answer(q)}")
+
+
+def _typed_for_him(store, q: dict | None) -> bool:
+    """Whether the answer to `q` is one he gave himself and one the runner types: not a question tagged
+    `blocked`, not an answer picked in the session's own dialog, and not a question the core asked for a
+    workflow, which reads the answer itself. False for a question from before the cutover."""
+    if q is None or not q.get("job") or q.get("answered_by") not in _owners(store):
+        return False
+    if "blocked" in (q.get("tags") or []) or q.get("source") == PICK_VIA:
+        return False
+    asked = next((e for e in store.events(goal=q["goal"], type="question.asked") if e.question == q["id"]), None)
+    cutover = store.kv_get(UNDELIVERED_CUTOVER)
+    return asked is not None and asked.source != "core" and cutover is not None and asked.seq > int(cutover)
+
+
+def _tell_undelivered(store, registry, gid: str, q: dict, why: str, now: str) -> None:
+    from .core import apply
+    over = (store.get_goal(gid) or {}).get("state") in GOAL_FINAL       # it takes no message any more
+    text = (f"{gid}: your answer to {q['id']} did not reach the agent: {why.rstrip('.')}. Roci did not type it and "
+            f"will not.{'' if over else ' If it still matters, send it to the goal as a new message.'}\n{_his_answer(q)}")
+    apply(store, [RequestEffect(key=f"answer:{q['id']}:undelivered:told", goal=gid, kind="telegram.send", payload={
+        "kind": "problem", "goal": gid, "text": text})], now, registry)
+
+
+def _never_typed(store, q: dict, job: dict, queued: bool, upto: int) -> str | None:
+    """Why the answer to `q` can never be typed into the session of `job` (which holds it when it is
+    `queued`), or None while it still can. Events after `upto` are not evaluated yet: the workflow may
+    start a failed or lost job again at once."""
+    jid, state = job["id"], job.get("state")
+    sessions = _sorted(store.list_sessions(job=jid))
+    s = sessions[-1] if sessions else None
+    if state in JOB_ACTIVE:
+        if queued or s is None or int(job.get("attempt") or 1) <= 1:
+            return None
+        # what `Runner._stale_question` drops
+        started = next((e.ts for e in store.events(job=jid, type="session.started")
+                        if (e.body or {}).get("session") == s["id"]), None)
+        return (f"{jid} was started again after the question, and the new session gets no answer to an older one"
+                if started and q["created"] < started else None)
+    if state in ("failed", "lost"):
+        ends = store.events(job=jid, type=["job.result", "job.lost"])
+        if ends and ends[-1].seq > upto:
+            return None
+        return f"{jid} failed" if state == "failed" else f"{jid} was lost"
+    if state != "done":
+        return f"{jid} was cancelled" if state == "cancelled" else f"{jid} is over and its session closed"
+    if not queued or s is None or job.get("mode") not in ("run", talk.TALK):    # the runner types into no other done job
+        return f"{jid} had already finished"
+    if not s.get("closed") and s.get("status") not in talk.GONE:
+        return None                 # typed once the agent is at rest
+    if _asleep(store, job):
+        return None                 # `rehome` wakes the session with it
+    return f"{jid} finished and its session closed first"
+
+
+def _asleep(store, job: dict) -> bool:
+    from .. import sleep
+    sessions = _sorted(store.list_sessions(job=job["id"]))
+    return bool(sessions and sessions[-1].get("closed")) and sessions[-1]["id"] in sleep.asleep_ids(
+        store.events(goal=job["goal"], type=[sleep.SLEPT, sleep.WOKE]))
+
+
+def undelivered(store, registry, now: str, upto: int, owner_name: str = "Owner") -> list:
+    """The owner is told once about each answer of his to a job's question that can never be typed
+    (`_never_typed`), whether it waits in the inbox or was never queued. First the answer is withdrawn; one
+    never queued is claimed under the runner's own key (`<Q>:typed`) and withdrawn in the same transaction,
+    so a late runner cannot type it. An answer whose typing started (`session.input.sent`) is no longer in the
+    inbox and cannot be withdrawn: that is `tell_unsure`'s case. The runner does not look for new answers of an
+    active job whose session is asleep, so one given just before it fell asleep is queued here: that wakes it.
+    Returns the questions told now."""
+    cutover = store.kv_get(UNDELIVERED_CUTOVER)
+    if cutover is None:
+        return []
+    found = [(store.get_question(i["sender"][len(_ANSWER):]), i) for i in store.inbox(unsent_only=True)
+             if str(i.get("sender") or "").startswith(_ANSWER)]
+    out = []
+    for q, item in found + [(q, None) for q in store.unqueued_answers(int(cutover))]:
+        job = store.get_job(item["job"] if item else q["job"])
+        if job is None or not _typed_for_him(store, q):
+            continue
+        why = _never_typed(store, q, job, item is not None, upto)
+        if why is None:
+            if item is None and job.get("state") in JOB_ACTIVE and _asleep(store, job):
+                store.record(Event("session.input.queued", {
+                    "job": job["id"], "text": talk.format_answer(q, owner_name, getattr(store, "owner_actor", "owner")),
+                    "from": f"{_ANSWER}{q['id']}"}, source="core", actor="core", job=job["id"],
+                    key=f"{q['id']}:typed", ts=now))
+            continue
+        with store.tx():
+            seq = item["seq"] if item else store.record(Event("session.input.queued", {
+                "job": job["id"], "text": _shown(q.get("answer")), "from": f"{_ANSWER}{q['id']}"}, source="core",
+                actor="core", job=job["id"], key=f"{q['id']}:typed", ts=now)).seq
+            w = store.record(Event("session.input.withdrawn", {
+                "job": job["id"], "input_seq": seq, "reason": f"not delivered: {why}"[:500]}, source="core",
+                actor="core", job=job["id"], key=f"inbox:{seq}:rehome", ts=now))
+            if not w.rejected:
+                _tell_undelivered(store, registry, job["goal"], q, why, now)
+                out.append(q["id"])
+    return out
 
 
 def tell_unsure(store, registry, events, now: str) -> list:
@@ -297,7 +416,7 @@ def tell_unsure(store, registry, events, now: str) -> list:
     runner; an older one sends neither. Nothing is queued again: they may have arrived. Returns the seqs
     told now."""
     from .core import apply
-    owners = {getattr(store, "owner_actor", "owner"), "you"}
+    owners = _owners(store)
     out = []
     for ev in events:
         b = ev.body or {}
