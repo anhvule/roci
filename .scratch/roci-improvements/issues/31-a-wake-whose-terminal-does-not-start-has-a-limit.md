@@ -14,7 +14,7 @@ Rules:
 
 **Blocked by:** live-testing 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced on main first with the fake backend: starts tried and hook calls over 60 passes
 - [ ] Tests first, failing on main: the start fails for ever; fails three times then works; the runner restarts in between
