@@ -26,6 +26,16 @@ class DialogCase(RunnerCase):
 
 
 class QuestionInTwoPlaces(DialogCase):
+    def closed_once(self, j, s):
+        """The dialog got one esc, and then his answer (B) was typed once."""
+        self.assertEqual(self.keys(), [("keys", self.term(s).address, ["esc"])])
+        self.assertEqual(self.term(s).status, "done")
+        for _ in range(3):
+            self.tick(5)
+        self.assertEqual(len(self.keys()), 1, "esc once")
+        self.assertEqual(self.term(s).sent, ["Owner chose B: v2"])
+        self.assertEqual(len(self.store.list_questions(job=j)), 1, "no question about a blocked session")
+
     def test_a_blocked_session_with_an_open_card_asks_no_second_question(self):
         g, j, s = self.started()
         self.cards.cards = [question_card()]
@@ -109,6 +119,78 @@ class QuestionInTwoPlaces(DialogCase):
         self.tick(5)
         self.assertEqual(self.store.get_question(q)["option"], "A")
         self.assertEqual(len(self.store.events(type="you.tapped")), 1)
+
+    def test_a_dialog_whose_pick_was_not_taken_is_closed_once_the_card_is_answered(self):
+        g, j, s = self.started()
+        q = self.ask(j)
+        self.cards.cards = [question_card()]
+        self.block(s)
+        self.cards.cards = [question_card({"option": "Z"})]     # no option of the card: not taken
+        self.tick(5)
+        self.cards.cards = [question_card()]                    # the same card, with no pick again
+        self.record("you.tapped", {"ref": q, "option": "B", "via": "telegram"})
+        self.tick(5)
+        self.closed_once(j, s)
+
+    def test_a_dialog_whose_pick_the_core_refused_is_closed(self):
+        """He answered the card in Telegram just before the runner stored the pick."""
+        g, j, s = self.started()
+        q = self.ask(j)
+        self.cards.cards = [question_card()]
+        self.block(s)
+        append = self.client.append
+
+        def late(ev):
+            if ev["type"] == "you.tapped":
+                self.record("you.tapped", {"ref": q, "option": "B", "via": "telegram"})
+            return append(ev)
+        self.client.append = late
+        self.cards.cards = [question_card({"option": "A"})]
+        self.tick(5)
+        self.client.append = append
+        self.assertEqual([bool(e.rejected) for e in self.store.events(type="you.tapped")], [False, True])
+        self.assertEqual(self.keys(), [], "the card still has the pick")
+        self.cards.cards = [question_card()]
+        self.tick(5)
+        self.closed_once(j, s)
+
+    def test_a_dialog_with_a_pick_from_before_it_was_seen_open_is_closed(self):
+        g, j, s = self.started()
+        q = self.ask(j)
+        self.cards.cards = [question_card({"option": "A"})]
+        self.tick(5)
+        self.assertIn("never saw that dialog open", self.logs[-1])
+        self.cards.cards = [question_card()]
+        self.block(s)
+        self.record("you.tapped", {"ref": q, "option": "B", "via": "telegram"})
+        self.tick(5)
+        self.closed_once(j, s)
+
+    def test_a_dialog_the_core_refused_to_have_closed_gets_no_key(self):
+        """Also when a pick on it was not taken before."""
+        for pick in (None, {"option": "Z"}):
+            with self.case(pick=pick):
+                g, j, s = self.started()
+                q = self.ask(j)
+                self.cards.cards = [question_card()]
+                self.block(s)
+                self.cards.cards = [question_card(pick)]
+                self.tick(5)
+                self.cards.cards = [question_card()]
+                self.record("you.tapped", {"ref": q, "option": "B", "via": "telegram"})
+                append = self.client.append
+
+                def refuse(ev):
+                    if str(ev.get("key")).endswith(":closed"):
+                        return {**ev, "body": {**ev["body"], "_rejected": "409 no"}}    # not stored
+                    return append(ev)
+                self.client.append = refuse
+                self.tick(5)
+                self.client.append = append
+                self.assertEqual(len([x for x in self.logs if "left open: 409 no" in x]), 1, self.logs)
+                self.tick(5)
+                self.tick(5)
+                self.assertEqual(self.keys(), [])
 
     def test_no_esc_on_a_later_prompt(self):
         """He closed the dialog himself and the agent went on; a later block is another prompt."""

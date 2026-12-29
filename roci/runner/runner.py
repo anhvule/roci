@@ -2929,8 +2929,7 @@ class Runner:
         made again only into that dialog (`_dialog_again`). A question's answer is typed by the usual queue once
         the agent is at rest; a result card gets one line saying what Roci did."""
         jid, key = job["id"], base + ":closed"
-        # a pick that was not taken keeps the dialog open too, although nothing refused to close it (ticket 46)
-        if self._dialog_left.has(jid, base) or self._pick_logged.has(jid, base):
+        if self._dialog_left.has(jid, base):
             return
         marker = next((e for e in evs if e.get("key") == key), None)
         if marker is not None:

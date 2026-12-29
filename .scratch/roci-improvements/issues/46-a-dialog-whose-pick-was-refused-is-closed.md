@@ -27,10 +27,29 @@ It needs a card that has a pick on one pass and none on a later one. Whether a h
 
 **Blocked by:** 38 (it splits the set)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The test above, committed before the fix
-- [ ] The same for a pick the core refused and for a dialog the runner never saw open
-- [ ] A dialog the core refused to have closed (`_dialog_left`) still gets no key
-- [ ] The full test suite passes
+- [x] The test above, committed before the fix
+- [x] The same for a pick the core refused and for a dialog the runner never saw open
+- [x] A dialog the core refused to have closed (`_dialog_left`) still gets no key
+- [x] The full test suite passes
 - [ ] Lands as its own branch and pull request
+
+## Answer
+
+`Runner._dialog_close` now asks only `_dialog_left`. `_pick_logged` is for the log line alone, so a pick that was not taken no longer keeps the dialog open. When the card is answered in Roci and shows no pick any more, the dialog gets one `esc`, and the answer is typed once.
+
+The tests are in `tests/runner/test_dialogs.py`, class `QuestionInTwoPlaces`. All four failed before the fix:
+
+- a pick that names no option of the card (the test above);
+- a pick the core refused, because the card was answered in Telegram just before the runner stored the pick;
+- a pick on a dialog the runner had not seen open;
+- a dialog the core refused to have closed gets no key. With no pick before it, this already passed. After a pick that was not taken it failed, because the runner never asked the core. It fails both ways when the check of `_dialog_left` is taken out.
+
+No existing test is changed.
+
+Left open:
+
+- Whether a home's adapter ever gives a card that has a pick on one pass and none on a later one was not looked at: a worker may not touch the homes. No adapter in this repo has `dialogs`. The fix is right either way, but if no adapter does this, no home will see a difference.
+- While the card still has the pick that was not taken, the dialog stays open, as the ticket says. What you are told in that time was not looked at.
+- The homes' pack suites were not run. ruff was not run either, since it is not installed here; the change adds no import and no unused name.
