@@ -7,11 +7,9 @@ from roci.backends.base import BackendError
 from roci.runner.client import ClientError
 from roci.runner.runner import KEPT_SHELL_S
 
-from .test_sleep_runner import WORDS
-from .test_sleep_unreadable import UnreadableCase
-from .test_typing_outcome import Stopped
+from ._sleep import PASS_S, UnreadableCase
+from ._util import WORDS, Stopped
 
-PASS_S = 20
 ERRORS = (BackendError("hc get timed out", "timeout"), OSError("no such pipe"))
 
 
@@ -78,8 +76,7 @@ class OneTerminalCannotBeReadTest(DoneCase):
     def check(self, listing_works):
         for error in ERRORS:
             for bad in (0, 1):
-                with self.subTest(error=type(error).__name__, bad=bad):
-                    self.setUp()
+                with self.case(error=type(error).__name__, bad=bad):
                     if listing_works:
                         self.listing_works()
                     pairs = self.waiting_words()
@@ -172,8 +169,7 @@ class OneTerminalCannotBeReadTest(DoneCase):
 class AnotherStepFailsTest(DoneCase):
     def test_storing_a_status_fails_for_one_job(self):
         for bad in (0, 1):
-            with self.subTest(bad=bad):
-                self.setUp()
+            with self.case(bad=bad):
                 pairs = self.waiting_words()
                 for _, s in pairs:
                     self.backend.set_status(s["terminal_name"], "done", turn=4)
@@ -185,8 +181,7 @@ class AnotherStepFailsTest(DoneCase):
     def test_a_dialog_step_fails_for_one_job(self):
         for error in (ValueError("bad card"), BackendError("hc keys timed out", "timeout")):
             for bad in (0, 1):
-                with self.subTest(error=type(error).__name__, bad=bad):
-                    self.setUp()
+                with self.case(error=type(error).__name__, bad=bad):
                     pairs = self.waiting_words()
                     seen = []
 
@@ -227,8 +222,7 @@ class AnotherStepFailsTest(DoneCase):
 
     def test_an_unread_job_is_not_judged_on_an_old_status(self):
         for acted in (True, False):
-            with self.subTest(acted=acted):
-                self.setUp()
+            with self.case(acted=acted):
                 [(j, s)] = self.waiting_words(1)
 
                 def lost(ref, text, only_if=None):
@@ -250,8 +244,7 @@ class AnotherStepFailsTest(DoneCase):
     def test_only_a_job_whose_status_is_not_stored_waits_for_its_outcome(self):
         """Its dialog step comes after the status, so a job that fails there is judged as always."""
         for step in ("status", "dialog"):
-            with self.subTest(step=step):
-                self.setUp()
+            with self.case(step=step):
                 [(j, s)] = self.waiting_words(1)
 
                 def lost(ref, text, only_if=None):
@@ -302,8 +295,7 @@ class AnotherStepFailsTest(DoneCase):
 
     def test_the_core_answers_with_an_error_for_one_job(self):
         for name in ("get_job", "inbox", "sessions"):
-            with self.subTest(name=name):
-                self.setUp()
+            with self.case(name=name):
                 pairs = self.waiting_words()
                 mend = self.fail_for(name, pairs[0][0], ClientError(f"{name}: 400 bad row", 400))
                 self.tick(PASS_S)
@@ -316,8 +308,7 @@ class AnotherStepFailsTest(DoneCase):
         """The pass ends there, as nothing else would get an answer either. `inbox` is read in the typing step only."""
         for name in ("sessions", "inbox"):
             for error in (ClientError("timed out"), ClientError("502 bad gateway", 502)):
-                with self.subTest(name=name, code=error.code):
-                    self.setUp()
+                with self.case(name=name, code=error.code):
                     pairs = self.waiting_words()
                     mend = self.fail_for(name, pairs[0][0], error)
                     self.tick(PASS_S)
@@ -331,8 +322,7 @@ class LogTest(DoneCase):
     def test_it_names_the_job_and_the_terminal_once(self):
         for listing_works in (False, True):
             for error in ERRORS:
-                with self.subTest(listing_works=listing_works, error=type(error).__name__):
-                    self.setUp()
+                with self.case(listing_works=listing_works, error=type(error).__name__):
                     if listing_works:
                         self.listing_works()
                     pairs = self.waiting_words()

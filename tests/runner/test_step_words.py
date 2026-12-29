@@ -5,9 +5,9 @@ import unittest
 
 from roci.engine.core import Core
 
-from .test_sleep_runner import WORDS, SleepRunnerCase
+from ._sleep import PASS_S, SleepRunnerCase
+from ._util import WORDS
 
-PASS_S = 20         # longer than `SLEEP_EVERY_S`: every tick is a sleep pass
 READY = "Continue ticket X-1. — Roci: restack."
 
 

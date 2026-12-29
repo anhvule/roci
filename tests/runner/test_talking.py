@@ -9,7 +9,7 @@ from roci.backends.base import BackendError, SessionInfo
 from roci.runner import recovery
 from roci.runner.talking import TALK_SILENT_S, TalkJobs
 
-from ._util import T0, RunnerCase
+from ._util import T0, RunnerCase, Worlds
 
 JOB, NAME = "J-1", "term-1"
 GOAL = {"id": "G-1", "title": "Fix the login page today please"}
@@ -21,7 +21,7 @@ def job(jid=JOB, **inputs):
     return {"id": jid, "goal": "G-1", "mode": "talk", "state": "running", "attempt": 1, "inputs": inputs}
 
 
-class TalkCase(unittest.TestCase):
+class TalkCase(Worlds):
     def setUp(self):
         self.now, self.logs, self.events, self.calls, self.words = T0, [], [], [], []
         self.waits = {"max_resumes": 3, "error_wait_s": 120, "resume_wait_s": 60, "talk_error_wait_s": 60}
@@ -185,11 +185,11 @@ class TendTests(TalkCase):
         self.assertEqual((mem.input_turn, mem.typed_here), (2, 0))
 
     def test_after_a_wake_command_words_wait_for_its_turn_or_the_grace(self):
-        self.words = [WORDS]
         for later, turn, busy, typed in ((59, 0, False, False), (60, 0, False, True), (1, 1, False, True),
                                          (1, 0, True, True)):
-            with self.subTest(later=later, turn=turn, busy=busy):
-                self.now, self.calls = ids.add_seconds(T0, later), []
+            with self.case(later=later, turn=turn, busy=busy):
+                self.words = [WORDS]
+                self.later(later)
                 self.tend("idle", turn=turn, mem=self.memory(talk_wait_first=True, busy_seen=busy))
                 self.assertEqual(self.calls, [("type", "check CI")] if typed else [])
 

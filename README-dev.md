@@ -67,6 +67,10 @@ uvx --with-requirements requirements-lint.txt ruff check .
   `__init__.py`, or discovery skips it; copy `tests/store/__init__.py`.
 - Inside a test package, share helpers with a relative import (`from ._util import …`). To use
   another area's helpers, import them by full name (`from tests.api._util import …`).
+- The runner's tests share their cases through `tests/runner/_util.py`, `_words.py` (words typed into
+  a session) and `_sleep.py` (sessions that sleep and wake), never through another test module. A test
+  that loops over cases uses `with self.case(how=how):` there, not `subTest` and `setUp()` by hand: each
+  case gets a store and a runner of its own, closed when the case ends.
 - Programs (`bin/roci`, `roci/daemon.py`) put the repo root on `sys.path` themselves before they
   import `roci`.
 

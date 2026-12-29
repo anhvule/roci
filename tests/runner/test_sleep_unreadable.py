@@ -5,59 +5,14 @@ import unittest
 
 from roci.backends.base import BackendError
 from roci.runner.client import ClientError
-from roci.runner.runner import Runner
-from roci.runner.session_ids import SessionIds
 
-from .test_sleep_runner import SleepRunnerCase
-
-PASS_S = 20         # longer than `SLEEP_EVERY_S`: every tick is a sleep pass
+from ._sleep import PASS_S, UnreadableCase
 
 
-class UnreadableCase(SleepRunnerCase):
-    def setUp(self):
-        super().setUp()
-        self.errors = {}                    # terminal name -> what reading it raises
-        self.real_info = self.backend.info
-        self.backend.info = self.info
-
-    def info(self, ref):
-        if ref.terminal_name in self.errors:
-            raise self.errors[ref.terminal_name]
-        return self.real_info(ref)
-
-    def done_sessions(self, n):
-        """`n` done jobs at rest, each with an open session; none is marked asleep yet."""
-        out = []
-        for i in range(n):
-            j = self.job(self.goal(), worker="napper")
-            if i:
-                self.tick(5)
-            else:
-                self.runner.start()
-            s = self.store.session_for_job(j)
-            self.assertIsNotNone(s, self.logs)
-            self.record("job.result", {"verdict": "ok", "summary": "delivered"}, job=j, key=f"{j}:result:1")
-            self.backend.set_status(s["terminal_name"], "done", turn=3)
-            self.tick(5)
-            out.append((j, s))
-        return out
-
+class SleepPassCase(UnreadableCase):
     def mark(self, pairs):
         for j, s in pairs:
             self.slept(j, s)
-
-    def unreadable(self, s, error=None):
-        self.errors[s["terminal_name"]] = error or BackendError("hc get timed out", "timeout")
-
-    def restart(self):
-        """The runner stops and a new one starts on the same store and terminals."""
-        self.runner = Runner(self.client, self.registry, {"fake": self.backend}, machine=self.machine,
-                             state_dir=self.tmp, clock=self.clock, log=self.logs.append,
-                             workdir_exists=lambda p: True, spawn=lambda fn: fn(), sleep=self._nap,
-                             mono=lambda: self._mono,
-                             session_ids=SessionIds(codex_db=self.codex_db, agy_db=self.agy_db))
-        self.clock.advance(PASS_S)
-        self.runner.start()
 
     def closed(self, pairs):
         return [bool(self.store.get_session(s["id"])["closed"]) for _, s in pairs]
@@ -73,7 +28,7 @@ class UnreadableCase(SleepRunnerCase):
         self.assertEqual([e for e in self.store.events(type="session.woke") if e.body["session"] == s["id"]], [])
 
 
-class OneTerminalCannotBeReadTest(UnreadableCase):
+class OneTerminalCannotBeReadTest(SleepPassCase):
     def check_position(self, bad):
         pairs = self.done_sessions(3)
         self.unreadable(pairs[bad][1])
@@ -151,7 +106,7 @@ class OneTerminalCannotBeReadTest(UnreadableCase):
         self.assertIn("busy", woke.body["reason"])
 
 
-class AnotherErrorTest(UnreadableCase):
+class AnotherErrorTest(SleepPassCase):
     """The errors here come only inside the sleep pass: the sweep after it reads the same things."""
 
     def setUp(self):
@@ -222,8 +177,7 @@ class AnotherErrorTest(UnreadableCase):
         """The pass ends there, as nothing else would get an answer either, and nothing is dropped. The client
         takes a 5xx for no answer too (`ApiClient._answered`)."""
         for error in (ClientError("GET /v1/sessions: timed out"), ClientError("GET /v1/sessions: 502 bad gateway", 502)):
-            with self.subTest(code=error.code):
-                self.setUp()
+            with self.case(code=error.code):
                 pairs = self.done_sessions(2)
                 mend = self.fail_for("sessions", pairs[0][0], error)
                 self.mark(pairs)
@@ -254,7 +208,7 @@ class AnotherErrorTest(UnreadableCase):
         self.assertEqual(self.closed(pairs), [True, True], self.logs)
 
 
-class LogTest(UnreadableCase):
+class LogTest(SleepPassCase):
     def test_it_names_the_job_and_the_terminal_once(self):
         [(j, s)] = self.done_sessions(1)
         self.unreadable(s)

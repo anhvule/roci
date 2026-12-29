@@ -4,36 +4,14 @@ them, else `partial`, naming them for the core (`engine.talk.tell_unsure`)."""
 
 import unittest
 
-from roci.backends.base import BackendError
 from roci.engine import talk as talk_apply
-from roci.runner.runner import Runner
-from roci.runner.session_ids import SessionIds
 from roci.runner.talking import unsure_inputs
 
-from .test_talk_runner import CLAUDE_ID, WORDS
-from .test_talk_runner import TalkCase as _TalkCase
-
-SECOND = "Owner (via Roci): and rebase"
+from ._util import CLAUDE_ID, SECOND, WORDS
+from ._words import TypingCase
 
 
-class UnsureCase(_TalkCase):
-    def setUp(self):
-        super().setUp()
-        self.fails = {}             # text -> "lost" (never arrives) | "late" (arrives, then the call fails)
-        self.kind = "timeout"
-        self.tried = []
-        real = self.backend.send
-
-        def send(ref, text, only_if=None):
-            self.tried.append(text)
-            how = self.fails.get(text)
-            if how == "late":
-                real(ref, text, only_if)
-            if how:
-                raise BackendError("send failed", self.kind)
-            return real(ref, text, only_if)
-        self.backend.send = send
-
+class UnsureCase(TypingCase):
     def begin(self, *texts):
         """A talk job at rest with `texts` queued."""
         g = self.goal()
@@ -44,27 +22,6 @@ class UnsureCase(_TalkCase):
         self.at_rest(j, 0)
         return j
 
-    def at_rest(self, j, turn, status="idle"):
-        self.backend.set_status(self.t(j).name, status, turn=turn)
-
-    def restart(self):
-        self.runner = Runner(self.client, self.registry, {"fake": self.backend}, machine="m1",
-                             state_dir=self.tmp, clock=self.clock, log=self.logs.append,
-                             session_ids=SessionIds(codex_db=self.codex_db))
-        self.clock.advance(2)
-        self.runner.start()
-
-    def seq(self, j, text):
-        return next(e.seq for e in self.store.events(job=j, type="session.input.queued") if e.body["text"] == text)
-
-    def running(self, j):
-        self.assertEqual(self.store.get_job(j)["state"], "running", self.logs[-3:])
-
-    def ended_ok(self, j):
-        job = self.store.get_job(j)
-        self.assertEqual(job["state"], "done", self.logs[-3:])
-        self.assertEqual(job["result"], {"verdict": "ok", "summary": "talk turn delivered"})
-
     def ended_unsure(self, j, summary, *texts):
         job = self.store.get_job(j)
         self.assertEqual(job["state"], "done", self.logs[-3:])
@@ -74,9 +31,6 @@ class UnsureCase(_TalkCase):
         self.assertIsNotNone(self.t(j), "the session stays open")
         for text in texts:
             self.assertEqual(self.tried.count(text), 1, "never typed again")
-
-    ONE = "The message may not have reached the agent; it was not typed again"
-    ONE_OF_TWO = "1 of 2 messages may not have reached the agent; not typed again"
 
 
 class OneMessageTest(UnsureCase):
@@ -140,10 +94,9 @@ class OneMessageTest(UnsureCase):
         self.ended_ok(j)
 
     def test_every_other_kind_of_failure_counts(self):
-        self.fails = {WORDS: "lost"}
         for kind in ("error", "blocked", "spawn"):
-            with self.subTest(kind=kind):
-                self.kind, self.tried = kind, []
+            with self.case(kind=kind):
+                self.fails, self.kind = {WORDS: "lost"}, kind
                 j = self.begin(WORDS)
                 self.tick(2)
                 self.tick(2)

@@ -12,7 +12,7 @@ from roci.cli.client import ClientError
 from roci.model import Event
 
 from .api._util import ServerCase
-from .test_audit_wave1_frontdoor_api import TgWorld, tap
+from .telegram._util import World as TgWorld, tap
 
 QUEUED = "session.keys.queued"
 FIRST, SECOND = "Run ls?\n1. Yes", "Run rm build?\n1. Yes"
@@ -117,7 +117,7 @@ class HttpTest(Stub, ServerCase):
                     self.setUp()
                 self.stub(then)
                 self.begin()
-                with patch("roci.keypress.DIRECT_TIMEOUT_S", 0.5, create=True):
+                with patch("roci.keypress.DIRECT_TIMEOUT_S", 0.5):
                     r = self.press()
                 self.assertEqual((r["ok"], r["queued"], r.get("unsure")), (True, False, True))
                 self.assertEqual((self.pressed(), self.queued()), (["keys t1 y enter"], []))
@@ -190,7 +190,7 @@ class TelegramTest(Stub, unittest.TestCase):
     def test_a_press_that_may_have_worked_is_not_queued(self):
         self.stub(SLOW)
         self.begin()
-        with patch("roci.keypress.DIRECT_TIMEOUT_S", 0.5, create=True):
+        with patch("roci.keypress.DIRECT_TIMEOUT_S", 0.5):
             self.assertIn("may not have been pressed", self.tap())
         self.assertEqual((self.pressed(), self.queued()), (["keys t1 y enter"], []))
 

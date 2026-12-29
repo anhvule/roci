@@ -1,94 +1,13 @@
 """`SessionSleeper` (`roci.runner.sleeping`) called directly: no `Runner`, no store. What the runner does
 with it, pass by pass, is in `test_sleep_runner.py`; the last class here checks how the runner holds it."""
 
-import types
 import unittest
 from unittest import mock
 
-from roci import ids
-from roci.backends.base import BackendError, SessionSpec
-from roci.backends.fake import FakeBackend
-from roci.runner.sleeping import SessionSleeper
+from roci.backends.base import BackendError
 
-from ._util import T0, RunnerCase
-
-GOAL, JOB, SID, NAME = "G-1", "J-1", "S-1", "term-1"
-SLEEP = {"after_min": 10, "wake": "fresh", "while_waiting": ["parent"]}
-
-
-class Client:
-    """The reads the sleeper makes, from plain lists."""
-
-    def __init__(self):
-        self.log, self.words, self.asked = [], [], []
-        self.job = {"id": JOB, "goal": GOAL, "state": "waiting", "waiting_on": {"on": "parent"}}
-        self.session = {"id": SID, "job": JOB, "backend": "fake", "machine": "m1", "terminal_name": NAME,
-                        "agent_host": "claude", "agent_session": "a-1", "closed": None}
-
-    def add(self, type_, body, **kw):
-        ev = {"type": type_, "body": dict(body), "seq": len(self.log) + 1, **kw}
-        self.log.append(ev)
-        return ev
-
-    def events(self, *, goal=None, type=None, after=None, all_pages=False):
-        return [e for e in self.log if type in (None, e["type"]) and e["seq"] > (after or 0)]
-
-    def get_job(self, jid):
-        return self.job if jid == JOB else None
-
-    def sessions(self, jid):
-        return [] if self.session["closed"] else [self.session]
-
-    def inbox(self, jid):
-        return self.words
-
-    def questions(self, jid, state=None):
-        return self.asked
-
-
-class SleeperCase(unittest.TestCase):
-    def setUp(self):
-        self.now, self.machine, self.logs, self.unwatched, self.resumes = T0, "m1", [], [], []
-        self.preflight, self.resumed, self.tokens, self.reads = True, True, None, 0
-        self.client, self.backend = Client(), FakeBackend("m1")
-        self.backends = {"fake": self.backend}
-        self.backend.start(SessionSpec(name=NAME, cwd="/", argv=["x"], first_message="",
-                                       labels={"roci": "1", "roci.job": JOB}))
-        self.backend.set_status(NAME, "done", turn=2)
-        self.worker = types.SimpleNamespace(host="claude", raw={"sleep": dict(SLEEP)})
-        self.sleeper = SessionSleeper(
-            now=lambda: self.now, client=lambda: self.client, backends=lambda: self.backends,
-            machine=lambda: self.machine, context_reader=lambda: self.read_context, emit=self.emit,
-            log=self.logs.append, adapter=lambda w: types.SimpleNamespace(resume_text=lambda job: "Go on."),
-            locate=self.locate, drop_live_row=lambda *a: None, pending=lambda job: self.client.words,
-            would_type=lambda job: self.client.words,
-            preflight_ok=lambda *a: self.preflight, resume=self.resume, watching_stop=self.unwatched.append)
-
-    def emit(self, type_, body, *, job=None, key=None):
-        if type_ == "session.closed":
-            self.client.session["closed"] = self.now
-        return self.client.add(type_, body, job=job, key=key)
-
-    def locate(self, backend, s, jid):
-        ref = types.SimpleNamespace(target=NAME, terminal_address="", terminal_name=NAME)
-        return ref, backend.info(ref)
-
-    def resume(self, action, *a, first=None, before_emit=None, **kw):
-        self.resumes.append((action.reason, action.fresh, first, kw))
-        return self.resumed and (before_emit is None or before_emit())
-
-    def read_context(self, host, agent_session, cwd):
-        self.reads += 1
-        return self.tokens
-
-    def later(self, seconds):
-        self.now = ids.add_seconds(self.now, seconds)
-
-    def slept(self, **more):
-        return self.client.add("session.slept", {"session": SID, "job": JOB, "after_min": 10, **more})
-
-    def got(self, type_):
-        return [e for e in self.client.log if e["type"] == type_]
+from ._sleep import JOB, NAME, SID, SleeperCase
+from ._util import RunnerCase
 
 
 class TendSleepTests(SleeperCase):
@@ -114,8 +33,7 @@ class TendSleepTests(SleeperCase):
 
     def test_a_busy_agent_or_waiting_words_cancel(self):
         for status, words, why in (("working", [], "the agent turned busy"), ("done", [{"seq": 9}], "words wait for it")):
-            with self.subTest(why):
-                self.setUp()
+            with self.case(why):
                 self.backend.set_status(NAME, status)
                 self.client.words = words
                 mark = self.slept()
@@ -212,8 +130,7 @@ class RotateTests(SleeperCase):
 
     def test_waiting_words_or_a_running_job_get_a_fresh_session(self):
         for state, pending in (("waiting", [{"seq": 7}]), ("running", [])):
-            with self.subTest(state):
-                self.setUp()
+            with self.case(state):
                 self.client.job["state"] = state
                 self.assertTrue(self.rotate(pending))
                 self.assertEqual(self.resumes, [("context_limit", True, None,
@@ -247,15 +164,16 @@ class HeldByTheRunnerTests(RunnerCase):
         self.assertIn("S-1", self.runner._slept_todo)
 
     def test_what_is_set_on_a_running_runner_counts_at_once(self):
-        r, sleeper = self.runner, self.runner.sleeping
         for name in ("now", "client", "backends", "machine", "context_reader"):
-            with self.subTest(name):
+            with self.case(name):
+                r, sleeper = self.runner, self.runner.sleeping
                 new = object()
                 setattr(r, name, new)
                 self.assertIs(getattr(sleeper, name), new)
         for name in ("emit", "log", "adapter", "_locate", "_drop_live_row", "_pending", "_preflight_ok",
                      "_resume", "_watching_stop"):
-            with self.subTest(name):
+            with self.case(name):
+                r, sleeper = self.runner, self.runner.sleeping
                 new = object()
                 setattr(r, name, lambda *a, new=new: new)
                 self.assertIs(getattr(sleeper, name)("x"), new)
