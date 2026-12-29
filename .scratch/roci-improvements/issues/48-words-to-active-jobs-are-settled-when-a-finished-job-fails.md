@@ -31,7 +31,7 @@ The words of finished jobs must still wait: their session's status of this pass 
 
 **Blocked by:** 40
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The test above, committed before the fix
 - [ ] Words to a finished job whose status was not stored are still not judged in that pass

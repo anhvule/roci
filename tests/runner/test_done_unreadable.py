@@ -317,6 +317,34 @@ class AnotherStepFailsTest(DoneCase):
                     self.tick(PASS_S)
                     self.assertEqual(self.typed(pairs), [[WORDS], [WORDS]], self.logs)
 
+    def test_words_to_a_job_the_ended_pass_did_not_read_are_not_judged(self):
+        """The core does not answer for one job, so the pass ends there: neither its status nor that of the jobs
+        after it is stored, and what the agent did meanwhile is not known."""
+        for acted in (True, False):
+            for bad in (0, 1):
+                with self.case(acted=acted, bad=bad):
+                    pairs = self.waiting_words()
+
+                    def lost(ref, text, only_if=None):
+                        raise BackendError("hc send timed out", "timeout")
+
+                    self.backend.send = lost
+                    self.tick(PASS_S)
+                    self.assertEqual(len(self.store.events(type="session.input.unsure")), 2, self.logs)
+                    mend = self.fail_for("sessions", pairs[bad][0], ClientError("timed out"))
+                    if acted:
+                        for _, s in pairs:
+                            self.backend.set_status(s["terminal_name"], "done", turn=4)
+                    for _ in range(10):
+                        self.tick(PASS_S)
+                    told = {e.job for e in self.store.events(type="session.input.unconfirmed")}
+                    self.assertEqual(told & {j for j, _ in pairs[bad:]}, set(), self.logs)
+                    mend()
+                    for _ in range(10):
+                        self.tick(PASS_S)
+                    told = sorted(e.job for e in self.store.events(type="session.input.unconfirmed"))
+                    self.assertEqual(told, [] if acted else sorted(j for j, _ in pairs), self.logs)
+
 
 class LogTest(DoneCase):
     def test_it_names_the_job_and_the_terminal_once(self):
