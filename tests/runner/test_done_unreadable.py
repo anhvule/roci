@@ -502,6 +502,25 @@ class ListedAgainTest(DoneCase):
                 told = [e.job for e in self.store.events(type="session.input.unconfirmed")]
                 self.assertEqual(told, [] if acted else [j], self.logs)
 
+    def test_nor_when_the_core_ends_the_pass_at_a_watched_one(self):
+        [(j, s)] = self.waiting_words(1)
+        self.lose_typing()
+        self.tick(PASS_S)
+        other = self.job(self.goal(), worker="napper")
+        self.tick(5)
+        self.no_list("done")
+        self.restart()
+        self.record("job.result", {"verdict": "ok", "summary": "delivered"}, job=other)
+        self.tick(5)
+        self.assertEqual(self.runner._finished, {other}, "it finished under this runner, so it is watched")
+        self.watch_pass()
+        self.fail_for("sessions", other, ClientError("timed out"))
+        self.backend.set_status(s["terminal_name"], "done", turn=4)
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertIn(j, self.runner.delivery.followed())
+        self.assertEqual(self.store.events(type="session.input.unconfirmed"), [], self.logs)
+
     def test_it_is_logged_once_and_not_listed_again_after_it_was_read(self):
         jobs = self.ended()
         mend = self.no_list("failed")

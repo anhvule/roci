@@ -265,6 +265,10 @@ class InputDelivery:
         self._settle_open(skip=skip)
         self._settle_unsure(skip=skip)
 
+    def followed(self) -> set:
+        """The jobs whose input `settle` would look at."""
+        return {item.job for d in (self.open, self.unsure) for item in d.values()}
+
     def last_look(self, jid: str) -> set:
         """Settle the job's input now: Roci is about to nudge the agent. Returns the seqs the core did not take."""
         self._settle_open(only=jid, last_look=True)

@@ -1956,24 +1956,18 @@ class Runner:
         Each job is handled on its own (`_finished_step`), when it is watched and when its input is typed."""
         self._snaps = {}
         self._live_rows = {}
-        if not self._finished_seeded:
-            self._finished_seeded = True
-            for st in ("done", "failed", "lost"):
-                for j in self.client.list_jobs(state=st):
-                    if self._watched(j) and j.get("session"):
-                        self._finished.add(j["id"])
-                        if st == "done":
-                            self._finished_inbox.add(j["id"])
+        unlisted: set = set() if self._finished_seeded else self._list_finished()
         failed: set = set()
         self._finished_unread = set()
         try:
             for jid in sorted(self._finished):
                 self._finished_step(self._watch_finished, jid, failed)
         except ClientError:             # the core ends the pass: the words of all other jobs are still followed up
-            self._settle_inputs(self._finished.difference(self.held))   # a retried job is held, and watched no more
+            # a retried job is held, and watched no more
+            self._settle_inputs(unlisted | self._finished.difference(self.held))
             raise
         unread = failed & self._finished_unread     # not judged on an old status, nor read again below
-        self._settle_inputs(unread)
+        self._settle_inputs(unread | unlisted)
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
         for e in evs:
             self._inq_seq = max(self._inq_seq, int(e.get("seq") or 0))
@@ -1984,10 +1978,30 @@ class Runner:
         # a job that went well again, or is not looked at any more: what goes wrong with it next is new
         self._finished_said.keep(failed)
 
+    def _list_finished(self) -> set:
+        """The jobs that finished before this runner started, to go on watching their sessions. When a call fails,
+        those found so far are watched and every pass lists again until all were read. Until then this returns
+        the jobs with input to follow up that are neither held nor watched: one of them may be a finished job that
+        is not found yet, whose words must not be judged on the status an earlier runner stored."""
+        try:
+            for st in ("done", "failed", "lost"):
+                for j in self.client.list_jobs(state=st):
+                    if self._watched(j) and j.get("session"):
+                        self._finished.add(j["id"])
+                        if st == "done":
+                            self._finished_inbox.add(j["id"])
+        except Exception as e:  # noqa: BLE001 — the rest of the pass does not wait for it
+            self._log_once("finished jobs", f"finished jobs not listed, again next tick: {type(e).__name__}: {e}")
+            return self.delivery.followed().difference(self.held, self._finished)
+        self._finished_seeded = True
+        self._once.forget("finished jobs")
+        return set()
+
     def _settle_inputs(self, unread: set) -> None:
         """Follow up the input with no known outcome, of finished jobs and of active ones too, but those of
         `unread` (`InputDelivery.settle`). It is a step of `_tend_finished_inputs`. When the core ends that pass
-        while it watches the finished jobs, `unread` is every watched job that is not held."""
+        while it watches the finished jobs, `unread` is every watched job that is not held. While the finished
+        jobs are not all listed, it also has those `_list_finished` returns."""
         self.delivery.settle(skip=unread)
 
     def _finished_step(self, step, jid: str, failed: set) -> None:
