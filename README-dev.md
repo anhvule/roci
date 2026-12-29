@@ -256,8 +256,9 @@ goals are in the core:
   clients' `events()` take `after=`). A gone session keeps the input unsent. Typing that fails: see
   "Done run and talk jobs" below. Each finished job is handled on its own, when it is watched and
   when its input is typed: one that raises is left for a later pass and its line logged once while
-  it lasts; only a core that does not answer (or answers 5xx) ends the pass. A job whose status
-  was not read is not judged by `InputDelivery.settle` in that pass, nor read again to type.
+  it lasts; only a core that does not answer (or answers 5xx) ends the pass, and words to active
+  jobs are followed up even then. A job whose status was not read is not judged by
+  `InputDelivery.settle` in that pass, nor read again to type.
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.
@@ -439,9 +440,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   stores by input seq: `open`, `unsure`, `untyped` and `outbox` with one small record each, and `no_sign`; `untold`
   has the words of a job that will not be typed. Per pass the runner calls `store_outcomes()` before it tends any
   job, `held_back(…)` before it types, and `settle(skip=…)` in its step `_settle_inputs`, for the jobs that are over
-  and the active ones. That step is still part of `_tend_finished_inputs`, so a pass that the core ends while it
-  watches the finished jobs does not come to it. Around a nudge it calls `last_look(…)` and `mark_no_sign(…)`; for a
-  wake `not_woken(…)` and `woken(…)`; `give_up(…)` for words that cannot be typed. `TalkJobs` asks it `unsure_of(…)`
+  and the active ones. That step is part of `_tend_finished_inputs`; when the core ends that pass while it watches
+  the finished jobs, the step still runs, for every job but the watched finished ones. Around a nudge it calls
+  `last_look(…)` and `mark_no_sign(…)`; for a wake `not_woken(…)` and `woken(…)`; `give_up(…)` for words that
+  cannot be typed. `TalkJobs` asks it `unsure_of(…)`
   and `held_back(…)`. What is next in the inbox and whether it may be typed now stay on the runner (`_pending`,
   `_next_input`, `_may_type`), and so does `Runner._type_input`, which first asks the sleeper whether an older
   runner typed it. The class gets the runner itself but uses only what `delivery.Host` names. The rules without

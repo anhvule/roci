@@ -7,6 +7,7 @@ import unittest
 
 from roci.backends.base import BackendError
 from roci.engine.talk import mark_answers
+from roci.runner.client import ClientError
 from roci.runner.talking import open_inputs, unsure_inputs
 
 from ._util import SECOND, SENT, TYPED, UNCONFIRMED, UNSURE, WORDS
@@ -170,6 +171,52 @@ class ToldTest(RunCase):
         self.tick(2)
         self.record("job.result", {"verdict": "ok", "summary": "x"}, job=j)
         self.settled(j, noted=[WORDS])
+
+    def test_a_finished_job_the_core_cannot_answer_for_does_not_hold_back_an_active_one(self):
+        done = self.done_run()
+        self.g = self.goal(title="Another")
+        j = self.job(self.g)
+        self.tick(2)
+        self.at_rest(j, 0)
+        self.fails = {WORDS: "lost"}
+        self.queue(j)
+        self.tick(2)
+        read = self.client.sessions
+
+        def sessions(jid):
+            if jid == done:
+                raise ClientError("no answer")
+            return read(jid)
+        self.client.sessions = sessions
+        self.wait()
+        self.assertEqual(self.seqs(UNCONFIRMED), [self.seq(j, WORDS)])
+
+    def test_nor_one_that_was_lost_and_is_retried_meanwhile(self):
+        """It is active again, but still among the finished jobs until a pass watches it."""
+        done = self.done_run()
+        self.g = self.goal(title="Another")
+        j = self.job(self.g)
+        self.tick(2)
+        self.record("job.lost", {"reason": "lease"}, job=j)
+        self.tick(2)
+        self.assertIn(j, self.runner._finished)
+        read = self.client.sessions
+
+        def sessions(jid):
+            if jid == done:
+                raise ClientError("no answer")
+            return read(jid)
+        self.client.sessions = sessions
+        self.assertIsNone(self.record("job.retry", {"attempt": 2}, job=j).rejected)
+        self.tick(2)
+        self.assertIn(j, self.runner._finished)
+        self.running(j)
+        self.at_rest(j, 0)
+        self.fails = {WORDS: "lost"}
+        self.queue(j)
+        self.tick(2)
+        self.wait()
+        self.assertEqual(self.seqs(UNCONFIRMED), [self.seq(j, WORDS)])
 
 
 class NudgeTest(RunCase):
