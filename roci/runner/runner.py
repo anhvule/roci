@@ -77,6 +77,7 @@ WATCHED_MODES = ("run", TALK)
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
 FINISHED_LINES = 5              # different errors logged for one finished job until it goes well again
 FORGET_EVERY_S = 60             # how often what was logged about jobs that are gone is forgotten
+SAY_AGAIN_S = 600               # an error that lasts, of what is read once after the start, is logged again this often
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
 # on a new terminal of a resume (not of a wake): the key of its `session.resumed`, and the agent's id
 RESUMED_LABEL = "roci.resumed"
@@ -166,6 +167,8 @@ class Runner:
         self.log = log or (lambda msg: None)
         self._forgot_at: str | None = None  # when `_forget_gone` last ran
         self._once = Once()                 # what `_log_once` already logged, by job, config section or adapter
+        self._said_at: dict = {}            # key -> when `_log_once` began to count its `again_s`
+        self._unread: dict = {}             # what the start could not read -> the read, tried again on each pass
         self.workdir_exists = workdir_exists
         self.heartbeat_s = heartbeat_s
         self.preflight_s = preflight_s
@@ -213,6 +216,7 @@ class Runner:
         self._not_withdrawn: set = set()    # jobs with left-out input whose withdrawal the core did not take
         self._finished: set = set()         # done run jobs of active goals whose sessions stay open
         self._finished_seeded = False
+        self._listed: set = set()           # until then: the finished jobs the listing has looked at
         self._held_logged = Once()          # done job -> seqs of the input held back, as logged
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
         self._live_rows: dict = {}          # per pass: backend -> [SessionInfo] | None (shared with sweep)
@@ -240,6 +244,7 @@ class Runner:
         # agent session ids looked up after a start (`session = "lookup"`; session_ids.py)
         self.session_ids = session_ids if session_ids is not None else SessionIds()
         self._lookups: dict = {}            # session id -> {job, goal, agent, cwd, first, since, …}
+        self._lookups_seen: set = set()     # jobs `_seed_lookups` is done with
         self._continue_wait: dict = {}      # job -> when it first waited for the session it continues
         self._kept_seen: dict = {}          # session id -> first time it was seen as a kept shell
         self._finished_said = Once()        # finished job id -> the lines logged about what goes wrong with it
@@ -446,18 +451,9 @@ class Runner:
                 if j.get("lease_owner") == self.runner_id and j["state"] in JOB_HOLDS_LEASE]
         for jid in mine:
             self.held.setdefault(jid, _Held())
-        try:
-            prefix = f"runner:{self.machine}"
-            # the core's own runner watch owns `runner:<m>:silent`
-            self._open_scopes = {s for s in self.client.paused_scopes()
-                                 if (s == prefix or s.startswith(prefix + ":")) and not s.endswith(":silent")}
-        except (ClientError, AttributeError) as e:
-            self.log(f"paused scopes not read: {e}")
+        self._read_once("paused scopes not read", self._read_scopes)
         self.check_preflight(force=True)
-        try:
-            self._seed_lookups()
-        except (BackendError, ClientError) as e:
-            self.log(f"session id lookups not re-found: {e}")
+        self._read_once("session id lookups not re-found", self._seed_lookups)
         self._repair_tab_titles(jobs)
         self._lease(reclaim=mine)
         self.tick(self.now)
@@ -488,6 +484,8 @@ class Runner:
         except Exception as e:  # noqa: BLE001
             self.log(f"finished-job input failed: {type(e).__name__}: {e}")
         self._key_presses(self.presses.settle)
+        for what, read in list(self._unread.items()):
+            self._read_once(what, read)
         self._tend_lookups()        # after every session's status of this pass is stored
         try:
             self.sleeping.tend_sleep()
@@ -510,6 +508,28 @@ class Runner:
         except ClientError:
             pass                    # the core does not answer, which the rest of the pass logs: later
 
+    def _read_once(self, what: str, read) -> None:
+        """One thing the runner reads once, at its start. When that fails, each pass tries again until it was read."""
+        try:
+            read()
+        except Exception as e:  # noqa: BLE001 — nothing else waits for it
+            self._unread[what] = read
+            self._log_once(what, f"{what}, again next tick: {type(e).__name__}: {e}", again_s=SAY_AGAIN_S)
+            return
+        self._unread.pop(what, None)
+        self._once.forget(what)
+
+    def _read_scopes(self) -> None:
+        """This machine's pause scopes the core holds, so that a pause from before the start ends once its
+        problem is fixed. The core's own runner watch owns `runner:<m>:silent`."""
+        prefix = f"runner:{self.machine}"
+        held = {s for s in self.client.paused_scopes()
+                if (s == prefix or s.startswith(prefix + ":")) and not s.endswith(":silent")}
+        for s in held - self._open_scopes:
+            if s.endswith(":model"):        # read late: which models it is about is unknown (`_apply_hosts`)
+                self._missing.pop(s[len(prefix) + 1:-len(":model")], None)
+        self._open_scopes |= held
+
     def _key_presses(self, step) -> None:
         try:
             step()
@@ -518,10 +538,14 @@ class Runner:
         except Exception as e:  # noqa: BLE001 — the jobs must go on
             self.log(f"key presses failed: {type(e).__name__}: {e}")
 
-    def _log_once(self, key: str, msg: str) -> None:
+    def _log_once(self, key: str, msg: str, again_s: int | None = None) -> None:
         """For an error that would come back every tick: each distinct line is logged once, until `key` is
         forgotten: a job once it is gone (`_forget_gone`), anything else once it works. Two jobs can share an
-        agent session and say the same about it: that is one line too."""
+        agent session and say the same about it: that is one line too. With `again_s` a line is logged again
+        after that long."""
+        if again_s is not None and ids.seconds_between(self.now, self._said_at.setdefault(key, self.now)) >= again_s:
+            self._said_at[key] = self.now
+            self._once.forget(key)
         new = not self._once.anywhere(msg)
         self._once.first(key, msg)
         if new:
@@ -1678,9 +1702,11 @@ class Runner:
 
     def _seed_lookups(self) -> None:
         """After a restart: open talk sessions of a lookup agent with no id are looked up again
-        (promptless; their start time from `session.started`)."""
+        (promptless; their start time from `session.started`). Tried again after an error, it goes on with the
+        jobs it is not done with."""
         for j in self.client.list_jobs():
-            if j.get("mode") != TALK or j.get("state") in ("cancelled", "cleaned") or not self._mine(j):
+            if j["id"] in self._lookups_seen or j.get("mode") != TALK or j.get("state") in ("cancelled", "cleaned") \
+                    or not self._mine(j):
                 continue
             for srow in self.client.sessions(j["id"])[-1:]:
                 agent = self._agent_def(srow.get("agent_host"))
@@ -1691,6 +1717,7 @@ class Runner:
                            if (e.get("body") or {}).get("session") == srow["id"]), None)
                 self._look_up(j, srow["id"], agent, srow.get("cwd") or "", "",
                               since=(ev or {}).get("ts") or self.now)
+            self._lookups_seen.add(j["id"])
 
     # --- cleanup jobs --------------------------------------------------------------
 
@@ -1980,20 +2007,26 @@ class Runner:
 
     def _list_finished(self) -> set:
         """The jobs that finished before this runner started, to go on watching their sessions. When a call fails,
-        those found so far are watched and every pass lists again until all were read. Until then this returns
-        the jobs with input to follow up that are neither held nor watched: one of them may be a finished job that
-        is not found yet, whose words must not be judged on the status an earlier runner stored."""
+        those found so far are watched and every pass lists again until all were read, without the jobs it has
+        looked at (`_listed`). Until then this returns the jobs with input to follow up that are not held, watched
+        or looked at: one of them may be a finished job that is not found yet, whose words must not be judged on
+        the status an earlier runner stored."""
         try:
             for st in ("done", "failed", "lost"):
                 for j in self.client.list_jobs(state=st):
+                    if j["id"] in self._listed:
+                        continue
                     if self._watched(j) and j.get("session"):
                         self._finished.add(j["id"])
                         if st == "done":
                             self._finished_inbox.add(j["id"])
+                    self._listed.add(j["id"])
         except Exception as e:  # noqa: BLE001 — the rest of the pass does not wait for it
-            self._log_once("finished jobs", f"finished jobs not listed, again next tick: {type(e).__name__}: {e}")
-            return self.delivery.followed().difference(self.held, self._finished)
+            self._log_once("finished jobs", f"finished jobs not listed, again next tick: {type(e).__name__}: {e}",
+                           again_s=SAY_AGAIN_S)
+            return self.delivery.followed().difference(self.held, self._finished, self._listed)
         self._finished_seeded = True
+        self._listed.clear()
         self._once.forget("finished jobs")
         return set()
 

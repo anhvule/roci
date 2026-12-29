@@ -261,7 +261,8 @@ goals are in the core:
   `InputDelivery.settle` in that pass, nor read again to type.
   The jobs that finished before the runner started are listed in its first pass (`_list_finished`).
   When the core does not answer that, those found so far are watched, the rest of the pass goes on,
-  and each pass lists again until all were read.
+  and each pass lists again until all were read, without the jobs it has looked at. The error is
+  logged again every 10 minutes while it lasts (`SAY_AGAIN_S`).
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.
@@ -445,8 +446,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   job, `held_back(…)` before it types, and `settle(skip=…)` in its step `_settle_inputs`, for the jobs that are over
   and the active ones. That step is part of `_tend_finished_inputs`; when the core ends that pass while it watches
   the finished jobs, the step still runs, for every job but the watched finished ones. While the jobs that
-  finished before the start are not all listed, it leaves out each job of `followed()` that is neither held nor
-  watched. Around a nudge it calls `last_look(…)` and `mark_no_sign(…)`; for a wake `not_woken(…)` and
+  finished before the start are not all listed, it leaves out each job of `followed()` that is not held, watched
+  or looked at by the listing. Around a nudge it calls `last_look(…)` and `mark_no_sign(…)`; for a wake `not_woken(…)` and
   `woken(…)`; `give_up(…)` for words that
   cannot be typed. `TalkJobs` asks it `unsure_of(…)`
   and `held_back(…)`. What is next in the inbox and whether it may be typed now stay on the runner (`_pending`,
@@ -542,7 +543,9 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   workers blocked. The Telegram service makes them one problem message, edited to
   "Resumed.". At `start()` the runner reads the core's open `runner:<m>…` scopes
   (`client.paused_scopes()`, from `/v1/health`), so a restart in an episode tells nothing new and a
-  stale scope is closed. These scopes pause nothing in the core (no lease reads them).
+  stale scope is closed. When that read fails, each pass tries again until it was read
+  (`Runner._read_once`, also for the session id lookups of a restart); a problem that is still there
+  is then told once more. These scopes pause nothing in the core (no lease reads them).
 - The runner heartbeats every 30 s even with no job held. The API stamps `api:machine:<m>` (and
   `api:runner:<id>`) in `kv` on every lease and heartbeat.
 - `runner.watch.RunnerWatch` (daemon service `roci.runner.watch`): every 60 s, a machine with a job
