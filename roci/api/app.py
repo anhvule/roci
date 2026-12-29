@@ -41,6 +41,7 @@ from ..engine.announce import announce_text
 from ..keypress import ALLOWED_KEYS
 from ..model import (GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, TAP_VIA, VIA, WORDS_MAX, Event,
                      GoalView, validate_inputs_set, validate_question, validate_result)
+from ..once import Once
 from ..packs import agent_disabled, agents_fully_off, agents_off, question_view
 from ..quota import QuotaTracker
 from ..router import QuotaRouter
@@ -242,7 +243,7 @@ class Api:
             machine_priority=self._machine_priority, load_caps=self._load_caps,
             worker_models=self._worker_models, job_view=self._jv)
         self._stopping = False
-        self._bad_times: set = set()     # jobs whose unreadable times are already logged
+        self._bad_times = Once()         # jobs whose unreadable times are already logged
         self._maybe_seed_usage()
 
     def _maybe_seed_usage(self) -> None:
@@ -757,9 +758,9 @@ class Api:
                     dt = ids.seconds_between(j["created"], j["updated"])
                     if dt > 0:
                         dur_s += dt
+                    self._bad_times.forget(j["id"])
                 except Exception as e:  # noqa: BLE001
-                    if j["id"] not in self._bad_times:      # the board asks again and again
-                        self._bad_times.add(j["id"])
+                    if self._bad_times.first(j["id"]):      # the board asks again and again
                         log.warning("%s: run time not counted: %s: %s", j["id"], type(e).__name__, e)
         if not rows:
             return {"duration_s": round(dur_s, 1), "turns": 0} if dur_s > 0 else None

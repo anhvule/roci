@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from .. import ids, sleep as sleep_rules
 from ..backends.base import BackendError, SessionRef
+from ..once import Once
 from . import recovery
 from .client import ClientError
 
@@ -43,10 +44,10 @@ class SessionSleeper:
         self._sleep_at: str | None = None   # when `tend_sleep` last ran
         self._slept_seq = 0                 # last `session.slept` handled (`tend_sleep`)
         self._slept_todo: dict = {}         # session id -> the `session.slept` event still to carry out
-        self._slept_logged: dict = {}       # session id -> the lines `_log_once` wrote about this sleep
+        self._slept_logged = Once()         # session id -> the lines `_log_once` wrote about this sleep
         self._ctx_checked: dict = {}        # session id -> (agent_session, turn, ts)
-        self._ctx_waits: dict = {}          # session id -> the agent session whose rotation waits (logged once)
-        self._refused: set = set()          # keys of the events whose refusal is logged
+        self._ctx_waits = Once()            # job -> the session and agent session whose rotation waits, as logged
+        self._refused = Once()              # job -> keys of the events whose refusal is logged
         self._start_fails: dict = {}        # key of a wake -> (its starts that failed, when the last one did)
 
     @property
@@ -91,16 +92,21 @@ class SessionSleeper:
 
     def _log_once(self, sid: str, msg: str) -> None:
         """For what would come back every pass: each distinct line once per sleep of the session."""
-        said = self._slept_logged.setdefault(sid, set())
-        if msg not in said:
-            said.add(msg)
+        if self._slept_logged.first(sid, msg):
             self.log(msg)
 
-    def _taken(self, ev: dict, key: str, what: str) -> bool:
-        """Whether the core took this event; a refusal that comes back on every try is logged once."""
+    def jobs(self) -> set:
+        """The jobs of the sleeps still to carry out."""
+        return {(e.get("body") or {}).get("job") or e.get("job") for e in self._slept_todo.values()}
+
+    def noted(self) -> tuple:
+        """What is kept by job, for `Runner._forget_gone`."""
+        return self._refused, self._ctx_waits
+
+    def _taken(self, ev: dict, jid: str, key: str, what: str) -> bool:
+        """Whether the core took this event of job `jid`; a refusal that comes back on every try is logged once."""
         why = (ev.get("body") or {}).get("_rejected")
-        if why and key not in self._refused:
-            self._refused.add(key)
+        if why and self._refused.first(jid, key):
             self.log(f"{what} refused by the core, tried again later: {why}")
         return not why
 
@@ -117,7 +123,7 @@ class SessionSleeper:
         if last is not None and ids.seconds_between(self.now, last) < self.SLEEP_EVERY_S:
             return
         self._sleep_at = self.now
-        self._slept_logged = {sid: said for sid, said in self._slept_logged.items() if sid in self._slept_todo}
+        self._slept_logged.keep(self._slept_todo)
         for e in self.client.events(type=sleep_rules.SLEPT, after=self._slept_seq, all_pages=True):
             self._slept_seq = max(self._slept_seq, int(e.get("seq") or 0))
             b = e.get("body") or {}
@@ -155,7 +161,7 @@ class SessionSleeper:
                     key = f"{sid}:woke:cancel:{e.get('seq')}"
                     woke = self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
                                      job=jid, key=key)
-                    if self._taken(woke, key, f"{jid}: cancelling the sleep of {name}"):
+                    if self._taken(woke, jid, key, f"{jid}: cancelling the sleep of {name}"):
                         self._slept_todo.pop(sid, None)
                     continue
                 if info.exists:
@@ -170,7 +176,7 @@ class SessionSleeper:
                          if (x.get("body") or {}).get("session") == sid])
                 key = f"{sid}:closed:sleep:{n}"
                 closed = self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid, key=key)
-                if not self._taken(closed, key, f"{jid}: closing {name} for its sleep"):
+                if not self._taken(closed, jid, key, f"{jid}: closing {name} for its sleep"):
                     continue
                 self._slept_todo.pop(sid, None)
                 self._watching_stop(jid)
@@ -230,7 +236,7 @@ class SessionSleeper:
             body.update(how="fresh", agent_session=None)
         key = f"{woke.get('key')}:resumed"
         what = f"{job['id']}: the terminal {s.get('terminal_name')} of a wake"
-        if not self._taken(self.emit("session.resumed", body, job=job["id"], key=key), key, what):
+        if not self._taken(self.emit("session.resumed", body, job=job["id"], key=key), job["id"], key, what):
             return False
         self.log(f"{what} was already started: kept")
         return True
@@ -281,7 +287,7 @@ class SessionSleeper:
             key = self._woke_key(s, item)
             ev = self.emit(sleep_rules.WOKE, body, job=jid, key=key)
             what = f"{jid}: waking {s.get('terminal_name')} for input {item['seq']}"
-            return key if self._taken(ev, key, what) else None
+            return key if self._taken(ev, jid, key, what) else None
 
         # an older runner stopped after it started this terminal with the words as its first message: keep it
         # and only reopen the session. The address of before the sleep: a terminal that was never closed.
@@ -329,10 +335,9 @@ class SessionSleeper:
 
     CONTEXT_CHECK_S = 60
 
-    def _rotation_waits(self, s, msg: str) -> None:
+    def _rotation_waits(self, jid: str, s, msg: str) -> None:
         """Logged for the first try of this agent's rotation only."""
-        if self._ctx_waits.get(s["id"]) != s.get("agent_session"):
-            self._ctx_waits[s["id"]] = s.get("agent_session")
+        if self._ctx_waits.changed(jid, (s["id"], s.get("agent_session"))):
             self.log(msg)
 
     def maybe_rotate_context(self, job, s, ref, info, backend, worker, pending) -> bool:
@@ -375,13 +380,13 @@ class SessionSleeper:
             return False
         if pending or job.get("state") == "running" or on not in cfg["while_waiting"]:
             if not self._preflight_ok(worker, s.get("agent_host") or worker.host):
-                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} waits: the runner is "
-                                        "paused or its agent cannot start now")
+                self._rotation_waits(jid, s, f"{jid}: context rotation of {s.get('terminal_name')} waits: the runner is "
+                                             "paused or its agent cannot start now")
                 return False
             ok = self._resume(recovery.Action(kind="new_terminal", reason="context_limit", fresh=True),
                               job, s, ref, info, backend, worker, count_resume=False, resume_reason="context_limit")
             if not ok:
-                self._rotation_waits(s, f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
+                self._rotation_waits(jid, s, f"{jid}: context rotation of {s.get('terminal_name')} did not complete")
                 return True
             self._ctx_checked.pop(sid, None)
             self.emit("job.progress", {
@@ -397,7 +402,7 @@ class SessionSleeper:
                           {"session": sid, "job": jid, "wake": "fresh", "after_min": cfg["after_min"],
                            "reason": "context_limit", "context_tokens": tokens},
                           job=jid, key=key)
-        if not self._taken(slept, key, f"{jid}: context sleep of {s.get('terminal_name')}"):
+        if not self._taken(slept, jid, key, f"{jid}: context sleep of {s.get('terminal_name')}"):
             return False
         self._ctx_checked.pop(sid, None)
         # from here on `tend_sleep` closes it too, should this not get to the end

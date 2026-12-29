@@ -44,7 +44,6 @@ def lookup(store, token: str | None) -> dict | None:
         return None
 
 
-
 def refusal(rec: dict, job: dict) -> str | None:
     """Why the job a token was minted for refuses its writes, or None. Every reason is permanent: an
     attempt only grows, and no event takes a job out of `cancelled` or `cleaned` to an active state."""

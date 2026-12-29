@@ -198,7 +198,7 @@ class JobLeaser:
         p = _Pass(out, runner, machine, workers, capacity, now, until, agents, talk, caps,
                   cap_key=getattr(reg, "cap_key", None) or (lambda n: n))
         self._count_held(p)
-        p.said = (caps or {}).get("workers") if isinstance(caps, dict) else {}
+        p.said = (caps or {}).get("workers")
         p.overrides = machine_worker_overrides(self.config, machine) if self.config is not None else {}
         p.routing_on = bool(routing_config(self.config).get("enabled"))
         ready_jobs = self.store.list_jobs(state="ready")
