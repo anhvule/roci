@@ -5,91 +5,13 @@ have arrived and is followed up like a failed one. An unmarked one (an older run
 
 import unittest
 
-from roci.runner.client import ClientError
 from roci.runner.talking import open_inputs, unsure_inputs
 
-from .test_done_unsure import UNCONFIRMED, UNSURE, DoneCase
-from .test_talk_runner import CLAUDE_ID, WORDS
-from .test_talk_unsure import SECOND
-
-SENT, TYPED = "session.input.sent", "session.input.typed"
+from ._util import SECOND, SENT, TYPED, UNCONFIRMED, UNSURE, WORDS
+from ._words import TypingCase
 
 
-class Stopped(BaseException):
-    """The runner's process ends here: nothing in the runner catches it."""
-
-
-class OutcomeCase(DoneCase):
-    def active_run(self):
-        self.g, j, _ = self.started()
-        self.at_rest(j, 1)
-        return j
-
-    def active_talk(self):
-        self.g = self.goal()
-        j = self.talk(self.g, resume={"agent": "claude", "id": CLAUDE_ID, "cwd": self.tmp}, text=None)
-        self.runner.start()
-        self.at_rest(j, 0)
-        return j
-
-    def stop_at(self, text, arrived=False):
-        """The runner stops while it types `text`: before the words reach the terminal, or after."""
-        send = self.backend.send
-
-        def die(ref, words, only_if=None):
-            if words != text:
-                return send(ref, words, only_if)
-            self.backend.send = send
-            if arrived:
-                send(ref, words, only_if)
-            else:
-                self.tried.append(words)
-            raise Stopped
-        self.backend.send = die
-
-    def stopped(self, seconds=2):
-        with self.assertRaises(Stopped):
-            self.tick(seconds)
-
-    def refuse(self, *types, answer_lost=False):
-        """The core does not answer when one of `types` is stored; with `answer_lost` it did store it.
-        Returns a function that ends this."""
-        append = self.client.append
-
-        def down(ev):
-            if ev["type"] in types:
-                if answer_lost:
-                    append(ev)
-                raise ClientError("no answer")
-            return append(ev)
-        self.client.append = down
-        return lambda: setattr(self.client, "append", append)
-
-    def core_down(self):
-        """No call to the core is answered until the returned function is called."""
-        self.assertNotIn("append", vars(self.client))
-        names = [n for n in dir(type(self.client)) if not n.startswith("_") and callable(getattr(self.client, n))]
-
-        def no(*a, **kw):
-            raise ClientError("no answer")
-        for n in names:
-            setattr(self.client, n, no)
-        return lambda: [delattr(self.client, n) for n in names]
-
-    def down_tick(self, seconds):
-        try:
-            self.tick(seconds)
-        except ClientError:         # `run_forever` logs it and goes on
-            pass
-
-    def notes(self, j):
-        return [e.key for e in self.store.events(job=j, type="job.progress")
-                if "may not have reached" in e.body["text"] and not e.rejected]
-
-    def wait(self):
-        for _ in range(3):
-            self.tick(61)
-
+class OutcomeCase(TypingCase):
     def once(self, *texts):
         for text in texts:
             self.assertEqual(self.tried.count(text), 1, "never typed again")
@@ -134,9 +56,7 @@ class DoneOutcome:
     def test_a_lost_reply_to_unsure_is_told_once_after_the_wait(self):
         for stored in (True, False):
             for down in (0, 40):
-                with self.subTest(stored=stored, down=down):
-                    if not stored or down:
-                        self.setUp()
+                with self.case(stored=stored, down=down):
                     j = self.lost_unsure(stored=stored, down=down)
                     self.assertEqual(self.told(), [])
                     self.tick(2)
@@ -150,9 +70,7 @@ class DoneOutcome:
 
     def test_a_lost_reply_to_unsure_for_words_that_arrived(self):
         for turn in (1, 2):
-            with self.subTest(turn=turn):
-                if turn > 1:
-                    self.setUp()
+            with self.case(turn=turn):
                 j = self.lost_unsure("late")
                 self.tick(2)                        # at work on them
                 self.at_rest(j, turn, "done")
@@ -173,9 +91,7 @@ class DoneOutcome:
 
     def test_a_lost_reply_to_unsure_and_to_what_follows(self):
         for stored in (True, False):
-            with self.subTest(stored=stored):
-                if not stored:
-                    self.setUp()
+            with self.case(stored=stored):
                 j = self.lost_unsure()
                 self.tick(2)
                 back = self.refuse(UNCONFIRMED, answer_lost=stored)
@@ -270,9 +186,7 @@ class DoneOutcome:
 
     def test_a_core_that_is_down_for_minutes(self):
         for how, told in (("lost", [WORDS]), ("late", [])):
-            with self.subTest(how=how):
-                if how == "late":
-                    self.setUp()
+            with self.case(how=how):
                 j = self.done((WORDS, how))
                 self.queue(j)
                 send, back = self.backend.send, []
@@ -358,9 +272,7 @@ class DoneOutcome:
 
     def test_a_success_the_core_does_not_take_is_stored_later_and_tells_nothing(self):
         for restarted in (False, True):
-            with self.subTest(restarted=restarted):
-                if restarted:
-                    self.setUp()
+            with self.case(restarted=restarted):
                 j = self.done()
                 self.queue(j)
                 back = self.refuse(TYPED)
@@ -434,15 +346,13 @@ class DoneOutcome:
 
 
 class DoneRunOutcomeTest(DoneOutcome, OutcomeCase):
-    make = DoneCase.done_run
+    make = OutcomeCase.done_run
 
 
 class EndedOutcomeTest(OutcomeCase):
     def test_a_job_that_is_cancelled_during_the_typing_and_a_lost_reply_to_unsure(self):
         for make in (self.active_talk, self.active_run):
-            with self.subTest(make=make.__name__):
-                if make != self.active_talk:
-                    self.setUp()
+            with self.case(make=make.__name__):
                 self.fails = {WORDS: "lost"}
                 j = make()
                 send = self.backend.send
@@ -464,7 +374,7 @@ class EndedOutcomeTest(OutcomeCase):
 
 
 class DoneTalkOutcomeTest(DoneOutcome, OutcomeCase):
-    make = DoneCase.done_talk
+    make = OutcomeCase.done_talk
 
 
 class ActiveTalkOutcomeTest(OutcomeCase):
@@ -749,9 +659,6 @@ class OpenInputsTest(unittest.TestCase):
         self.assertEqual(open_inputs([self.ev(SENT, input_seq=1, turn=3)], "J-1"), set())
         self.assertEqual(open_inputs([self.ev(SENT, input_seq=1, tracked=True, _rejected="x")], "J-1"), set())
         self.assertEqual(unsure_inputs([sent, self.ev(TYPED, input_seq=1)], "J-1"), ([], 1, None))
-
-
-del DoneCase
 
 
 if __name__ == "__main__":

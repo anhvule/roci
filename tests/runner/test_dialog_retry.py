@@ -12,16 +12,15 @@ from roci.runner.closing import KEEP, TRIES, Closing
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds
 
-from .test_dialog_lines import KINDS, QUEUED, LineCase
-from .test_dialogs import KEY, OPTS, question_card
-from .test_typing_outcome import Stopped
+from ._util import KEY, OPTS, QUEUED, Stopped, question_card
+from ._words import KINDS, ClosingCase
 
 ALL = ("question", *KINDS)
 SCREEN = "Which one?\n> 1. v1\n  2. v2"
 OTHER = "Delete the branch?\n> 1. yes\n  2. no"
 
 
-class RetryCase(LineCase):
+class RetryCase(ClosingCase):
     def setUp(self):
         super().setUp()
         self.pressed = []           # what each try to press esc came to
@@ -134,8 +133,7 @@ class CutShortTest(RetryCase):
     def test_the_dialog_is_closed_once_the_runner_can(self):
         for kind in ALL:
             for how in ("stop", "lost reply", "fails"):
-                with self.subTest(kind=kind, how=how):
-                    self.setUp()
+                with self.case(kind=kind, how=how):
                     j = self.open(kind)
                     self.first(how)
                     self.assertEqual((self.esc(), self.t(j).status, len(self.markers(j))), (0, "blocked", 1))
@@ -143,8 +141,7 @@ class CutShortTest(RetryCase):
 
     def test_an_active_job_with_a_result_card(self):
         for how in ("stop", "lost reply", "fails"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j = self.second("result", closing=False)
                 self.show(j, SCREEN)
                 self.first(how)
@@ -172,8 +169,7 @@ class CutShortTest(RetryCase):
 
     def test_the_marker_was_not_stored(self):
         for kind in ALL:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.open(kind)
                 back = self.refuse(QUEUED, "job.progress")
                 self.down_tick(5)
@@ -201,8 +197,7 @@ class CutShortTest(RetryCase):
             return read
         for error in (BackendError("no answer", "timeout"), UnicodeDecodeError("utf-8", b"x", 0, 1, "bad"), None):
             for step, tries in (("ok", 1), ("fails", 1)):
-                with self.subTest(error=error, step=step):
-                    self.setUp()
+                with self.case(error=error, step=step):
                     j = self.open("result")
                     self.backend.read = no(error)
                     self.steps = [step]
@@ -214,12 +209,12 @@ class CutShortTest(RetryCase):
         for kind in ALL:
             seen = []
             for how in ("ok", "stop", "lost reply", "fails"):
-                self.setUp()
-                j = self.open(kind)
-                self.first(how)
-                self.passes()
-                [m] = self.markers(j)
-                seen.append((m.type, m.body, sorted({e.type for e in self.store.events()})))
+                with self.case(kind=kind, how=how):
+                    j = self.open(kind)
+                    self.first(how)
+                    self.passes()
+                    [m] = self.markers(j)
+                    seen.append((m.type, m.body, sorted({e.type for e in self.store.events()})))
             with self.subTest(kind=kind):
                 self.assertEqual(seen, seen[:1] * 4)
 
@@ -229,8 +224,7 @@ class EndsTest(RetryCase):
 
     def test_a_press_that_always_fails_ends(self):
         for kind in ALL:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.open(kind)
                 self.steps = ["fails"] * 50
                 self.first("fails")
@@ -350,7 +344,6 @@ class ArrivedTest(RetryCase):
 
     def arrived(self, kind, how, turn, screen):
         """The press arrives, and before the runner looks again the agent is blocked on something else."""
-        self.setUp()
         j = self.open(kind)
         self.steps = [how]
         if how == "arrived":
@@ -369,8 +362,7 @@ class ArrivedTest(RetryCase):
     def test_the_agent_is_at_rest(self):
         for kind in ALL:
             for how in self.HOW:
-                with self.subTest(kind=kind, how=how):
-                    self.setUp()
+                with self.case(kind=kind, how=how):
                     j = self.open(kind)
                     self.first(how)
                     self.closed_once(j, kind)
@@ -379,19 +371,19 @@ class ArrivedTest(RetryCase):
         for kind in ALL:
             for how in self.HOW:
                 for screen in (SCREEN, OTHER):
-                    with self.subTest(kind=kind, how=how, screen=screen):
+                    with self.case(kind=kind, how=how, screen=screen):
                         self.arrived(kind, how, 1, screen)
 
     def test_another_dialog_in_the_same_turn(self):
         for kind in ALL:
             for how in self.HOW:
-                with self.subTest(kind=kind, how=how):
+                with self.case(kind=kind, how=how):
                     self.arrived(kind, how, 0, OTHER)
 
     def test_at_rest_with_a_status_that_is_late(self):
         """The screen shows no dialog any more, but the status still says blocked."""
         for how in self.HOW:
-            with self.subTest(how=how):
+            with self.case(how=how):
                 self.arrived("choice", how, 0, "> ")
 
     def test_a_prompt_after_the_runner_saw_the_agent_at_rest(self):
@@ -419,8 +411,7 @@ class ArrivedTest(RetryCase):
 class AsTodayTest(RetryCase):
     def test_he_closes_the_dialog_himself(self):
         for how in ("stop", "lost reply", "fails"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j = self.open("choice")
                 self.first(how)
                 self.at_rest(j, 1)
@@ -434,8 +425,7 @@ class AsTodayTest(RetryCase):
     def test_the_job_is_started_again(self):
         """The marker is for the job: a dialog of the same card file in the new session is left alone."""
         for how in ("stop", "lost reply", "fails"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j = self.second("result", closing=False)
                 self.show(j, SCREEN)
                 self.first(how)
@@ -463,8 +453,7 @@ class AsTodayTest(RetryCase):
 
     def test_a_job_that_is_over(self):
         for how, type_ in (("cancelled", "job.cancelled"), ("lost", "job.lost")):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j = self.second("result", closing=False)
                 self.first("fails")
                 self.record(type_, {"reason": "stop"}, job=j)
@@ -482,8 +471,7 @@ class VersionsTest(RetryCase):
     def test_a_marker_of_a_runner_before_the_update(self):
         """Whether its press arrived cannot be told: the dialog stays for him to close, as before."""
         for kind in ALL:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.open(kind)
                 self.steps = ["stop"]
                 self.stopped(5)
@@ -499,8 +487,7 @@ class VersionsTest(RetryCase):
 
     def test_a_file_that_cannot_be_used(self):
         for text in ("", "{", "[]", '{"x": 1}', "null"):
-            with self.subTest(text=text):
-                self.setUp()
+            with self.case(text=text):
                 with open(os.path.join(self.tmp, "dialogs.json"), "w", encoding="utf-8") as f:
                     f.write(text)
                 j = self.open("choice")
@@ -509,8 +496,7 @@ class VersionsTest(RetryCase):
 
     def test_an_entry_that_cannot_be_used(self):
         for row in (None, 1, {}, {"tries": "x"}, {"tries": 1}):
-            with self.subTest(row=row):
-                self.setUp()
+            with self.case(row=row):
                 j = self.open("choice")
                 self.steps = ["stop"]
                 self.stopped(5)
@@ -524,8 +510,7 @@ class VersionsTest(RetryCase):
     def test_an_entry_with_a_value_that_cannot_be_used(self):
         """All else in it matches the open dialog."""
         for bad in ({"at": 5}, {"at": "garbage"}, {"at": {}}, {"at": True}, {"tries": -1000}, {"tries": True}):
-            with self.subTest(bad=bad):
-                self.setUp()
+            with self.case(bad=bad):
                 self.open("choice")
                 self.steps = ["stop"]
                 self.stopped(5)

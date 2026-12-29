@@ -135,10 +135,8 @@ class NoRestStatusTest(DoneCase):
         self.assertEqual(self.told(), [])
 
     def test_a_result_the_agent_did_not_give_is_no_report(self):
-        for n, kw in enumerate(({"actor": "owner"}, {"source": self.runner.observe_source})):
-            with self.subTest(**kw):
-                if n:
-                    self.setUp()
+        for kw in ({"actor": "owner"}, {"source": self.runner.observe_source}):
+            with self.case(**kw):
                 self.result(**kw)
                 self.words(FIRST)
                 self.go(70)
@@ -172,10 +170,8 @@ class NoRestStatusTest(DoneCase):
         return lambda: setattr(self.client, "append", append)
 
     def test_he_is_told_once_when_the_core_does_not_answer(self):
-        for n, (type_, stored) in enumerate([(t, s) for t in (WITHDRAWN, UNCONFIRMED) for s in (False, True)]):
-            with self.subTest(type=type_, stored=stored):
-                if n:
-                    self.setUp()
+        for type_, stored in [(t, s) for t in (WITHDRAWN, UNCONFIRMED) for s in (False, True)]:
+            with self.case(type=type_, stored=stored):
                 self.result()
                 self.words(FIRST, SECOND)
                 self.go(10)
