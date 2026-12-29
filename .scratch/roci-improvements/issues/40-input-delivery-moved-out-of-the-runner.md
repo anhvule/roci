@@ -18,7 +18,7 @@ Left for later, not in this ticket: the full narrowing of the `Runner` seams and
 
 **Blocked by:** 38, 39, live-testing 06
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Events, database tables, log lines and backend calls are byte-identical on main and on the branch over the scenario set of ticket 10, with scenarios added for each of tickets 12 to 19 and 22, and random faults
 - [ ] The comparison catches each of at least 30 deliberate breaks of the branch
