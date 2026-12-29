@@ -7,7 +7,9 @@ delivered there. The goal's workflow step never moves."""
 
 import unittest
 
+from roci import ids
 from roci.model import Event
+from roci.runner.runner import KEPT_SHELL_S
 
 from ._world import World
 
@@ -94,6 +96,12 @@ class TalkGoalE2E(unittest.TestCase):
         w.backend.kill_agent(t.name)
         rc, out, err = w.cli({}, "msg", goal, "status?")
         self.assertEqual(rc, 0, err)
+        kept = w.store.list_sessions(job=keep["id"])[-1]["id"]
+        w.until(lambda: kept in w.runner._kept_seen, "the first reading of the kept shell")
+        self.assertIsNotNone(w.terminal(keep["id"]), "one reading does not close it")
+        # the second reading comes KEPT_SHELL_S later on the runner's clock: as long as `until` waits
+        clock = w.runner.clock
+        w.runner.clock = lambda: ids.add_seconds(clock(), KEPT_SHELL_S)
         w.until(lambda: any(s.get("closed") for s in w.store.list_sessions(job=keep["id"])),
                 "the kept shell closed")
         self.assertIsNone(w.terminal(keep["id"]), "the kept shell is stopped")
