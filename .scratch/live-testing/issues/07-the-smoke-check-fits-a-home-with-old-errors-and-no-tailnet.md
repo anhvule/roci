@@ -14,7 +14,7 @@ Rules:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Tests first, failing on main
 - [ ] No existing test is changed, or each change is listed with its reason
