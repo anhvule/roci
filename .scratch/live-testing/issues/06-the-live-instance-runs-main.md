@@ -17,10 +17,28 @@ The way back: stop, move `core/` away and `core.prev/` back, start. A database w
 
 **Blocked by:** 05, roci-improvements 29 to 37
 
-**Status:** ready-for-human
+**Status:** resolved
 
-- [ ] The smoke check passes after the restart, and the owner got its message
-- [ ] The paused packs are the same as before
-- [ ] The way back was tried on a copy of the database
-- [ ] The home has its `CLAUDE.md`
+- [x] The smoke check passes after the restart, and the owner got its message
+- [x] The paused packs are the same as before
+- [x] The way back was tried on a copy of the database
+- [x] The home has its `CLAUDE.md`
 - [ ] `core.prev/` is removed a week later, on the owner's word
+
+## Answer
+
+Done on 2026-12-29 with the owner's go for the swap and for the one restart.
+
+- **Pack suites:** the home's three packs pass on the old core, on `main` and on the new clone (9 of 9 tests). No hook there reads `keys` from `session.input.queued`.
+- **The swap** was done seconds before the restart, not earlier as step 3 says. The running core loads some modules only when first needed, so new files under an old process could have been mixed in. The clone waited beside the old core until the go.
+- **The restart:** `roci restart` found it safe and restarted core and runner together; both logs are free of tracebacks since. The paused pack is the same as before, and its jobs did not start.
+- **The way back:** on a copy of the database (5,671 events) the old and the new core fold to the same goals, jobs, sessions, questions, inbox, effects and timers. After the new core wrote events with its new `commit` field, the old core still folded the copy the same.
+- **The smoke check** first failed on two things the update did not cause: error keys of goals dropped long ago, and a `tailnet route` check on a machine with no tailscale. Ticket 07 changed the check for both. With `--paused` for the paused pack and `--doctor-may-fail "tailnet route"` it passes, and `--tell` sent one message.
+- **The home's `CLAUDE.md`** is written.
+
+Left open:
+
+- The owner has not yet said that the Telegram message arrived.
+- The smoke check with ticket 07's option is run from a checkout of `main` until the home's next restart: the home's `core/` stays on the commit the instance runs, because the check fails, rightly, when the two differ.
+- A canary home that pulls while it runs has the mixed-modules risk named above until it restarts. Pull just before a restart.
+- `core.prev/` is to be removed a week later, on the owner's word.
