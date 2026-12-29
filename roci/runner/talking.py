@@ -19,7 +19,9 @@ TALK_DELIVERED = "talk turn delivered"
 TALK_SILENT_S = 600             # a talk agent that reports no status this long is lost
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
-_NOTED = re.compile(r"inbox:(\d+):(unsure|again)")    # keys `Runner._type_input` gives a failed send
+# keys of input whose typing failed: `unsure` is the note that it may have arrived (`Runner._note_unsure`), `again`
+# queues what certainly was not typed once more (`Runner._type_input`, `Runner._queue_untyped`)
+_NOTED = re.compile(r"inbox:(\d+):(unsure|again)")
 QUEUED = "session.input.queued"
 SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too;
 #                                             `nudged`: into an active run job, true while a nudge is unanswered

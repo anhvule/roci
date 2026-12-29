@@ -26,6 +26,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/ids.py         G/J/Q/S/E/T ids from `counters`; time helpers (utc_now)
   roci/instance.py    which instance this process is; the terminal, label and space names that follow from it
   roci/model.py       Event, the Command classes, GoalView, Workflow, Step, AgentDef, WorkerDef, Pack, shape checks
+  roci/once.py        what was already logged, by key, for a line that would come back on every pass
   roci/packs.py       load_pack / load_packs -> Registry; LoadError names file and field
   roci/quota.py       quota state per account and agent, the usage ledger, cost estimates, low-quota alerts
   roci/router.py      picks the machine and agent for a job from capabilities, quota and policy
@@ -84,7 +85,10 @@ package and fails on one that does not.
 
 - In the core process: `log.exception("what failed")`, or a warning with `type(e).__name__` and `e`.
   In the runner: `self.log(f"what failed: {type(e).__name__}: {e}")`.
-- An error that would come back on every poll or tick is logged once per distinct text (`_log_once`).
+- An error that would come back on every poll or tick is logged once per distinct text. Keep what was
+  said in a `Once` (`roci/once.py`), by what it is about, and forget the key when the error ends or
+  its job is gone, so nothing grows for the life of the process. In the runner: `Runner._log_once(key,
+  line)`, or a `Once` by job that is listed in `Runner._forget_gone`.
 - A pack's `route` hook may raise while it cannot decide for a goal yet, so that is a debug line:
   start the core with `-v` to see it.
 - The CLI has no log. It says on stderr what it carries on without; stdout and the exit code stay.
@@ -176,6 +180,10 @@ What the fold does beyond the § 4 table:
   kept in kv `core:untold:<unsure|keys>:<seq>`; `Core.tell_again` tries it on each later step until it
   works, and its `…:told` key keeps it from being told twice. When it cannot be kept either (a locked
   database), the step raises before the cursor moves, and the next step reads the batch again.
+  The passes beside the rounds (`Core.PASSES`: `mark_answers`, key presses, closed dialogs, `rehome`,
+  `undelivered`, `keep`) run in `Core._guarded(name, fn)`. One that raises costs only itself: the
+  traceback is logged once while it goes on failing, and one line when it works again. Its error is in
+  kv `core:error:<name>` until then; `unsure` and `keys` also stay while a notice is untold.
 - `goal_created_event(registry, kind, title, inputs=…, links=…, parent=…, source=…,
   actor=…)` — how the API, CLI and agents start a goal (workflow, start step, space).
 

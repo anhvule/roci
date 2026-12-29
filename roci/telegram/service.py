@@ -50,6 +50,7 @@ from ..cli.text import format_goals, format_now
 from ..engine.announce import announce_of, announce_text
 from ..keypress import ALLOWED_KEYS
 from ..model import JOB_ACTIVE, Event
+from ..once import Once
 from ..packs import question_view
 from ..runtime.effects import self_fix_status
 from ..runtime.schedule import local_tz, to_local
@@ -162,7 +163,9 @@ class TelegramService:
         self._stop = threading.Event()
         self._threads: list = []
         self._backoff_until: str | None = None
-        self._failed: set = set()
+        self._once = Once()                     # what `_log_once` logged, by what was read
+        self._skipped = Once()                  # steps of the sync that were skipped, as logged (`_guarded`)
+        self._tried: set = set()                # the steps of this sync
         self._update_fails: dict = {}
         if self.store.kv_get(KV_CURSOR) is None:
             self.store.kv_set(KV_CURSOR, str(self.store.last_seq()))
@@ -222,6 +225,7 @@ class TelegramService:
         except Exception as e:
             self._log_once("pack commands not read", e)
             return []
+        self._once.forget("pack commands not read")
         for r in rows:
             c = str(r.get("command") or "").strip().lstrip("/").lower()
             if c and c not in COMMANDS:
@@ -1266,21 +1270,23 @@ class TelegramService:
         return bool(q and q.get("asked_of") == "you" and q.get("state") == "answered")
 
     def _log_once(self, what: str, e: Exception) -> None:
-        """For an error that would come back every sync: each distinct line is logged once."""
+        """For an error that would come back every sync: each distinct line is logged once, until it works."""
         line = f"{what}: {type(e).__name__}: {e}"
-        if line not in self._failed:
-            self._failed.add(line)
+        if self._once.first(what, line):
             self.log.exception("telegram: %s", self.scrub(line))
 
     def _workflow(self, name=None, kind=None):
         if self.registry is None:
             return None
+        what = f"workflow {name or kind} not looked up"
         try:
-            return (self.registry.workflow(name) if name else None) or \
+            wf = (self.registry.workflow(name) if name else None) or \
                 (self.registry.workflow_for_kind(kind) if kind else None)
         except Exception as e:
-            self._log_once(f"workflow {name or kind} not looked up", e)
+            self._log_once(what, e)
             return None
+        self._once.forget(what)
+        return wf
 
     def _announced(self, kind, workflow=None) -> bool:
         """A workflow with `announce = false` (the core pack's `notify`), or an intake row with
@@ -1294,6 +1300,7 @@ class TelegramService:
         except Exception as e:
             self._log_once("intake rows not read", e)
             return True
+        self._once.forget("intake rows not read")
         return not any(r.get("kind") == kind and r.get("announce") is False for r in rows)
 
     def _announce_text(self, goal: dict) -> str | None:
@@ -1332,6 +1339,7 @@ class TelegramService:
         if self._backoff_until and now < self._backoff_until:
             return
         self._backoff_until = None
+        self._tried = set()
         try:
             if not self.console:
                 self._retire_console_rows()
@@ -1348,6 +1356,7 @@ class TelegramService:
                 self._guarded(f"question {q['id']}", self.ensure, q["id"], "question", self._view("question", q["id"]))
             for e in s.list_effects(state="waiting_tap"):
                 self._guarded(f"approval {e['id']}", self.ensure, e["id"], "approval", self._view("approval", e["id"]))
+            self._skipped.keep(self._tried)     # the others are over: their event is behind the cursor, say
         except TelegramError as e:
             wait = e.retry_after or (ACCOUNT_WAIT_S if getattr(e, "account", False) else 30)
             self._backoff_until = ids.add_seconds(now, wait)
@@ -1369,17 +1378,16 @@ class TelegramService:
         """Run one step of the sync. A TelegramError that means "wait" goes up (the pass backs off);
         any other error, a message-specific Telegram one included, is logged once per item and
         skipped, so one bad row cannot stall the rest."""
+        self._tried.add(what)
         try:
             fn(*args)
         except TelegramError as e:
             if _waits(e):
                 raise
-            if what not in self._failed:
-                self._failed.add(what)
+            if self._skipped.first(what):
                 self.log.warning("telegram sync skipped %s: %s", what, self.scrub(str(e)))
         except Exception:
-            if what not in self._failed:
-                self._failed.add(what)
+            if self._skipped.first(what):
                 self.log.exception("telegram sync skipped %s", what)
 
     def _view(self, kind: str, ref: str):

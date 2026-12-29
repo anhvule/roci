@@ -509,8 +509,6 @@ def format_answer(q: dict, owner: str = "Owner", actor: str = "owner") -> str:
     return f"Answer ({by}, source {q.get('source') or 'none'}): {answer if answer is not None else option}"
 
 
-# --- rehome ----------------------------------------------------------------------------------
-
 # --- the line Roci queues when it closes a dialog ----------------------------------------------
 
 DIALOG_LINE_FROM = "roci"       # `from` of that line (`Runner._dialog_close`)
@@ -542,6 +540,8 @@ def session_before(started, seq: int) -> str | None:
     before = [(n, sid) for n, sid in started if isinstance(n, int) and n < seq and sid]
     return max(before)[1] if before else None
 
+
+# --- rehome ----------------------------------------------------------------------------------
 
 def rehome_items(goal: dict, jobs: list, sessions: list, inbox: list, owner_actors, *,
                  cutover: int = 0, hopped=(), goal_messages=()) -> list:
