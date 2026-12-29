@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import signal
 import sys
 import threading
 
@@ -114,6 +113,7 @@ def _start(runner, stop, log, *, once: bool = False) -> bool:
 def main(argv=None) -> int:
     from ..config import ConfigError, load_config
     from ..packs import LoadError
+    from ..signals import on_stop_signal
 
     ap = argparse.ArgumentParser(prog="roci runner", description="Lease jobs and run their sessions.")
     from ..config import default_config_path
@@ -146,16 +146,17 @@ def main(argv=None) -> int:
         print(f"roci runner: {e}", file=sys.stderr)
         return 2
     stop = threading.Event()
-    signal.signal(signal.SIGTERM, lambda *_: (stop.set(), runner.wake.set()))
-    signal.signal(signal.SIGINT, lambda *_: (stop.set(), runner.wake.set()))
-    if not _start(runner, stop, log, once=args.once):
-        return 0 if stop.is_set() else 1
-    if args.once:
-        return 0
-    log(f"runner {runner.runner_id} on {cfg.machine} running")
-    runner.run_forever(stop)
-    log("runner stopped")
-    return 0
+
+    def stop_on_signal(_signum):
+        stop.set()
+        runner.wake.set()
+    with on_stop_signal(stop_on_signal):
+        started = _start(runner, stop, log, once=args.once)
+        if started and not args.once:
+            log(f"runner {runner.runner_id} on {cfg.machine} running")
+            runner.run_forever(stop)
+            log("runner stopped")
+    return 0 if started or stop.is_set() else 1
 
 
 def __getattr__(name):

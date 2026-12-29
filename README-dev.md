@@ -31,6 +31,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/router.py      picks the machine and agent for a job from capabilities, quota and policy
   roci/scrub.py       the one secret scrubber (pure)
   roci/secrets.py     secret(name, env_var=None): Keychain, then env; never logged
+  roci/signals.py     stopping on SIGTERM and SIGINT, for the core and the runner
   roci/sleep.py       when an idle session may sleep (pure)
   roci/talk.py        the plan for where the owner's words to a goal go (pure)
   roci/keypress.py    a key press of the owner for a job's terminal: direct, or queued for its runner
