@@ -8,43 +8,11 @@ from unittest import mock
 from roci.backends.base import BackendError
 from roci.store import fold
 
-from .test_sleep_runner import WORDS
-from .test_sleep_wake_order import CLOSED, RESUMED, OrderCase
-from .test_typing_outcome import Stopped
+from ._sleep import CLOSED, RESUMED, RotationCase
+from ._util import WORDS, Stopped
 
 
-class UnstoredCase(OrderCase):
-    def setUp(self):
-        super().setUp()
-        self.registry.worker("napper").raw["sleep"]["max_context_tokens"] = 100
-        self.old, self.reads = None, []
-        self.runner.context_reader = self.read
-
-    def read(self, host, agent_session, cwd):
-        """Only the agent from before (`old`) is over the cap."""
-        self.reads.append(agent_session)
-        return 500 if agent_session == self.old else 1
-
-    def restart(self):
-        with mock.patch("roci.runner.runner.read_context_tokens", self.read):     # also for its first pass
-            super().restart()
-
-    def waiting(self):
-        """A job that waits quietly, its session at rest."""
-        self.g, self.j, s = self.started(worker="napper")
-        self.sid, self.name = s["id"], s["terminal_name"]
-        self.backend.set_status(self.name, "done", turn=2)
-        self.record("job.waiting", {"on": "parent"}, job=self.j)
-        self.arrived.clear()
-        self.count_from_here()
-        self.queued = []
-        return s
-
-    def over(self):
-        """`waiting`, over the context cap, with words to type: the next pass rotates."""
-        self.old = self.waiting()["agent_session"]
-        self.queued = [self.queue(self.j, WORDS).seq]
-
+class UnstoredCase(RotationCase):
     def timeout_but_started(self):
         start = self.backend.start
 
@@ -64,22 +32,6 @@ class UnstoredCase(OrderCase):
             raise Stopped
         self.backend.start = die
 
-    def terminals(self):
-        return [t for t in self.backend.terminals.values() if t.labels.get("roci.job") == self.j]
-
-    def rotated(self, starts=1, stops=None, stored=True):
-        """The words were typed once into the one terminal that runs, and no pass does it again."""
-        self.quick(30)
-        self.assertEqual(self.did(), (starts, starts if stops is None else stops), self.logs[-5:])
-        self.assertEqual((self.arrived.count(WORDS), self.store.inbox(self.j)), (1, []), self.logs[-5:])
-        [t] = self.terminals()
-        self.assertEqual(t.name, self.name)
-        self.assertIsNone(self.row()["closed"])
-        if stored:
-            self.assertEqual(self.row()["terminal_address"], t.address)
-            self.assertNotEqual(self.row()["agent_session"], self.old)
-            self.assertIn(self.row()["agent_session"], t.argv)
-
 
 class RotationTest(UnstoredCase):
     def test_a_rotation_that_is_stored(self):
@@ -89,26 +41,28 @@ class RotationTest(UnstoredCase):
         self.assertEqual((ev.body["how"], ev.body["reason"]), ("fresh", "context_limit"))
 
     def test_no_answer_once_or_a_lost_one(self):
-        for how, times in self.each(("down", 1), ("lost", 1), ("down", 5)):
-            self.over()
-            self.fault(RESUMED, how, times)
-            self.rotated()
-            [ev] = self.store.events(type=RESUMED)
-            self.assertEqual((ev.body["how"], ev.body["reason"]), ("fresh", "context_limit"))
+        for how, times in (("down", 1), ("lost", 1), ("down", 5)):
+            with self.case(how=how, times=times):
+                self.over()
+                self.fault(RESUMED, how, times)
+                self.rotated()
+                [ev] = self.store.events(type=RESUMED)
+                self.assertEqual((ev.body["how"], ev.body["reason"]), ("fresh", "context_limit"))
 
     def test_the_core_never_answers_or_refuses(self):
-        for how, restart in self.each(("down", False), ("down", True), ("refused", False), ("refused", True)):
-            self.over()
-            over = self.fault(RESUMED, how)
-            self.quick(4)
-            if restart:
-                self.restart()
-            self.rotated(stored=False)
-            self.assertEqual(self.store.events(type=RESUMED), [])
-            over()
-            self.quick()
-            self.assertEqual(self.row()["terminal_address"], self.terminals()[0].address)
-            self.assertEqual(self.did(), (1, 1))
+        for how, restart in (("down", False), ("down", True), ("refused", False), ("refused", True)):
+            with self.case(how=how, restart=restart):
+                self.over()
+                over = self.fault(RESUMED, how)
+                self.quick(4)
+                if restart:
+                    self.restart()
+                self.rotated(stored=False)
+                self.assertEqual(self.store.events(type=RESUMED), [])
+                over()
+                self.quick()
+                self.assertEqual(self.row()["terminal_address"], self.terminals()[0].address)
+                self.assertEqual(self.did(), (1, 1))
 
     def test_a_refusal_is_logged_once(self):
         self.over()
@@ -177,26 +131,28 @@ class RotationTest(UnstoredCase):
         self.assertEqual(self.runner.mem[(self.j, 1)].start_since, since)
 
     def test_a_start_that_timed_out_but_started(self):
-        for restart in self.each(False, True):
-            self.over()
-            self.timeout_but_started()
-            self.quick(1)
-            if restart:
-                self.restart()
-            self.rotated()
-            self.assertEqual(self.store.list_questions(goal=self.g), [])
+        for restart in (False, True):
+            with self.case(restart=restart):
+                self.over()
+                self.timeout_but_started()
+                self.quick(1)
+                if restart:
+                    self.restart()
+                self.rotated()
+                self.assertEqual(self.store.list_questions(goal=self.g), [])
 
     def test_the_runner_stops_before_it_stores_the_new_terminal(self):
-        for at in self.each("start", "store"):
-            self.over()
-            if at == "start":
-                self.stop_at_start(started=True)
-            else:
-                self.stop_when(RESUMED)
-            with self.assertRaises(Stopped):
-                self.quick()
-            self.restart()
-            self.rotated()
+        for at in ("start", "store"):
+            with self.case(at=at):
+                self.over()
+                if at == "start":
+                    self.stop_at_start(started=True)
+                else:
+                    self.stop_when(RESUMED)
+                with self.assertRaises(Stopped):
+                    self.quick()
+                self.restart()
+                self.rotated()
 
     def test_the_runner_stops_after_it_stored_the_new_terminal(self):
         self.over()
@@ -260,30 +216,32 @@ class CrashRecoveryTest(UnstoredCase):
         return over
 
     def test_the_terminal_is_kept_and_stored(self):
-        for how, times in self.each(("down", 1), ("lost", 1), ("down", 5)):
-            self.lost(how, times)
-            self.quick(20)
-            self.assertEqual(self.did(), (1, 0))
-            self.assertEqual(self.row()["terminal_address"], self.terminals()[0].address)
-            [ev] = self.store.events(type=RESUMED)
-            self.assertEqual(ev.body["how"], "new_terminal")
+        for how, times in (("down", 1), ("lost", 1), ("down", 5)):
+            with self.case(how=how, times=times):
+                self.lost(how, times)
+                self.quick(20)
+                self.assertEqual(self.did(), (1, 0))
+                self.assertEqual(self.row()["terminal_address"], self.terminals()[0].address)
+                [ev] = self.store.events(type=RESUMED)
+                self.assertEqual(ev.body["how"], "new_terminal")
 
     def test_a_sleep_stops_the_terminal_of_a_row_that_is_not_stored(self):
-        for kind, how in self.each(("idle", "down"), ("idle", "refused"), ("context", "down"),
-                                   ("context", "refused")):
-            self.lost(how, 10_000)
-            self.quick(1)
-            agent = self.row()["agent_session"]     # resumed by id: the same agent
-            self.backend.set_status(self.name, "done", turn=3)
-            if kind == "context":
-                self.old = agent
-            else:
-                self.slept(self.j, self.row())
-            self.quick(20)
-            self.assertIsNotNone(self.row()["closed"], self.logs[-5:])
-            self.assertEqual(self.terminals(), [], "no terminal runs on for a closed session")
-            self.assertEqual(self.did()[0], 1)
-            self.assertEqual(len(self.store.events(type=CLOSED)), 1)
+        for kind, how in (("idle", "down"), ("idle", "refused"), ("context", "down"),
+                          ("context", "refused")):
+            with self.case(kind=kind, how=how):
+                self.lost(how, 10_000)
+                self.quick(1)
+                agent = self.row()["agent_session"]     # resumed by id: the same agent
+                self.backend.set_status(self.name, "done", turn=3)
+                if kind == "context":
+                    self.old = agent
+                else:
+                    self.slept(self.j, self.row())
+                self.quick(20)
+                self.assertIsNotNone(self.row()["closed"], self.logs[-5:])
+                self.assertEqual(self.terminals(), [], "no terminal runs on for a closed session")
+                self.assertEqual(self.did()[0], 1)
+                self.assertEqual(len(self.store.events(type=CLOSED)), 1)
 
     def test_a_rotation_after_it_does_not_loop(self):
         self.lost("down", 10_000)

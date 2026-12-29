@@ -7,10 +7,8 @@ from unittest import mock
 
 from roci.backends.base import BackendError
 
-from .test_sleep_runner import WORDS
-from .test_sleep_wake_order import CLOSED, RESUMED
-from .test_unstored_resume import UnstoredCase
-from .test_wake_words import CMD
+from ._sleep import CLOSED, CMD, RESUMED, RotationCase
+from ._util import WORDS
 
 LATER = "Owner (via Roci): and the docs too"
 
@@ -28,7 +26,7 @@ class Hosts:
         return False
 
 
-class WaitCase(UnstoredCase):
+class WaitCase(RotationCase):
     def setUp(self):
         super().setUp()
         self.runner.hosts = self.hosts = Hosts()
@@ -72,42 +70,45 @@ class WaitCase(UnstoredCase):
 class WaitTest(WaitCase):
     def test_it_does_not_spin(self):
         """60 passes in five minutes: a check a minute, and one more after each turn (the words, "go on")."""
-        for how in self.each("paused", "logged out"):
-            self.running()
-            self.queue(self.j, WORDS)
-            self.hold(how)
-            self.quick(60)
-            self.assertLessEqual(len(self.reads), 8)
-            [line] = self.said()
-            self.assertIn(self.j, line)
-            self.assertIn(self.name, line)
-            self.assertEqual((self.did(), self.hooks, self.rotations()), ((0, 0), [], []))
+        for how in ("paused", "logged out"):
+            with self.case(how=how):
+                self.running()
+                self.queue(self.j, WORDS)
+                self.hold(how)
+                self.quick(60)
+                self.assertLessEqual(len(self.reads), 8)
+                [line] = self.said()
+                self.assertIn(self.j, line)
+                self.assertIn(self.name, line)
+                self.assertEqual((self.did(), self.hooks, self.rotations()), ((0, 0), [], []))
 
     def test_the_words_go_into_the_terminal_that_runs(self):
-        for how in self.each("paused", "logged out"):
-            self.over()
-            self.hold(how)
-            self.quick(1)
-            self.assertEqual((self.arrived, self.store.inbox(self.j)), ([WORDS], []))
-            self.record("job.resumed", {}, job=self.j)
-            self.queue(self.j, LATER)
-            self.quick(30)
-            self.assertEqual([x for x in self.arrived if x != CMD], [WORDS, LATER])
-            self.assertEqual((self.did(), self.store.inbox(self.j)), ((0, 0), []))
+        for how in ("paused", "logged out"):
+            with self.case(how=how):
+                self.over()
+                self.hold(how)
+                self.quick(1)
+                self.assertEqual((self.arrived, self.store.inbox(self.j)), ([WORDS], []))
+                self.record("job.resumed", {}, job=self.j)
+                self.queue(self.j, LATER)
+                self.quick(30)
+                self.assertEqual([x for x in self.arrived if x != CMD], [WORDS, LATER])
+                self.assertEqual((self.did(), self.store.inbox(self.j)), ((0, 0), []))
 
     def test_it_rotates_when_the_wait_ends(self):
-        for how in self.each("paused", "logged out"):
-            self.running()
-            over = self.hold(how)
-            self.quick(30)
-            self.assertEqual((self.did(), self.rotations()), ((0, 0), []))
-            self.queue(self.j, WORDS)
-            self.quick(3)
-            over()
-            self.quick(30)
-            self.assertEqual((self.did(), len(self.rotations())), ((1, 1), 1))
-            self.assertEqual((self.arrived.count(WORDS), self.store.inbox(self.j)), (1, []))
-            self.assertNotEqual(self.row()["agent_session"], self.old)
+        for how in ("paused", "logged out"):
+            with self.case(how=how):
+                self.running()
+                over = self.hold(how)
+                self.quick(30)
+                self.assertEqual((self.did(), self.rotations()), ((0, 0), []))
+                self.queue(self.j, WORDS)
+                self.quick(3)
+                over()
+                self.quick(30)
+                self.assertEqual((self.did(), len(self.rotations())), ((1, 1), 1))
+                self.assertEqual((self.arrived.count(WORDS), self.store.inbox(self.j)), (1, []))
+                self.assertNotEqual(self.row()["agent_session"], self.old)
 
     def test_words_that_come_after_the_wait_are_typed_once_in_the_new_terminal(self):
         """The wait ends between two checks: the words need not wait for the next one."""
@@ -132,11 +133,12 @@ class WaitTest(WaitCase):
 
     def test_recovery_sees_the_job(self):
         """A running agent that stopped without a result is told to go on, as under the cap."""
-        for how in self.each("paused", "logged out"):
-            self.running()
-            self.hold(how)
-            self.quick(30)
-            self.assertEqual(self.arrived, [CMD])
+        for how in ("paused", "logged out"):
+            with self.case(how=how):
+                self.running()
+                self.hold(how)
+                self.quick(30)
+                self.assertEqual(self.arrived, [CMD])
 
     def test_a_second_wait_is_logged_again(self):
         self.running()

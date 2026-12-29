@@ -5,63 +5,11 @@ for a sign that they arrived, else stores `session.input.unconfirmed`, on which 
 
 import unittest
 
-from roci.engine import talk as talk_apply
 from roci.runner.client import ClientError
 from roci.runner.talking import unsure_inputs
 
-from .test_talk_runner import CLAUDE_ID, WORDS
-from .test_talk_unsure import SECOND, UnsureCase
-
-UNSURE, UNCONFIRMED = "session.input.unsure", "session.input.unconfirmed"
-
-
-class DoneCase(UnsureCase):
-    def done_run(self):
-        g, j, _ = self.started()
-        self.record("job.result", {"verdict": "ok", "summary": "delivered"}, job=j, key=f"{j}:result:1")
-        return self.rest(g, j)
-
-    def done_talk(self):
-        g = self.goal()
-        j = self.talk(g, resume={"agent": "claude", "id": CLAUDE_ID, "cwd": self.tmp}, text=None)
-        self.runner.start()
-        self.at_rest(j, 0)
-        self.tick(61)
-        return self.rest(g, j)
-
-    def rest(self, g, j):
-        """The job is done and its session at rest on turn 1."""
-        self.at_rest(j, 1)
-        self.tick(2)
-        self.tick(2)
-        self.before = self.store.get_job(j)
-        self.assertEqual(self.before["state"], "done", self.logs[-3:])
-        self.g = g
-        return j
-
-    def done(self, *fails):
-        """The done job of this class; typing each `(text, how)` of `fails` fails."""
-        self.fails = dict(fails)
-        return self.make()
-
-    def told(self):
-        for _ in range(2):          # the same events again tell nothing new
-            talk_apply.tell_unsure(self.store, self.registry, self.store.events(), self.clock())
-        return [e["payload"]["text"].split("It was: ")[1]
-                for e in self.store.list_effects(goal=self.g, kind="telegram.send")]
-
-    def seqs(self, type_):
-        return [e.body["input_seq"] for e in self.store.events(type=type_)]
-
-    def ends(self, j, *texts):
-        """`texts` are told, once each; nothing was typed twice; the job is as it was."""
-        self.assertEqual(self.told(), list(texts))
-        self.assertEqual(self.seqs(UNCONFIRMED), [self.seq(j, t) for t in texts])
-        self.assertEqual(self.runner._unsure, {}, "settled: not looked at again")
-        for text in set(self.tried):
-            self.assertEqual(self.tried.count(text), 1, "never typed again")
-        job = self.store.get_job(j)
-        self.assertEqual((job["state"], job["result"]), (self.before["state"], self.before["result"]))
+from ._util import SECOND, UNCONFIRMED, UNSURE, WORDS
+from ._words import TypingCase
 
 
 class OneMessage:
@@ -235,9 +183,7 @@ class Restart:
 
     def test_a_sign_before_or_after_the_restart_counts(self):
         for before in (True, False):
-            with self.subTest(before=before):
-                if not before:
-                    self.setUp()
+            with self.case(before=before):
                 j = self.done((WORDS, "late"))
                 self.queue(j)
                 self.tick(2)
@@ -270,15 +216,15 @@ class Restart:
         self.ends(j)
 
 
-class DoneTalkTest(OneMessage, SeveralMessages, Restart, DoneCase):
-    make = DoneCase.done_talk
+class DoneTalkTest(OneMessage, SeveralMessages, Restart, TypingCase):
+    make = TypingCase.done_talk
 
 
-class DoneRunTest(OneMessage, SeveralMessages, Restart, DoneCase):
-    make = DoneCase.done_run
+class DoneRunTest(OneMessage, SeveralMessages, Restart, TypingCase):
+    make = TypingCase.done_run
 
 
-class JobStateTest(DoneCase):
+class JobStateTest(TypingCase):
     def test_a_run_job_that_ends_while_his_words_are_typed(self):
         self.g, j, s = self.started()
         self.fails = {WORDS: "lost"}

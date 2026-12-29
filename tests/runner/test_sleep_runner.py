@@ -9,48 +9,8 @@ from roci.packs import load_packs
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds
 
-from ._util import PACK, RunnerCase
-
-NAPPER = """
-name = "napper"
-backend = "fake"
-host = "claude"
-cap = 2
-kickoff = "Build ticket {ticket}."
-resume = "Continue ticket {ticket}."
-live = true
-
-[sleep]
-after_min = 10
-wake = "fresh"
-while_waiting = ["parent"]
-"""
-WORDS = "Owner (via Roci): check CI please"
-
-
-class SleepRunnerCase(RunnerCase):
-    def setUp(self):
-        super().setUp()
-        pack = os.path.join(self.tmp, "pack")
-        shutil.copytree(PACK, pack)
-        with open(os.path.join(pack, "workers", "napper.toml"), "w") as f:
-            f.write(NAPPER)
-        self.registry = load_packs([pack])
-        n = iter(range(1, 10_000))
-        self.runner = Runner(self.client, self.registry, {"fake": self.backend}, machine=self.machine,
-                             state_dir=self.tmp, clock=self.clock,
-                             new_uuid=lambda: f"00000000-0000-4000-8000-{next(n):012d}",
-                             log=self.logs.append, workdir_exists=lambda p: True,
-                             spawn=lambda fn: fn(), sleep=self._nap, mono=lambda: self._mono,
-                             session_ids=SessionIds(codex_db=self.codex_db, agy_db=self.agy_db))
-
-    def slept(self, j, s):
-        return self.record("session.slept", {"session": s["id"], "job": j, "wake": "fresh", "after_min": 10},
-                           job=j, key=f"{s['id']}:slept:{len(self.store.events(type='session.woke'))}")
-
-    def queue(self, j, text=WORDS, sender="owner"):
-        return self.record("session.input.queued", {"job": j, "text": text, "from": sender}, job=j,
-                           key=f"q:{j}:{text}")
+from ._sleep import NAPPER, SleepRunnerCase
+from ._util import PACK, WORDS
 
 
 class DoneSleepTest(SleepRunnerCase):

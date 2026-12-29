@@ -16,9 +16,8 @@ from roci.keypress import CARD_SCREEN, same_screen
 from roci.runner.runner import BLOCKED_SCREEN_MAX
 from roci.store import fold
 
-from .test_talk_runner import WORDS
-from .test_talk_unsure import SECOND
-from .test_typing_outcome import OutcomeCase, Stopped
+from ._util import SECOND, WORDS, Stopped
+from ._words import TypingCase
 
 OLD = "session.input.queued"
 QUEUED, SENT, PRESSED, MISSED = (f"session.keys.{x}" for x in ("queued", "sent", "pressed", "missed"))
@@ -27,10 +26,10 @@ SCREEN = "Run rm build?\n1. Yes\n2. No"
 WAS_NOT, MAY_NOT = "was not pressed", "may not have been pressed"
 
 
-class KeyCase(OutcomeCase):
+class KeyCase(TypingCase):
     """An active run job whose agent is blocked on a dialog; the owner has its card."""
 
-    make = OutcomeCase.active_run
+    make = TypingCase.active_run
 
     def setUp(self):
         super().setUp()
@@ -120,29 +119,23 @@ class EveryJob:
     """On an active run job and on an active talk job."""
 
     def test_each_key_goes_into_the_dialog_he_saw(self):
-        for i, key in enumerate(KEYS):
-            with self.subTest(key=key):
-                if i:
-                    self.setUp()
+        for key in KEYS:
+            with self.case(key=key):
                 self.press(key)
                 self.go()
                 self.ends([key])
 
     def test_only_esc_and_ctrl_c_go_into_a_busy_agent(self):
-        for i, key in enumerate(KEYS):
-            with self.subTest(key=key):
-                if i:
-                    self.setUp()
+        for key in KEYS:
+            with self.case(key=key):
                 self.look("working")
                 self.press(key)
                 self.go()
                 self.ends(*(([key],) if key in ("esc", "ctrl-c") else ((), [WAS_NOT])))
 
     def test_no_key_goes_into_an_agent_at_rest(self):
-        for i, key in enumerate(KEYS):
-            with self.subTest(key=key):
-                if i:
-                    self.setUp()
+        for key in KEYS:
+            with self.case(key=key):
                 self.look("done")
                 self.press(key)
                 self.go()
@@ -168,11 +161,9 @@ class EveryJob:
         self.assertEqual((self.pressed, len(self.messages())), ([], 1))
 
     def test_one_stored_before_the_update_is_dropped_without_a_message(self):
-        for i, extra in enumerate(({}, {"key": "inbox:1:again"})):
+        for extra in ({}, {"key": "inbox:1:again"}):
             for who in ("core", "runner"):
-                with self.subTest(extra=extra, first=who):
-                    if i or who == "runner":
-                        self.setUp()
+                with self.case(extra=extra, first=who):
                     first = self.record(OLD, {"job": self.j, "text": "y", "keys": "y", "from": "owner"}, job=self.j)
                     if extra:       # queued again by an older runner, which dropped `keys`
                         self.record("session.input.withdrawn", {"job": self.j, "input_seq": first.seq}, job=self.j)
@@ -187,12 +178,10 @@ class EveryJob:
                     self.assertEqual((self.pressed, self.messages()), ([], []))
 
     def test_a_job_that_is_over(self):
-        for i, (type_, body) in enumerate((("job.cancelled", {"reason": "x"}), ("job.lost", {"reason": "x"}),
-                                           ("job.result", {"verdict": "ok", "summary": "x"}),
-                                           ("job.result", {"verdict": "failed", "summary": "x"}))):
-            with self.subTest(type=type_, body=body):
-                if i:
-                    self.setUp()
+        for type_, body in (("job.cancelled", {"reason": "x"}), ("job.lost", {"reason": "x"}),
+                            ("job.result", {"verdict": "ok", "summary": "x"}),
+                            ("job.result", {"verdict": "failed", "summary": "x"})):
+            with self.case(type=type_, body=body):
                 self.park()
                 before = self.messages()
                 self.press()
@@ -349,10 +338,8 @@ class RunJobTest(EveryJob, KeyCase):
         self.ends((), ["60 s"])
 
     def test_a_core_that_is_down(self):
-        for i, (n, end) in enumerate(((3, (["y"],)), (8, ((), [WAS_NOT])))):
-            with self.subTest(passes=n):
-                if i:
-                    self.setUp()
+        for n, end in ((3, (["y"],)), (8, ((), [WAS_NOT]))):
+            with self.case(passes=n):
                 self.press()
                 back = self.core_down()
                 for _ in range(n):
@@ -389,11 +376,9 @@ class RunJobTest(EveryJob, KeyCase):
     # --- lost answers, failures, stops --------------------------------------------------
 
     def test_a_lost_answer_before_the_press(self):
-        for i, stored in enumerate((True, False)):
+        for stored in (True, False):
             for restart in (False, True):
-                with self.subTest(stored=stored, restart=restart):
-                    if i or restart:
-                        self.setUp()
+                with self.case(stored=stored, restart=restart):
                     self.press()
                     back = self.refuse(SENT, answer_lost=stored)
                     self.down_tick(5)
@@ -405,11 +390,9 @@ class RunJobTest(EveryJob, KeyCase):
                     self.ends(*(((), [MAY_NOT]) if stored and restart else (["y"],)))
 
     def test_a_lost_answer_after_the_press(self):
-        for i, stored in enumerate((True, False)):
+        for stored in (True, False):
             for restart in (False, True):
-                with self.subTest(stored=stored, restart=restart):
-                    if i or restart:
-                        self.setUp()
+                with self.case(stored=stored, restart=restart):
                     self.press()
                     back = self.refuse(PRESSED, answer_lost=stored)
                     self.down_tick(5)
@@ -421,10 +404,8 @@ class RunJobTest(EveryJob, KeyCase):
                     self.ends(["y"])
 
     def test_a_lost_answer_to_a_miss(self):
-        for i, stored in enumerate((True, False)):
-            with self.subTest(stored=stored):
-                if i:
-                    self.setUp()
+        for stored in (True, False):
+            with self.case(stored=stored):
                 self.look("done")
                 self.press()
                 back = self.refuse(MISSED, answer_lost=stored)
@@ -434,10 +415,8 @@ class RunJobTest(EveryJob, KeyCase):
                 self.ends((), [WAS_NOT])
 
     def test_a_runner_that_stops_at_the_press(self):
-        for i, arrives in enumerate((False, True)):
-            with self.subTest(arrives=arrives):
-                if i:
-                    self.setUp()
+        for arrives in (False, True):
+            with self.case(arrives=arrives):
                 self.press()
                 self.fail_keys((arrives, Stopped()))
                 self.stopped()
@@ -446,11 +425,9 @@ class RunJobTest(EveryJob, KeyCase):
                 self.ends(*((["y"],) if arrives else ((), [MAY_NOT])))
 
     def test_a_press_that_fails(self):
-        for i, (kind, told) in enumerate((("timeout", MAY_NOT), ("error", MAY_NOT), ("not_found", WAS_NOT),
-                                          ("status_mismatch", WAS_NOT), ("spawn", WAS_NOT))):
-            with self.subTest(kind=kind):
-                if i:
-                    self.setUp()
+        for kind, told in (("timeout", MAY_NOT), ("error", MAY_NOT), ("not_found", WAS_NOT),
+                           ("status_mismatch", WAS_NOT), ("spawn", WAS_NOT)):
+            with self.case(kind=kind):
                 self.press()
                 self.fail_keys(BackendError("x", kind))
                 self.go()
@@ -574,10 +551,8 @@ class RefusedClaimTest(KeyCase):
         self.ends((), [WAS_NOT])
 
     def test_a_lost_answer_to_the_miss(self):
-        for i, stored in enumerate((True, False)):
-            with self.subTest(stored=stored):
-                if i:
-                    self.setUp()
+        for stored in (True, False):
+            with self.case(stored=stored):
                 back = self.refuse(MISSED, answer_lost=stored)
                 self.refused()
                 self.go(8)
@@ -615,11 +590,9 @@ class LeftoverTest(KeyCase):
         return len(reads), len(cards)
 
     def test_a_missed_press_costs_nothing_while_the_dialog_stays_open(self):
-        for i, error in enumerate((BackendError("x", "timeout"), BackendError("x", "not_found"),
-                                   BackendError("x", "status_mismatch"), NotImplementedError())):
-            with self.subTest(error=repr(error)):
-                if i:
-                    self.setUp()
+        for error in (BackendError("x", "timeout"), BackendError("x", "not_found"),
+                      BackendError("x", "status_mismatch"), NotImplementedError()):
+            with self.case(error=repr(error)):
                 self.go(2)
                 before = self.cost()
                 self.press()
@@ -680,7 +653,7 @@ class LeftoverTest(KeyCase):
 
 
 class TalkJobTest(EveryJob, KeyCase):
-    make = OutcomeCase.active_talk
+    make = TypingCase.active_talk
 
     def test_an_old_press_in_flight_is_not_told(self):
         """An older runner typed the key as text and could not confirm it."""

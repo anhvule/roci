@@ -8,15 +8,13 @@ from roci import ids
 from roci.backends.base import BackendError, SessionSpec
 from roci.engine import talk as talk_apply
 
-from .test_sleep_runner import WORDS
-from .test_sleep_wake_order import RESUMED, WOKE, OrderCase
-from .test_wake_words import CMD, READY
+from ._sleep import CMD, EVER, READY, RESUMED, WOKE, WakeCase
+from ._util import WORDS
 
-EVER = 10_000
 WITHDRAWN, UNCONFIRMED = "session.input.withdrawn", "session.input.unconfirmed"
 
 
-class LimitCase(OrderCase):
+class LimitCase(WakeCase):
     def asleep(self, *texts, **kw):
         super().asleep(*texts, **kw)
         self.count_from_here()
@@ -53,21 +51,22 @@ class LimitCase(OrderCase):
 
 class LimitTest(LimitCase):
     def test_the_start_fails_for_ever(self):
-        for text in self.each(READY, WORDS):
-            self.asleep(text)
-            self.down()
-            before = len(self.logs)
-            self.quick(120)             # ten minutes
-            self.assertEqual((len(self.tries), len(self.hooks)), (4, 4), "the wake and three resumes")
-            gaps = self.gaps()
-            self.assertEqual(gaps, sorted(set(gaps)), "each wait is longer")
-            self.assertGreaterEqual(gaps[0], 30)
-            self.assertEqual(self.asked(), [f"{self.j}: resumes used up"])
-            [line] = [x for x in self.logs[before:] if "hc run failed" in x]
-            self.assertIn(self.j, line)
-            self.assertIn(self.name, line)
-            self.assertEqual((self.arrived, [i["seq"] for i in self.store.inbox(self.j)]), ([], self.queued))
-            self.assertEqual((self.store.get_job(self.j)["state"], len(self.woken())), ("waiting", 1))
+        for text in (READY, WORDS):
+            with self.case(text=text):
+                self.asleep(text)
+                self.down()
+                before = len(self.logs)
+                self.quick(120)             # ten minutes
+                self.assertEqual((len(self.tries), len(self.hooks)), (4, 4), "the wake and three resumes")
+                gaps = self.gaps()
+                self.assertEqual(gaps, sorted(set(gaps)), "each wait is longer")
+                self.assertGreaterEqual(gaps[0], 30)
+                self.assertEqual(self.asked(), [f"{self.j}: resumes used up"])
+                [line] = [x for x in self.logs[before:] if "hc run failed" in x]
+                self.assertIn(self.j, line)
+                self.assertIn(self.name, line)
+                self.assertEqual((self.arrived, [i["seq"] for i in self.store.inbox(self.j)]), ([], self.queued))
+                self.assertEqual((self.store.get_job(self.j)["state"], len(self.woken())), ("waiting", 1))
 
     def woken(self):
         return self.store.events(type=WOKE)
@@ -83,46 +82,49 @@ class LimitTest(LimitCase):
         self.assertLessEqual(gaps[-1], 600)
 
     def test_the_start_fails_three_times_then_works(self):
-        for text, wake in self.each((READY, "fresh"), (WORDS, "fresh"), (READY, "resume")):
-            self.registry.worker("napper").raw["sleep"]["wake"] = wake
-            self.asleep(text)
-            self.down(3)
-            self.quick(60)
-            self.assertEqual(len(self.tries), 4)
-            self.ends(*([READY] if text == READY else [CMD, WORDS]))
-            self.assertEqual((len(self.tries), len(self.woken()), len(self.store.events(type=RESUMED))), (4, 1, 1))
-            self.assertEqual(self.asked(), [])
+        for text, wake in ((READY, "fresh"), (WORDS, "fresh"), (READY, "resume")):
+            with self.case(text=text, wake=wake):
+                self.registry.worker("napper").raw["sleep"]["wake"] = wake
+                self.asleep(text)
+                self.down(3)
+                self.quick(60)
+                self.assertEqual(len(self.tries), 4)
+                self.ends(*([READY] if text == READY else [CMD, WORDS]))
+                self.assertEqual((len(self.tries), len(self.woken()), len(self.store.events(type=RESUMED))), (4, 1, 1))
+                self.assertEqual(self.asked(), [])
 
     def test_the_runner_restarts_in_between(self):
         """It counts from the start again, but never tries on every pass."""
-        for text in self.each(READY, WORDS):
-            self.asleep(text)
-            over = self.down()
-            self.quick(10)
-            self.assertEqual(len(self.tries), 2)
-            self.restart()
-            self.quick(10)
-            self.assertEqual((len(self.tries), self.arrived), (4, []))
-            over()
-            self.quick(30)
-            self.ends(*([READY] if text == READY else [CMD, WORDS]))
-            self.assertEqual((len(self.tries), self.asked()), (5, []))
+        for text in (READY, WORDS):
+            with self.case(text=text):
+                self.asleep(text)
+                over = self.down()
+                self.quick(10)
+                self.assertEqual(len(self.tries), 2)
+                self.restart()
+                self.quick(10)
+                self.assertEqual((len(self.tries), self.arrived), (4, []))
+                over()
+                self.quick(30)
+                self.ends(*([READY] if text == READY else [CMD, WORDS]))
+                self.assertEqual((len(self.tries), self.asked()), (5, []))
 
     def test_the_runner_restarts_after_the_limit(self):
         """It is still the same wake: no second command, and the manager is asked once."""
-        for works in self.each(True, False):
-            self.asleep(READY)
-            over = self.down()
-            self.quick(80)
-            self.assertEqual((len(self.tries), len(self.asked())), (4, 1))
-            if works:
-                over()
-            self.restart()
-            self.quick(80)
-            self.assertEqual(len(self.asked()), 1)
-            if works:
-                self.ends(READY)
-            self.assertEqual((len(self.tries), self.arrived), (5, [READY]) if works else (8, []))
+        for works in (True, False):
+            with self.case(works=works):
+                self.asleep(READY)
+                over = self.down()
+                self.quick(80)
+                self.assertEqual((len(self.tries), len(self.asked())), (4, 1))
+                if works:
+                    over()
+                self.restart()
+                self.quick(80)
+                self.assertEqual(len(self.asked()), 1)
+                if works:
+                    self.ends(READY)
+                self.assertEqual((len(self.tries), self.arrived), (5, [READY]) if works else (8, []))
 
     def test_wakes_that_worked_do_not_use_up_the_tries(self):
         self.asleep(READY)
@@ -218,17 +220,18 @@ class LostTest(LimitCase):
         self.quick(40)
 
     def test_the_owner_is_told_once(self):
-        for how, passes in self.each(("job.lost", 80), ("job.lost", 3), ("job.cancelled", 80)):
-            self.ended(how, passes)
-            self.quick(5)
-            self.assertEqual(self.told(), [], "it may be retried at once")
-            self.quick(20)
-            self.assertEqual(self.told(), [WORDS])
-            self.assertEqual(self.store.inbox(self.j), [])
-            self.over()
-            self.restart()
-            self.quick(20)
-            self.assertEqual((self.told(), self.arrived), ([WORDS], []))
+        for how, passes in (("job.lost", 80), ("job.lost", 3), ("job.cancelled", 80)):
+            with self.case(how=how, passes=passes):
+                self.ended(how, passes)
+                self.quick(5)
+                self.assertEqual(self.told(), [], "it may be retried at once")
+                self.quick(20)
+                self.assertEqual(self.told(), [WORDS])
+                self.assertEqual(self.store.inbox(self.j), [])
+                self.over()
+                self.restart()
+                self.quick(20)
+                self.assertEqual((self.told(), self.arrived), ([WORDS], []))
 
     def test_a_retry_after_that_does_not_type_them(self):
         self.ended()
@@ -280,12 +283,13 @@ class LostTest(LimitCase):
         self.assertEqual((self.told(), self.arrived.count(WORDS)), ([], 1))
 
     def test_the_core_does_not_answer_when_that_is_stored(self):
-        for type_, how, times in self.each(*((t, h, n) for t in (WITHDRAWN, UNCONFIRMED)
-                                             for h, n in (("down", 3), ("lost", 1)))):
-            self.ended()
-            self.fault(type_, how, times)
-            self.quick(30)
-            self.assertEqual((self.told(), self.store.inbox(self.j)), ([WORDS], []))
+        for type_, how, times in ((t, h, n) for t in (WITHDRAWN, UNCONFIRMED)
+                                  for h, n in (("down", 3), ("lost", 1))):
+            with self.case(type=type_, how=how, times=times):
+                self.ended()
+                self.fault(type_, how, times)
+                self.quick(30)
+                self.assertEqual((self.told(), self.store.inbox(self.j)), ([WORDS], []))
 
     def test_words_typed_after_a_later_start_are_not_told(self):
         self.asleep(READY)

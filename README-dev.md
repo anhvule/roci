@@ -32,6 +32,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/router.py      picks the machine and agent for a job from capabilities, quota and policy
   roci/scrub.py       the one secret scrubber (pure)
   roci/secrets.py     secret(name, env_var=None): Keychain, then env; never logged
+  roci/signals.py     stopping on SIGTERM and SIGINT, for the core and the runner
   roci/sleep.py       when an idle session may sleep (pure)
   roci/talk.py        the plan for where the owner's words to a goal go (pure)
   roci/keypress.py    a key press of the owner for a job's terminal: direct, or queued for its runner
@@ -68,6 +69,10 @@ uvx --with-requirements requirements-lint.txt ruff check .
   `__init__.py`, or discovery skips it; copy `tests/store/__init__.py`.
 - Inside a test package, share helpers with a relative import (`from ._util import …`). To use
   another area's helpers, import them by full name (`from tests.api._util import …`).
+- The runner's tests share their cases through `tests/runner/_util.py`, `_words.py` (words typed into
+  a session) and `_sleep.py` (sessions that sleep and wake), never through another test module. A test
+  that loops over cases uses `with self.case(how=how):` there, not `subTest` and `setUp()` by hand: each
+  case gets a store and a runner of its own, closed when the case ends.
 - Programs (`bin/roci`, `roci/daemon.py`) put the repo root on `sys.path` themselves before they
   import `roci`.
 

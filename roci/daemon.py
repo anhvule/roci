@@ -27,11 +27,11 @@ secret scrub sits on its handlers), `.scrub_handlers()` (call after adding a han
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import logging
 import logging.handlers
 import os
-import signal
 import sys
 import threading
 
@@ -50,6 +50,7 @@ from roci.runtime.loop import CoreLoop  # noqa: E402
 from roci.runtime.questions import QuestionRouter  # noqa: E402
 from roci.runtime.schedule import Scheduler  # noqa: E402
 from roci.runtime.triggers import TriggerRunner  # noqa: E402
+from roci.signals import on_stop_signal  # noqa: E402
 from roci.store import Store  # noqa: E402
 
 SERVICE_MODULES = ("roci.api", "roci.telegram.service", "roci.agents", "roci.runtime.backup",
@@ -300,17 +301,17 @@ def main(argv=None, *, stop_event: threading.Event | None = None) -> int:
         print(f"rocid: {e}", file=sys.stderr)
         return 2
     stop = stop_event or threading.Event()
-    if threading.current_thread() is threading.main_thread():
-        def _on_signal(signum, _frame):
-            log.info("signal %s: stopping", signum)
-            stop.set()
-        signal.signal(signal.SIGTERM, _on_signal)
-        signal.signal(signal.SIGINT, _on_signal)
-    try:
-        d.run(stop)
-    except Exception:
-        log.exception("rocid failed")
-        return 1
+
+    def stop_on_signal(signum):
+        log.info("signal %s: stopping", signum)
+        stop.set()
+    in_main = threading.current_thread() is threading.main_thread()
+    with on_stop_signal(stop_on_signal) if in_main else contextlib.nullcontext():
+        try:
+            d.run(stop)
+        except Exception:
+            log.exception("rocid failed")
+            return 1
     return 0
 
 

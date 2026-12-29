@@ -7,10 +7,10 @@ import unittest
 
 from roci.runner.client import ClientError
 
-from .test_sleep_runner import WORDS, SleepRunnerCase
+from ._sleep import PASS_S, SleepRunnerCase
+from ._util import WORDS
 
 QUEUED, WITHDRAWN, WOKE = "session.input.queued", "session.input.withdrawn", "session.woke"
-PASS_S = 20         # longer than `SLEEP_EVERY_S`: every tick is a sleep pass
 KINDS = ("answer", "line", "press", "step")
 
 
@@ -98,8 +98,7 @@ class LeftOutTest(SleepWordsCase):
 
     def check(self, kind):
         for state in ("waiting", "done"):
-            with self.subTest(state=state):
-                self.setUp()
+            with self.case(state=state):
                 self.left_out(kind, state)
                 self.slept(self.j, self.s)
                 self.tick(PASS_S)
@@ -126,8 +125,7 @@ class LeftOutTest(SleepWordsCase):
     def test_words_that_came_after_the_job_was_looked_at(self):
         """No pass that types has seen them yet: the sleep pass leaves them as they are."""
         for kind in ("answer", "press", "step"):
-            with self.subTest(kind):
-                self.setUp()
+            with self.case(kind):
                 self.left_out(kind)
                 self.down = False
                 self.slept(self.j, self.s)
@@ -151,8 +149,7 @@ class TypedTest(SleepWordsCase):
 
     def test_words_behind_those_left_out(self):
         for kind in KINDS:
-            with self.subTest(kind):
-                self.setUp()
+            with self.case(kind):
                 self.left_out(kind)
                 self.queue(self.j)
                 self.cancels()
@@ -191,8 +188,7 @@ class StepWithdrawalTest(SleepWordsCase):
 
     def test_the_words_behind_them_go_on(self):
         for state in ("waiting", "done"):
-            with self.subTest(state=state):
-                self.setUp()
+            with self.case(state=state):
                 self.left_out("step", state)
                 self.put(WORDS, "owner")
                 self.tick(5)
@@ -201,8 +197,7 @@ class StepWithdrawalTest(SleepWordsCase):
     def test_a_done_job_is_looked_at_again(self):
         """Also when nothing else waits for it. The same for the kinds that had the guard before."""
         for kind in ("line", "press", "step"):
-            with self.subTest(kind):
-                self.setUp()
+            with self.case(kind):
                 self.left_out(kind, "done")
                 for _ in range(3):
                     self.tick(5)
