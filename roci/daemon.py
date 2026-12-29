@@ -31,6 +31,7 @@ import importlib
 import logging
 import logging.handlers
 import os
+import queue
 import signal
 import sys
 import threading
@@ -300,17 +301,25 @@ def main(argv=None, *, stop_event: threading.Event | None = None) -> int:
         print(f"rocid: {e}", file=sys.stderr)
         return 2
     stop = stop_event or threading.Event()
+    signals = queue.SimpleQueue()
     if threading.current_thread() is threading.main_thread():
-        def _on_signal(signum, _frame):
-            log.info("signal %s: stopping", signum)
-            stop.set()
-        signal.signal(signal.SIGTERM, _on_signal)
-        signal.signal(signal.SIGINT, _on_signal)
+        # A handler runs in the main thread, between any two steps of it. There `stop.set()` can wait
+        # for ever for the lock that `stop.wait()` holds, and a log call can raise inside another one.
+        # `SimpleQueue.put` is safe in a handler; the thread does the rest.
+        def _stop_on_signal():
+            for signum in iter(signals.get, None):
+                log.info("signal %s: stopping", signum)
+                stop.set()
+        threading.Thread(target=_stop_on_signal, name="roci-signals", daemon=True).start()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda signum, _frame: signals.put(signum))
     try:
         d.run(stop)
     except Exception:
         log.exception("rocid failed")
         return 1
+    finally:
+        signals.put(None)
     return 0
 
 
