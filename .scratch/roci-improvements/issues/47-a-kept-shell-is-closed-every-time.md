@@ -10,7 +10,7 @@ In the test a talk job is done, its agent exits and leaves a shell (`kill_agent`
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced, or the cause shown from the code, with the numbers (runs, failures)
 - [ ] A test that fails on main for the cause found, where one is possible
