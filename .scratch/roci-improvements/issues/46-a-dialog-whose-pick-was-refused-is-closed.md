@@ -27,7 +27,7 @@ It needs a card that has a pick on one pass and none on a later one. Whether a h
 
 **Blocked by:** 38 (it splits the set)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The test above, committed before the fix
 - [ ] The same for a pick the core refused and for a dialog the runner never saw open
