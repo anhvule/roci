@@ -9,25 +9,18 @@ and resuming the terminal and typing into it stay with the runner.
 from __future__ import annotations
 
 import os
-import re
 
 from .. import ids
 from ..backends.base import BackendError
 from . import naming, recovery
+# the rules about typed input were here before `delivery.py`; the old names stay
+from .delivery import (  # noqa: F401
+    QUEUED, SENT, TYPED, UNCONFIRMED, UNSURE, open_inputs, unsure_inputs)
 
 TALK_DELIVERED = "talk turn delivered"
 TALK_SILENT_S = 600             # a talk agent that reports no status this long is lost
 TALK_START_TRIES = 3            # a talk start or resume that fails is tried on the next two ticks
 TALK_STARTS_PER_TICK = 2
-# keys of input whose typing failed: `unsure` is the note that it may have arrived (`Runner._note_unsure`), `again`
-# queues what certainly was not typed once more (`Runner._type_input`, `Runner._queue_untyped`)
-_NOTED = re.compile(r"inbox:(\d+):(unsure|again)")
-QUEUED = "session.input.queued"
-SENT = "session.input.sent"                 # stored before the typing; `tracked`: its outcome is stored too;
-#                                             `nudged`: into an active run job, true while a nudge is unanswered
-TYPED = "session.input.typed"               # the typing worked, or (`seen`) the agent was seen to act on it
-UNSURE = "session.input.unsure"             # typing into a run job or a done job failed: it may have arrived
-UNCONFIRMED = "session.input.unconfirmed"   # and no sign came that it did: the core tells the owner
 
 
 def _hc_reported(info) -> bool:
@@ -38,81 +31,6 @@ def _hc_reported(info) -> bool:
         return bool(info.agent)
     st = raw.get("status")
     return bool(st.get("state") if isinstance(st, dict) else st)
-
-
-def _mine(events, jid: str) -> list:
-    return [e for e in events if e.get("job") == jid and not (e.get("body") or {}).get("_rejected")]
-
-
-def open_inputs(events, jid: str) -> set:
-    """The seqs of job `jid`'s inputs with no stored outcome: the runner stopped before it knew whether
-    typing them worked, or the core did not take what it stored. Only a `session.input.sent` marked
-    `tracked` promises an outcome; one without (an older runner's) is never open. One with `nudged` (an
-    active run job's) promises more than the note: `session.input.unsure`. Pure."""
-    sent, known, followed = set(), set(), set()
-    for e in _mine(events, jid):
-        t, b = e.get("type"), e.get("body") or {}
-        m = _NOTED.fullmatch(str(e.get("key") or ""))
-        if t == SENT and b.get("tracked") is True:
-            sent.add(b.get("input_seq"))
-            if "nudged" in b:
-                followed.add(b.get("input_seq"))
-        elif m and m[2] == "unsure" and int(m[1]) in followed:
-            pass
-        elif m:
-            known.add(int(m[1]))
-        elif t in (TYPED, UNSURE):
-            known.add(b.get("input_seq"))
-        elif t == "job.result":
-            known.update(b.get("unsure_inputs") or ())
-    return sent - known
-
-
-def unsure_inputs(events, jid: str) -> tuple:
-    """`(unsure, typed, since)` of job `jid`, from its goal's events in order: the seqs of the inputs
-    that may not have reached the agent (typing them failed: the `:unsure` note of an active job, the
-    `session.input.unsure` event of a run or done one; or it has no stored outcome: `open_inputs`), how many
-    inputs were typed or tried, and when the last one failed while it is the last one, else None.
-
-    An unsure input counts as arrived once the agent is seen busy or on a later turn. That says
-    something about it only while nothing else could be the cause: no input typed before it is still
-    unanswered (a nudge neither: `nudged`), none was typed after it, and its terminal was not started
-    again. Read from the stored events, so a runner restart loses nothing. Pure."""
-    mine = _mine(events, jid)
-    unknown = open_inputs(mine, jid)
-    noted: dict = {"unsure": {}, "again": {}}
-    for e in mine:
-        m = _NOTED.fullmatch(str(e.get("key") or ""))
-        if m:
-            noted[m[2]][int(m[1])] = e.get("ts")
-        elif e.get("type") == UNSURE:
-            noted["unsure"][(e.get("body") or {}).get("input_seq")] = e.get("ts")
-        elif e.get("type") == SENT and (e.get("body") or {}).get("input_seq") in unknown:
-            noted["unsure"][e["body"]["input_seq"]] = e.get("ts")
-    unsure, typed = [], 0
-    last, alone = None, False       # the last input while it is unsure; whether a sign is about it
-    waits, turn = False, 0          # an input is not answered yet; the turn it was typed on
-    for e in mine:
-        t, b = e.get("type"), e.get("body") or {}
-        if t == SENT:
-            seq = b.get("input_seq")
-            if seq in noted["again"]:
-                continue            # not typed: queued again under a new seq
-            typed += 1
-            last, alone = (seq, not waits and b.get("nudged") is not True) if seq in noted["unsure"] else (None, False)
-            if last is not None:
-                unsure.append(seq)
-            waits, turn = True, int(b.get("turn") or 0)
-        elif t in ("session.started", "session.resumed"):
-            waits, alone = False, False
-        elif t == "session.status" and waits:
-            if b.get("status") in ("working", "blocked") or \
-                    (b.get("status") != "gone" and int(b.get("turn") or 0) > turn):
-                waits = False
-                if last is not None and alone:
-                    unsure.remove(last)
-                    last = None
-    return unsure, typed, noted["unsure"][last] if last is not None else None
 
 
 def _unsure_text(n: int, typed: int) -> str:
@@ -127,13 +45,13 @@ class TalkJobs:
     Every argument is a function that asks the runner when it is called. The first eight return what
     the runner has at that moment (`mem` and `usage_reported` are its own dict and set, which this class
     writes to); the others call the runner's method of the same name, which its other code uses too
-    (`delivered` is `Runner._talk_delivered`, `unsure` is `Runner._talk_unsure`, `held_back` is
-    `Runner._held_back`; without the last two no input counts as unsure or held back)."""
+    (`delivered` is `Runner._talk_delivered`). `delivery` is the runner's `InputDelivery`; without it no input
+    counts as unsure or held back."""
 
     def __init__(self, *, now, mem, usage_reported, max_resumes, error_wait_s, resume_wait_s,
                  talk_error_wait_s, one_shot_backends, emit, log, adapter, agent_def, heartbeat,
                  start_session, lost, delivered, pending, may_type, type_input, session_usage,
-                 workdir_ok, do, unsure=None, held_back=None):
+                 workdir_ok, do, delivery=None):
         self._now, self._mem, self._get_usage_reported = now, mem, usage_reported
         self._max_resumes, self._error_wait_s = max_resumes, error_wait_s
         self._resume_wait_s, self._talk_error_wait_s = resume_wait_s, talk_error_wait_s
@@ -143,8 +61,7 @@ class TalkJobs:
         self._lost, self._delivered, self._pending = lost, delivered, pending
         self._may_type, self._type_input, self._session_usage = may_type, type_input, session_usage
         self._workdir_ok, self._do = workdir_ok, do
-        self._unsure = unsure or (lambda job: ([], 0, None))
-        self._held_back = held_back or (lambda jid, pending: False)
+        self._delivery = delivery
         self._talk_starts = 0               # talk starts this tick (TALK_STARTS_PER_TICK at most)
         self._talk_tick: str | None = None
         self._talk_fails: dict = {}         # (job, start | resume) -> failed tries (BackendError)
@@ -253,6 +170,19 @@ class TalkJobs:
         """A talk start or resume worked: its failed tries no longer count."""
         self._talk_fails.pop((jid, what), None)
 
+    def resumed(self, jid: str, mem, base: int) -> None:
+        """The agent of talk job `jid` was resumed; `mem` is its new memory, `base` the turn it starts from."""
+        self.talk_worked(jid, "resume")
+        mem.talk_since, mem.busy_seen, mem.typed_here = self.now, False, 0
+        mem.restarted, mem.reported = False, False
+        mem.talk_wait_first = False     # nothing is typed at a resume, so no first turn to wait for
+        mem.talk_base = base
+
+    def resume_failed(self, job, e) -> None:
+        """The resume failed in the backend: tried again on a later tick, or the job is lost."""
+        if not self.talk_retry(job, "resume", e):
+            self._lost(job, f"talk: resume failed: {e}"[:300], key_part="resume")
+
     def fresh_note(self, job, worker) -> None:
         """A fresh talk session: say how the owner reloads the run himself (nothing is typed)."""
         agent = self._agent_def(worker.host)
@@ -306,7 +236,7 @@ class TalkJobs:
         such a failure: the agent may still show that it got them. The wait counts from the first tick
         after the failed typing, because that call itself can take longer than the grace."""
         jid, att = job["id"], int(job.get("attempt") or 1)
-        unsure, typed, since = self._unsure(job)
+        unsure, typed, since = self._delivery.unsure_of(job) if self._delivery else ([], 0, None)
         if since and ids.seconds_between(self.now, self._type_fails.get(jid) or since) < self.resume_wait_s:
             return False
         self._type_fails.pop(jid, None)
@@ -342,7 +272,7 @@ class TalkJobs:
                       job=jid, key=f"{jid}:a{att}:talk:silent")
             return self._lost(job, "talk: the agent never reported a status", key_part="silent")
         pending = self._pending(job)
-        if self._held_back(jid, pending):
+        if self._delivery and self._delivery.held_back(jid, pending):
             return
         if pending and self._may_type(job, backend, info, pending[0]) and self._talk_ready(mem, info):
             if self._type_input(job, backend, ref, info, pending[0], s):

@@ -257,7 +257,7 @@ goals are in the core:
   "Done run and talk jobs" below. Each finished job is handled on its own, when it is watched and
   when its input is typed: one that raises is left for a later pass and its line logged once while
   it lasts; only a core that does not answer (or answers 5xx) ends the pass. A job whose status
-  was not read is not judged by `_settle_open` / `_settle_unsure` in that pass, nor read again to type.
+  was not read is not judged by `InputDelivery.settle` in that pass, nor read again to type.
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.
@@ -417,7 +417,7 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   10 minutes. Once the wake and `max_resumes` (3) more starts failed (`gave_up(…)`, counted in memory),
   `tend()` hands the job to `recovery.decide`, which asks the manager. When such a job is cancelled, failed or
   lost and not retried within `resume_wait_s`, the runner withdraws the owner's own words and stores
-  `session.input.unconfirmed` for them, so the core tells him (`Runner._tell_unwoken`). A
+  `session.input.unconfirmed` for them, so the core tells him (`InputDelivery.not_woken`). A
   context rotation that cannot go ahead (the preflight fails, or the old terminal does not stop) keeps the
   mark of its context check, so it is tried again with the next check (`CONTEXT_CHECK_S`, or after a new turn)
   and logged once; `tend()` goes on with the job, and waiting words are typed into the old terminal. The
@@ -434,11 +434,24 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   stopped), `tend()` finds it by the label, stores it and keeps the terminal (`_store_resumed`). While the
   core does not take it, the pass reads the new agent's id from the label, never the row's. `_locate` gives
   a `ref` with the address the terminal has now, so a stop reaches it although the row has an old one.
+- The delivery of queued input lives in `roci/runner/delivery.py`: `InputDelivery`, built once by `Runner` as
+  `runner.delivery`. It types one input (`type_input(…)`) and follows it until its outcome is stored, over five
+  stores by input seq: `open`, `unsure`, `untyped` and `outbox` with one small record each, and `no_sign`; `untold`
+  has the words of a job that will not be typed. Per pass the runner calls `store_outcomes()` before it tends any
+  job, `held_back(…)` before it types, and `settle(skip=…)` in its step `_settle_inputs`, for the jobs that are over
+  and the active ones. That step is still part of `_tend_finished_inputs`, so a pass that the core ends while it
+  watches the finished jobs does not come to it. Around a nudge it calls `last_look(…)` and `mark_no_sign(…)`; for a
+  wake `not_woken(…)` and `woken(…)`; `give_up(…)` for words that cannot be typed. `TalkJobs` asks it `unsure_of(…)`
+  and `held_back(…)`. What is next in the inbox and whether it may be typed now stay on the runner (`_pending`,
+  `_next_input`, `_may_type`), and so does `Runner._type_input`, which first asks the sleeper whether an older
+  runner typed it. The class gets the runner itself but uses only what `delivery.Host` names. The rules without
+  state (`open_inputs`, `unsure_inputs`, the event names) are in the same module; `talking.py` still has the names.
+  A test can build one with no `Runner` and no store (`tests/runner/test_delivery.py`).
 - Talk jobs live in `roci/runner/talking.py`: `TalkJobs`, built once by `Runner` as `runner.talking`.
   `start()` calls `new_pass()` (always a new count of talk starts), `tick()` calls `begin_tick()` (a new
   count only when the clock moved on). `start_job()` calls `start_talk(…)` and `tend()` calls
-  `tend_talk(…)` for a job of mode `talk`; `_start_session` asks `talk_tab(…)`, and `_resume` uses
-  `talk_retry(…)`, `talk_worked(…)` and `fresh_note(…)`. Starting, resuming and typing into the terminal
+  `tend_talk(…)` for a job of mode `talk`; `_start_session` asks `talk_tab(…)`, and `_resume` calls
+  `resumed(…)` or `resume_failed(…)`, and `fresh_note(…)`. Starting, resuming and typing into the terminal
   stay on the runner, and `memory()` still rebuilds a talk job's memory after a restart. Each argument
   is a function that asks the runner at the call, as for `SessionSleeper`. A test can build one with no
   `Runner` and no store (`tests/runner/test_talking.py`).
@@ -1171,30 +1184,31 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   typed again: the job then waits the start grace again, from the first tick after the failure, and ends
   `ok` only when the agent was seen busy or on a later turn with no other input to explain it. Else it
   ends `{verdict: partial, summary, unsure_inputs: [<input seq>, …]}`, also when other input was answered.
-  `talking.unsure_inputs` (pure) reads all of this from the stored events (the `inbox:<seq>:unsure` note),
+  `delivery.unsure_inputs` (pure) reads all of this from the stored events (the `inbox:<seq>:unsure` note),
   so a restart loses nothing. Input with no stored outcome (below) is unsure too. For each seq `engine.talk.tell_unsure` (in `Core.step`) sends one
   `telegram.send` problem, key `inbox:<seq>:unsure:told`, quoting the words (an answer to a question: see the last
   part of "Done run and talk jobs" below). Never nudged (`recovery.decide(talk=True)`), no manager (a manager action ends it
   `lost`), no adapter observe; blocked asks as ever. A lost terminal is resumed like a run job's, by
   id with no first message; a resume that fails (or fails to come back) ends it `lost`.
-- The outcome of typing (`Runner._type_input`): `session.input.sent` is stored before the text is typed and
+- The outcome of typing (`roci/runner/delivery.py`, `InputDelivery.type_input`; the names in this point and the next
+  two are its own): `session.input.sent` is stored before the text is typed and
   carries `tracked: true`, which promises an outcome: `session.input.typed {job, input_seq}` (key
   `inbox:<seq>:typed`) once the typing worked, the input queued again (`inbox:<seq>:again`) after a
   `status_mismatch` or a lost answer to `session.input.sent` (next point), else the note or event of an unsure
-  input. A tracked one with none is open (`talking.open_inputs`, pure): the runner stopped in between, or the
+  input. A tracked one with none is open (`open_inputs`, pure): the runner stopped in between, or the
   core did not take the outcome. A success or a second queueing the
-  core did not take is stored on a later pass (`_store_outcomes`); after a restart the runner reads its own
-  open inputs back from the events (`_seed_open`). `_settle_open` gives each an outcome and types nothing:
-  `session.input.typed {seen: true}` when `talking.unsure_inputs` finds a sign that it arrived; on a job that
+  core did not take is stored on a later pass (`store_outcomes`); after a restart the runner reads its own
+  open inputs back from the events (`seed_open`). `_settle_open` gives each an outcome and types nothing:
+  `session.input.typed {seen: true}` when `unsure_inputs` finds a sign that it arrived; on a job that
   is over `session.input.unsure`, followed up as below; on an active run job what a known failure gets (next
   point) once the start grace has passed, or just before a nudge. An active talk job counts it when it ends. A
   `session.input.sent` without `tracked` (an older runner, or words one typed when it woke the session) is
   never open.
 - When storing `session.input.sent` fails, nothing is typed, but the core may have stored it and only its answer
-  was lost. The runner keeps such input in memory (`_untyped`) and looks at once and before each pass
+  was lost. The runner keeps such input in memory (`untyped`) and looks at once and before each pass
   (`_queue_untyped`): still in the inbox → it is typed as usual; `sent` stored by this runner → it is queued
   again as it was (`_again`: every field, `order` = its old place, key `inbox:<seq>:again`) and typed once. Until
-  the core took that, nothing else is typed into the job, and it is neither nudged nor ended (`_held_back`, also
+  the core took that, nothing else is typed into the job, and it is neither nudged nor ended (`held_back`, also
   after a `status_mismatch`). When the job is cancelled, failed or lost by then, the owner's own words wait the
   start grace for a retry and are then followed up as unsure, with no sign counted (`_told_when_over`); what
   else waits in the inbox of such a job is handled as ever. A runner that stops before the second queueing does
@@ -1206,7 +1220,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   `session.input.unconfirmed` as a done job (next point), so the owner is told once, also when the job ends, is
   lost or is cancelled during the wait. Just before Roci nudges the agent the wait ends (`last_look`), because
   the agent's next turn is then no sign; what the core did not take at that moment has no sign from then on
-  (`_no_sign`, in memory). `session.input.sent` of such input carries `nudged`: true when a nudge typed on this
+  (`no_sign`, in memory). `session.input.sent` of such input carries `nudged`: true when a nudge typed on this
   turn is not answered yet, so nothing is a sign, else false. Without the field (an older runner)
   there is only the note. The job's state, result and nudges do not change.
 - Key presses (y, enter, esc, ctrl-c; `roci/keypress.py`) are no input. `keypress.press` serves
@@ -1240,7 +1254,7 @@ Private pack (the owner's own repo and team names live there, never in core). Ev
   progress note and sends no new result, so the runner stores `session.input.unsure {job, input_seq, session,
   turn, error}` (key `inbox:<seq>:unsure:done`), also when the job ended (or was lost or cancelled) during the typing. Once the start
   grace has passed it stores `session.input.unconfirmed {job, input_seq}` (key `inbox:<seq>:unconfirmed`),
-  unless `talking.unsure_inputs` finds a sign that the input arrived (`Runner._settle_unsure`). One whose
+  unless `delivery.unsure_inputs` finds a sign that the input arrived (`InputDelivery._settle_unsure`). One whose
   answer to `session.input.unsure` was lost is followed up too, on every kind of job (`_settle_open`). After a
   restart the runner reads its own unsure inputs with no outcome back from the events (`_seed_unsure`), and
   the wait starts again. On `session.input.unconfirmed` `engine.talk.tell_unsure` tells the owner, with the
