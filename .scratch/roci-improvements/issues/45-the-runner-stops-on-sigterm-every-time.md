@@ -7,7 +7,7 @@
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced on main first, with the numbers (runs, hangs)
 - [ ] Tests first, failing on main, raising the signal at the exact moment as ticket 44's tests do
