@@ -148,6 +148,31 @@ class LiveTest(RehearsalCase):
         self.assertEqual((code, failed(lines)), (1, ["errors"]), out)
         self.assertIn("core:error:keep: RuntimeError: boom", lines["errors"])
 
+    def test_a_doctor_check_that_may_fail_is_a_note(self):
+        home, route = self.home, ("--doctor-may-fail", "tailnet route")
+        code, lines, out = run_smoke(home, *route)
+        self.assertEqual((code, failed(lines)), (0, []), out)       # it passes: no error, and no note
+        self.assertNotIn("doctor may fail", lines, out)
+
+        path = os.path.join(home.bin, "tailscale")
+        with open(path, encoding="utf-8") as f:
+            works = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        try:
+            unnamed, named, other = (run_smoke(home, *a) for a in ((), route, ("--doctor-may-fail", "api")))
+        finally:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(works)
+        why = "tailnet route: tailscale serve status failed"
+        for code, lines, out in (unnamed, other):
+            self.assertEqual((code, failed(lines)), (1, ["doctor"]), out)
+            self.assertEqual(lines["doctor"], f"FAIL doctor: {why}")
+            self.assertNotIn("doctor may fail", lines, out)
+        self.assertEqual((named[0], failed(named[1])), (0, []), named[2])
+        self.assertEqual(named[1]["doctor may fail"], f"note doctor may fail: {why}")
+        self.assertTrue(named[2].endswith("PASSED\n"), named[2])
+
     def test_the_paused_packs_are_those_named(self):
         home = self.home
         code, lines, out = run_smoke(home, "--paused", "rehearsal")
@@ -189,6 +214,36 @@ class LiveTest(RehearsalCase):
         self.assertEqual((code, failed(lines)), (1, ["paused packs"]), out)
         self.assertEqual(out.count("--- message "), 1, out)
         self.assertIn("failed.\n- paused packs: rehearsal is not paused", out)
+
+
+class GoalErrorTest(RehearsalCase):
+    def test_the_error_key_of_a_goal_fails_until_the_goal_is_over(self):
+        home = make_home(self)
+        home.start()
+        home.wait_event("runner.online", lambda e: "runner" in e["body"])
+        log = os.path.join(home.state, "logs", f"runner-{home.machine}.log")
+        home.until(lambda: os.path.exists(log), "the runner's log")
+        done = home.start_goal(["result", "--ok", "--summary", "done"])
+        home.wait_event("goal.state", lambda e: e["goal"] == done and e["body"]["state"] == "done")
+        goal = home.start_goal(["wait"], kind="rehearsal-open")
+        home.wait_event("job.started", lambda e: e["goal"] == goal)
+        with database(home) as c:
+            c.executemany("INSERT INTO kv(key, value) VALUES(?, ?)",
+                          [(f"core:error:{done}", "EngineError: one"), (f"core:error:{goal}", "EngineError: two")])
+            c.commit()
+
+        code, lines, out = run_smoke(home)
+        self.assertEqual((code, failed(lines)), (1, ["errors"]), out)
+        self.assertEqual(lines["errors"], f"FAIL errors: core:error:{goal}: EngineError: two")
+        self.assertEqual(lines["errors of ended goals"],
+                         f"note errors of ended goals: core:error:{done} (goal done): EngineError: one")
+
+        self.assertEqual(home.roci("stop", goal).returncode, 0)
+        home.wait_event("goal.state", lambda e: e["goal"] == goal and e["body"]["state"] == "dropped")
+        code, lines, out = run_smoke(home)
+        self.assertEqual((code, failed(lines)), (0, []), out)
+        self.assertIn(f"core:error:{done} (goal done): EngineError: one", lines["errors of ended goals"])
+        self.assertIn(f"core:error:{goal} (goal dropped): EngineError: two", lines["errors of ended goals"])
 
 
 class PlainCopyTest(RehearsalCase):
@@ -271,6 +326,24 @@ class RulesTest(unittest.TestCase):
         self.assertIs(judge(["all"], {"a"}, ["all"])[0], True)
         self.assertIs(judge(["x"], None, ["a"])[0], False)
         self.assertIsNone(judge(["a"], {"a"}, [])[0])
+
+    def test_only_the_errors_of_ended_goals_are_let_through(self):
+        for state, over in (("open", False), ("waiting_you", False), ("parked", False), ("done", True),
+                            ("dropped", True), (None, False)):          # None: no such goal
+            bad, ended = smoke.judge_errors({"G-1": "E: x"}, {"G-1": state} if state else {})
+            self.assertEqual((bad, ended), ([], [f"core:error:G-1 (goal {state}): E: x"]) if over else
+                             (["core:error:G-1: E: x"], []), state)
+        self.assertEqual(smoke.judge_errors({"keep": "E: x"}, {"G-1": "done"}), (["core:error:keep: E: x"], []))
+
+    def test_only_the_named_doctor_checks_may_fail(self):
+        route, trigger = "tailnet route: no path", "trigger:a:b: never polled"
+        for named, bad, allowed in (
+                ([], [route, trigger], []),
+                (["tailnet route"], [trigger], [route]),
+                (["tailnet route", "trigger:a:b"], [], [route, trigger]),
+                (["tailnet", "trigger", "trigger:a", "never polled"], [route, trigger], [])):   # the whole name
+            self.assertEqual(smoke.judge_doctor([route, trigger], named), (bad, allowed), named)
+        self.assertEqual(smoke.judge_doctor(["packs"], ["packs"]), ([], ["packs"]))     # a line with no detail
 
     def in_zone(self, zone):
         """The rest of the test runs in this time zone."""

@@ -1,7 +1,8 @@
 """Smoke check of a running instance, for example after an update. RUN BY HAND, on the machine the
 core runs on; the rehearsal runs it too (`tests/rehearsal/test_instance_smoke.py`).
 
-    python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]... [--tell]
+    python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]...
+        [--doctor-may-fail <check>]... [--tell]
 
 One line per check: `ok`, `FAIL`, or `note` for what it cannot know or does not judge. Exit 0 when
 no check failed, 1 when one did, 2 when the config cannot be read.
@@ -10,10 +11,12 @@ no check failed, 1 when one did, 2 when the config cannot be read.
 - core commit, runner commit: each was started from the commit now in `core/` (the `commit` it
   stored when it started, `roci/commit.py`). "unknown" when `core/` is a plain copy. `core/` is the
   one beside the config's folder, else the checkout this script is in.
-- doctor: `roci doctor` has no failed check.
+- doctor: `roci doctor` has no failed check but those named with `--doctor-may-fail` (the whole name
+  of the check, as `roci doctor` prints it: "tailnet route"); such a failure is a note.
 - api: it answers on the configured address.
 - paused packs: exactly those named with `--paused`; with none named it only lists them.
-- errors: no `core:error:*` key is set.
+- errors: no `core:error:*` key is set. The key of a goal that is over (done or dropped) is a note:
+  the core never removes it.
 - core log, runner log: no traceback since that process started.
 
 It only reads: the process list, the config, the packs, the logs, the API (GET) and the database
@@ -45,6 +48,7 @@ from roci.cli.client import Client  # noqa: E402
 from roci.cli.doctor import Report  # noqa: E402
 from roci.cli.main import main as roci  # noqa: E402
 from roci.config import ConfigError, load_config  # noqa: E402
+from roci.model import GOAL_FINAL  # noqa: E402
 from roci.packs import load_packs  # noqa: E402
 from roci.runtime.ctx import Scrubber  # noqa: E402
 from roci.secrets import secret  # noqa: E402
@@ -131,8 +135,8 @@ def find(cfg) -> dict:
 # --- what the instance stored ----------------------------------------------------------------
 
 def stored(cfg) -> dict:
-    """`{core, runner, paused, errors}` from the database: the newest start of each process
-    (`(time, body)` or None), the paused scopes and the `core:error:*` keys."""
+    """`{core, runner, paused, errors, goals}` from the database: the newest start of each process
+    (`(time, body)` or None), the paused scopes, the `core:error:*` keys and each goal's state."""
     db = cfg.db_path
     # On a stopped instance's database a read-only connection leaves `-wal` and `-shm` files behind.
     # There nobody writes, so it can be read as a fixed file, which leaves none.
@@ -153,7 +157,8 @@ def stored(cfg) -> dict:
         return {"core": newest("core.started", lambda b: True),
                 # the core stores one every 10 minutes too; only the runner's own names the runner
                 "runner": newest("runner.online", lambda b: b.get("runner") and b.get("machine") == cfg.machine),
-                "paused": list(keys("fold:paused:")), "errors": keys("core:error:")}
+                "paused": list(keys("fold:paused:")), "errors": keys("core:error:"),
+                "goals": dict(c.execute("SELECT id, state FROM goals"))}
 
 
 def core_folder(cfg) -> str:
@@ -230,11 +235,31 @@ def judge_paused(paused: list, packs, named: list) -> tuple:
     return not wrong, "; ".join(wrong) + also if wrong else ", ".join(of_packs or named) + also
 
 
+def judge_errors(errors: dict, goals: dict) -> tuple:
+    """`(errors that count, errors of goals that are over)`, a text for each. `errors`: the
+    `core:error:*` keys without that prefix; `goals`: the state of each goal the database knows."""
+    bad, over = [], []
+    for name, error in errors.items():
+        state = goals.get(name)
+        if state in GOAL_FINAL:
+            over.append(f"core:error:{name} (goal {state}): {error}")
+        else:
+            bad.append(f"core:error:{name}: {error}")
+    return bad, over
+
+
+def judge_doctor(failures: list, may_fail: list) -> tuple:
+    """`(failures that count, failures of the checks named in may_fail)`. `failures`: doctor's
+    failed lines, each `<check>: <detail>` or `<check>`."""
+    allowed = [f for f in failures if any(f == name or f.startswith(name + ": ") for name in may_fail)]
+    return [f for f in failures if f not in allowed], allowed
+
+
 def clock(t: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
 
 
-def check(cfg, named: list) -> Report:
+def check(cfg, named: list, may_fail: list) -> Report:
     r = Report()
 
     def say(name, verdict, text):
@@ -278,9 +303,12 @@ def check(cfg, named: list) -> Report:
         out, env = io.StringIO(), {k: v for k, v in os.environ.items() if k != "ROCI_URL"}
         code = roci(["doctor", "--config", cfg.path], env=env, out=out, err=out)
         lines = out.getvalue().splitlines()
-        bad = [ln[5:] for ln in lines if ln.startswith("FAIL ")]
-        r.check("doctor", code == 0, "; ".join(bad) or (f"{sum(ln.startswith('ok ') for ln in lines)} checks"
-                                                        if code == 0 else f"exit {code}"))
+        bad, allowed = judge_doctor([ln[5:] for ln in lines if ln.startswith("FAIL ")], may_fail)
+        ok = not bad and (code == 0 or bool(allowed))       # it exits 1 for the allowed ones too
+        r.check("doctor", ok, "; ".join(bad) or (f"{sum(ln.startswith('ok ') for ln in lines)} checks"
+                                                 if ok else f"exit {code}"))
+        if allowed:
+            r.note(f"doctor may fail: {'; '.join(allowed)}")
 
     host = cfg.api_host if cfg.api_host not in ("0.0.0.0", "") else "127.0.0.1"
     url = f"http://{host}:{cfg.api_port}"
@@ -299,8 +327,10 @@ def check(cfg, named: list) -> Report:
         except Exception:       # noqa: BLE001 — doctor's `packs` line says why
             packs = None
         say("paused packs", *judge_paused(db["paused"], packs, named))
-        r.check("errors", not db["errors"], "; ".join(f"core:error:{k}: {v}" for k, v in db["errors"].items())
-                or "no core:error key")
+        bad, over = judge_errors(db["errors"], db["goals"])
+        r.check("errors", not bad, "; ".join(bad) or "no core:error key" + (" but of ended goals" if over else ""))
+        if over:
+            r.note(f"errors of ended goals: {'; '.join(over)}")
 
     for name, _, log in parts:
         path = os.path.join(cfg.logs_dir, log)
@@ -343,6 +373,8 @@ def main(argv=None) -> int:
     ap.add_argument("--config", required=True, help="the instance config (instance/<name>.toml)")
     ap.add_argument("--paused", action="append", default=[], metavar="PACK",
                     help="a pack that must be paused (repeat); every other pack must not be")
+    ap.add_argument("--doctor-may-fail", action="append", default=[], metavar="CHECK",
+                    help='a `roci doctor` check that may fail on this home, e.g. "tailnet route" (repeat)')
     ap.add_argument("--tell", action="store_true", help="also send the owner one Telegram message")
     a = ap.parse_args(argv)
     try:
@@ -351,7 +383,7 @@ def main(argv=None) -> int:
         print(f"instance_smoke: {e}", file=sys.stderr)
         return 2
     scrub = Scrubber()
-    rep = check(cfg, a.paused)
+    rep = check(cfg, a.paused, a.doctor_may_fail)
     if a.tell:
         tell(cfg, rep, scrub)
     for line in rep.lines:
