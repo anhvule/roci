@@ -35,6 +35,7 @@ import sys
 import threading
 
 from .. import ids, instance
+from ..once import Once
 
 WANTED_KV = "restart:wanted"
 STATE_KV = "restart:state"        # last check: {at, safe, blockers}
@@ -138,7 +139,7 @@ class RestartService:
         self.auto = sec.get("auto", True) is not False
         self.check_s = float(check_s if check_s is not None else sec.get("check_s", 5))
         self.tell_after_s = float(sec.get("tell_after_s", 900))
-        self._wait_error: str | None = None     # the last such error logged by `_maybe_tell`
+        self._wait_errors = Once()              # the last such error logged by `_maybe_tell`
         self.hc = str(sec.get("hc") or os.environ.get("HC") or "hc")
         self.machine = getattr(config, "machine", None)
         self._extra = extra or (lambda: [])
@@ -191,10 +192,10 @@ class RestartService:
             waited = (ids.parse_ts(now) - ids.parse_ts(w["at"])).total_seconds()
         except Exception as e:
             text = f"{type(e).__name__}: {e}"
-            if text != self._wait_error:        # this runs every `check_s`
-                self._wait_error = text
+            if self._wait_errors.changed("wait", text):     # this runs every `check_s`
                 self.log.warning("how long the restart has waited is not known: %s", text)
             return
+        self._wait_errors.forget("wait")
         if waited < self.tell_after_s:
             return
         self.store.kv_set(TOLD_KV, w["at"])

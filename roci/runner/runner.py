@@ -27,6 +27,7 @@ from ..config import AUTO_MACHINE, machine_accounts, machine_priority, machine_w
 from ..engine.templates import TemplateError
 from ..keypress import CARD_SCREEN, CARD_SCREEN_MAX, old_press, on_card
 from ..model import GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOLDS_LEASE, PICK_VIA, is_own_space
+from ..once import Once
 from ..quota import detect_rate_limit, job_role
 from ..talk import format_answer
 from . import hosts as H
@@ -77,6 +78,7 @@ TALK = "talk"
 WATCHED_MODES = ("run", TALK)
 PROMPTLESS_EVERY_S = 60         # a promptless session's id lookup, at most this often
 FINISHED_LINES = 5              # different errors logged for one finished job until it goes well again
+FORGET_EVERY_S = 60             # how often what was logged about jobs that are gone is forgotten
 KEPT_SHELL_S = 15               # a kept shell is closed only after two readings this far apart
 # on a new terminal of a resume (not of a wake): the key of its `session.resumed`, and the agent's id
 RESUMED_LABEL = "roci.resumed"
@@ -159,7 +161,8 @@ class Runner:
         self.clock = clock
         self.new_uuid = new_uuid or (lambda: str(uuid.uuid4()))
         self.log = log or (lambda msg: None)
-        self._once_logged: set = set()        # what `_log_once` already logged
+        self._forgot_at: str | None = None  # when `_forget_gone` last ran
+        self._once = Once()                 # what `_log_once` already logged, by job, config section or adapter
         self.workdir_exists = workdir_exists
         self.heartbeat_s = heartbeat_s
         self.preflight_s = preflight_s
@@ -191,8 +194,8 @@ class Runner:
         self.adapters: dict[str, object] = {}
         self.typed: set = set()
         self._started_at: dict[str, str | None] = {}
-        self._resumed_stored: set = set()   # `RESUMED_LABEL` keys the core is known to have
-        self._resumed_found: set = set()    # those whose terminal was found before it was stored
+        self._resumed_stored = Once()       # job -> `RESUMED_LABEL` keys the core is known to have
+        self._resumed_found = Once()        # job -> those whose terminal was found before it was stored
         self.paused: str | None = None
         self._probe: dict | None = None     # the machine status probe's last result (`[status] probe`)
         self._probe_at = 0.0
@@ -217,7 +220,7 @@ class Runner:
         # [(attempt, since it is over), its words to tell, why]
         self._unwoken: dict = {}
         self._outbox: dict = {}             # input seq -> emit() of an outcome the core did not take yet
-        self._held_logged: set = set()
+        self._held_logged = Once()          # done job -> seqs of the input held back, as logged
         self._snaps: dict = {}              # per pass: backend -> {job: [SessionInfo]}
         self._live_rows: dict = {}          # per pass: backend -> [SessionInfo] | None (shared with sweep)
         # agent checks (hosts.py): None = no check (tests, a runner with no agents)
@@ -246,12 +249,13 @@ class Runner:
         self._lookups: dict = {}            # session id -> {job, goal, agent, cwd, first, since, …}
         self._continue_wait: dict = {}      # job -> when it first waited for the session it continues
         self._kept_seen: dict = {}          # session id -> first time it was seen as a kept shell
-        self._finished_said: dict = {}      # finished job id -> the lines logged about what goes wrong with it
+        self._finished_said = Once()        # finished job id -> the lines logged about what goes wrong with it
         self._finished_terminal = None      # the terminal of the finished job now handled, for that line
         self._finished_unread: set = set()  # finished jobs watched whose status of this pass is not stored
-        self._dialog_logged: set = set()    # dialog cards already logged (a refused pick or close)
+        self._pick_logged = Once()          # job -> dialogs with a pick that was not taken, as logged
+        self._dialog_left = Once()          # job -> dialogs the core refused to have closed: never tried again
         self.closing = Closing(os.path.join(self.state_dir, "dialogs.json"), lambda msg: self.log(msg))
-        self._closing_logged: set = set()   # dialogs whose first failed close is logged
+        self._closing_logged = Once()       # job -> dialogs whose first failed close is logged
         self._agent_quotas: dict = {}       # agent -> latest local quota probe dict
         self._quota_refresh_seen: str | None = None   # the core's last quota refresh ask handled
         self._rl_checked: set = set()       # (job, attempt, status) already scanned for rate limits
@@ -507,6 +511,10 @@ class Runner:
             self._keep_awake()
         except ClientError as e:
             self.log(f"keep awake: {e}")
+        try:
+            self._forget_gone()
+        except ClientError:
+            pass                    # the core does not answer, which the rest of the pass logs: later
 
     def _key_presses(self, step) -> None:
         try:
@@ -516,11 +524,32 @@ class Runner:
         except Exception as e:  # noqa: BLE001 — the jobs must go on
             self.log(f"key presses failed: {type(e).__name__}: {e}")
 
-    def _log_once(self, msg: str) -> None:
-        """For an error that would come back every tick: each distinct line is logged once."""
-        if msg not in self._once_logged:
-            self._once_logged.add(msg)
+    def _log_once(self, key: str, msg: str) -> None:
+        """For an error that would come back every tick: each distinct line is logged once, until `key` is
+        forgotten: a job once it is gone (`_forget_gone`), anything else once it works. Two jobs can share an
+        agent session and say the same about it: that is one line too."""
+        new = not self._once.anywhere(msg)
+        self._once.first(key, msg)
+        if new:
             self.log(msg)
+
+    def _forget_gone(self) -> None:
+        """What was logged or noted about a job goes once the job is gone: this runner neither holds nor watches
+        it, and it cannot start again (a failed or lost one can, until its goal is over)."""
+        if self._forgot_at is not None and ids.seconds_between(self.now, self._forgot_at) < FORGET_EVERY_S:
+            return
+        self._forgot_at = self.now
+        noted = (self._once, self._resumed_stored, self._resumed_found, self._held_logged, self._pick_logged,
+                 self._dialog_left, self._closing_logged, *self.sleeping.noted())
+        jobs = {k for said in noted for k in said.keys() if ids.is_id(k, "J")}
+        for jid in jobs.difference(self.held, self._finished, self._finished_inbox, self._not_withdrawn,
+                                   self.sleeping.jobs()):
+            job = self.client.get_job(jid)
+            if job is not None and job["state"] not in ("done", "cancelled", "cleaned") \
+                    and (self.client.get_goal(job["goal"]) or {}).get("state") not in GOAL_FINAL:
+                continue
+            for said in noted:
+                said.forget(jid)
 
     def _keep_awake(self) -> None:
         if self.awake is not None:
@@ -948,8 +977,9 @@ class Runner:
         try:
             v = sec(name) if callable(sec) else {}
         except Exception as e:  # noqa: BLE001 — a test double or odd config reads as empty
-            self._log_once(f"config section {name} not read: {type(e).__name__}: {e}")
-            v = {}
+            self._log_once(f"config section {name}", f"config section {name} not read: {type(e).__name__}: {e}")
+            return {}
+        self._once.forget(f"config section {name}")
         return v if isinstance(v, dict) else {}
 
     def _maybe_probe(self) -> None:
@@ -1075,8 +1105,9 @@ class Runner:
             try:
                 ad = self.adapter(w)
             except Exception as e:  # noqa: BLE001
-                self._log_once(f"{w.name}: adapter not loaded: {type(e).__name__}: {e}")
+                self._log_once(f"adapter of {w.name}", f"{w.name}: adapter not loaded: {type(e).__name__}: {e}")
                 continue
+            self._once.forget(f"adapter of {w.name}")
             cls = type(ad)
             if cls in seen_cls:
                 continue
@@ -1763,7 +1794,8 @@ class Runner:
     def _rest_guard(backend, ref, info) -> str | None:
         """The `only_if` for a send into an agent at rest: `idle`, `""` (none), or None when it
         is not at rest. `hc send --if` knows only `idle` and `working`, so for `done` (Claude
-        after a turn) the guard is a fresh look right before the send; the gap is one hc call."""
+        after a turn) the guard is a fresh look before the send. The gap is that one hc call, and for queued
+        input also storing its `session.input.sent` (`_type_input`)."""
         if info.status == "idle":
             return "idle"
         now = backend.info(ref)
@@ -1865,7 +1897,7 @@ class Runner:
                       job=jid, key=f"inbox:{seq}:withdrawn")
         except ClientError as e:
             self._not_withdrawn.add(jid)
-            self._log_once(f"{jid}: {what} not withdrawn yet: {e}")
+            self._log_once(jid, f"{jid}: {what} not withdrawn yet: {e}")
 
     def _without_old_presses(self, job, pending: list, bodies: dict, withdraw: bool) -> list:
         """A key press that a core before `session.keys.queued` stored as input is never typed. One the core
@@ -2227,7 +2259,7 @@ class Runner:
         for jid in sorted(self._finished_inbox - unread):
             self._finished_step(self._type_finished, jid, failed)
         # a job that went well again, or is not looked at any more: what goes wrong with it next is new
-        self._finished_said = {jid: said for jid, said in self._finished_said.items() if jid in failed}
+        self._finished_said.keep(failed)
 
     def _finished_step(self, step, jid: str, failed: set) -> None:
         """`step(jid)` for one finished job. When it goes wrong (its terminal cannot be read, say) the job
@@ -2242,9 +2274,7 @@ class Runner:
             failed.add(jid)
             line = (f"{jid}: finished-job input for {self._finished_terminal or 'its session'} failed, "
                     f"tried again later: {type(e).__name__}: {e}")
-            said = self._finished_said.setdefault(jid, set())
-            if line not in said and len(said) < FINISHED_LINES:
-                said.add(line)
+            if self._finished_said.first(jid, line, most=FINISHED_LINES):
                 self.log(line)
 
     def _type_finished(self, jid: str) -> None:
@@ -2301,8 +2331,7 @@ class Runner:
         if not owner and self._used_since_result(job, s, info):
             # hc does not say whether someone attached; a turn Roci did not type means the
             # owner (or someone) used the session after the result: never type over that
-            if pending[0]["seq"] not in self._held_logged:
-                self._held_logged.add(pending[0]["seq"])
+            if self._held_logged.first(jid, pending[0]["seq"]):
                 self.log(f"{jid}: queued input {pending[0]['seq']} held: the session was used after "
                          "the job's result")
             return
@@ -2581,18 +2610,17 @@ class Runner:
         kept: True. While the core does not take it, the pass goes on with the new agent's id in `s`: the
         row has the id of the agent before, whose context is not this one's."""
         key = info.labels.get(RESUMED_LABEL) if info.exists else None
-        if not key or key in self._resumed_stored or not key.startswith(f"{s['id']}:"):
+        if not key or self._resumed_stored.has(job["id"], key) or not key.startswith(f"{s['id']}:"):
             return False
         evs = [e for e in self.client.events(goal=job["goal"], type="session.resumed", all_pages=True)
                if (e.get("body") or {}).get("session") == s["id"]]
         mine = next((e for e in evs if e.get("key") == key), None)
         if mine is not None and any(int(e["seq"]) >= int(mine["seq"]) and not e["body"].get("_rejected")
                                     for e in evs):
-            self._resumed_stored.add(key)       # it, or a later one, is in the row
+            self._resumed_stored.first(job["id"], key)      # it, or a later one, is in the row
             return False
         agent_session = info.labels.get(AGENT_SESSION_LABEL)
-        if key not in self._resumed_found:
-            self._resumed_found.add(key)
+        if self._resumed_found.first(job["id"], key):
             mem = self.memory(job, s, s.get("status"))
             mem.resume_failed, mem.start_turn, mem.input_turn = False, 0, 0
             if not mem.resume_pending:
@@ -2606,12 +2634,12 @@ class Runner:
             body["reason"] = "context_limit"
         try:
             ev = mine or self.emit("session.resumed", body, job=job["id"], key=key)
-            if self.sleeping._taken(ev, key, what):
-                self._resumed_stored.add(key)
+            if self.sleeping._taken(ev, job["id"], key, what):
+                self._resumed_stored.first(job["id"], key)
                 self.log(f"{what} was already started: kept")
                 return True
         except ClientError as e:
-            self._log_once(f"{what} is not stored yet: {e}")
+            self._log_once(job["id"], f"{what} is not stored yet: {e}")
         s["agent_session"] = agent_session
         return False
 
@@ -2646,7 +2674,7 @@ class Runner:
             cwd = s.get("cwd")
             kw = {}
             if self.usage_reader is H.read_session_usage:
-                kw["log"] = self._log_once
+                kw["log"] = lambda msg: self._log_once(job.get("id"), msg)
                 if self.hosts is not None and getattr(self.hosts, "codex_sessions", None):
                     kw["codex_dir"] = self.hosts.codex_sessions
             usage = self.usage_reader(agent, sid, cwd, **kw)
@@ -2654,7 +2682,7 @@ class Runner:
                 return None
             return {"source": "measured", **usage}
         except Exception as e:  # noqa: BLE001 — telemetry must never slow down or fail a job
-            self._log_once(f"{job.get('id')}: session usage not read: {type(e).__name__}: {e}")
+            self._log_once(job.get("id"), f"{job.get('id')}: session usage not read: {type(e).__name__}: {e}")
             return None
 
     def _maybe_report_usage(self, job: dict) -> None:
@@ -2863,8 +2891,7 @@ class Runner:
             if pick and state == "open":
                 if seen:
                     self._dialog_pick(job, c, kind, row, pick, base)
-                elif base not in self._dialog_logged:
-                    self._dialog_logged.add(base)
+                elif self._pick_logged.first(jid, base):
                     self.log(f"{jid}: a pick on {c['ask']} is not taken: the runner never saw that dialog open")
             elif not pick and state != "settled":
                 waits = waits or still
@@ -2890,10 +2917,10 @@ class Runner:
                 ev = self.emit("you.tapped", {"ref": row["id"], "via": PICK_VIA,
                                               "option": "send" if writes[str(option)] else "skip"}, **refs)
         why = "it names no option of the card" if ev is None else (ev.get("body") or {}).get("_rejected")
-        if why and base not in self._dialog_logged:
-            self._dialog_logged.add(base)
-            self.log(f"{jid}: the pick on {card['ask']} is not taken: {why}")
-        elif not why:
+        if why:
+            if self._pick_logged.first(jid, base):
+                self.log(f"{jid}: the pick on {card['ask']} is not taken: {why}")
+        else:
             self.log(f"{jid}: {card['ask']} answered in the terminal ({option if option is not None else 'his words'})")
 
     def _dialog_close(self, job, s, ref, info, backend, card, kind, row, base, evs) -> None:
@@ -2902,14 +2929,15 @@ class Runner:
         made again only into that dialog (`_dialog_again`). A question's answer is typed by the usual queue once
         the agent is at rest; a result card gets one line saying what Roci did."""
         jid, key = job["id"], base + ":closed"
-        if base in self._dialog_logged:
+        # a pick that was not taken keeps the dialog open too, although nothing refused to close it (ticket 45)
+        if self._dialog_left.has(jid, base) or self._pick_logged.has(jid, base):
             return
         marker = next((e for e in evs if e.get("key") == key), None)
         if marker is not None:
             if (marker.get("body") or {}).get("_rejected"):
                 return self.closing.drop(base)      # refused, and that reply was lost: left open
             return self._dialog_again(job, s, ref, info, backend, card, base)
-        screen, _ = self._dialog_screen(ref, backend, base)
+        screen, _ = self._dialog_screen(jid, ref, backend, base)
         if screen is None:
             self.closing.drop(base)     # pressed once all the same; a later try could not tell which dialog it is
         else:
@@ -2934,19 +2962,18 @@ class Runner:
                         f"closed: {did}. Write nothing for it yourself and do not raise it again."},
                 job=jid, key=key)
         if (ev.get("body") or {}).get("_rejected"):
-            self._dialog_logged.add(base)
+            self._dialog_left.first(jid, base)
             self.closing.drop(base)
             self.log(f"{jid}: dialog for {card['ask']} left open: {ev['body']['_rejected']}")
             return
         self._dialog_esc(jid, ref, backend, card, base, self.closing.get(base))
 
-    def _dialog_screen(self, ref, backend, base) -> tuple:
+    def _dialog_screen(self, jid, ref, backend, base) -> tuple:
         """`(hash, None)` of what the terminal shows, or `(None, why)`. An empty screen tells nothing apart."""
         try:
             text = backend.read(ref, 0)
         except Exception as e:  # noqa: BLE001 — a read that fails in any way must not keep the dialog open
-            if base not in self._closing_logged:
-                self._closing_logged.add(base)
+            if self._closing_logged.first(jid, base):
                 self.log(f"{base}: its screen was not read: {type(e).__name__}: {e}")
             return None, f"its screen was not read: {e}"
         return (screen_id(text), None) if text and text.strip() else (None, "its screen is empty")
@@ -2967,7 +2994,7 @@ class Runner:
             return
         if row["tries"] >= TRIES:
             return self._dialog_failed(job["id"], card, base, row, "the runner stopped at the last one")
-        screen, why = self._dialog_screen(ref, backend, base)
+        screen, why = self._dialog_screen(job["id"], ref, backend, base)
         if screen is not None and screen == row.get("screen"):
             self._dialog_esc(job["id"], ref, backend, card, base, row)
         else:
@@ -2999,12 +3026,8 @@ class Runner:
             return
         # the clock, not this pass's time: the failed call itself can take long
         self.closing.put(base, {**row, "at": self.clock()})
-        self._log_dialog(base, f"{jid}: dialog for {card['ask']} not closed yet, tried again: {why}")
-
-    def _log_dialog(self, base: str, msg: str) -> None:
-        if base not in self._closing_logged:
-            self._closing_logged.add(base)
-            self.log(msg)
+        if self._closing_logged.first(jid, base):
+            self.log(f"{jid}: dialog for {card['ask']} not closed yet, tried again: {why}")
 
     def _capture_rate_limit(self, job: dict, s: dict | None, backend, ref, text: str | None = None) -> dict | None:
         """Scan error output for a rate-limit / quota-exhaustion message; when detected, record

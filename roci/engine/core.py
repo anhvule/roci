@@ -3,19 +3,21 @@
 - `apply(store, commands, now, registry)` inserts each command whose key is new into
   `commands` and appends its event(s) in the same transaction (table of § 6).
 - `expired_leases(jobs, now)` and `due_timers(timers, now)` are pure functions of `now`.
-- `Core(store, registry).step(now)`: queued key presses that are old or late (`engine.presses`), then the
-  rehome pass (owner input stuck on a finished job with a closed or gone session goes on through the goal's talk
-  plan, `engine/talk.py`) and the
-  final-goal heal pass (clears stale paused/held keys, withdraws open questions and cancels leftover
-  active jobs on `done` / `dropped` goals); then each round, lost leases and due timers become events, then fold batch ->
-  evaluate every touched goal (final goals bypass pause) -> apply, until nothing new happens. Talk
-  jobs and their events never reach `evaluate`; a talk job's result only tells the owner which of his
-  messages may not have arrived (`engine.talk.tell_unsure`, also for `session.input.unconfirmed`). A notice
-  about an event that failed is tried again on each later step, before the rounds (`Core.tell_again`). After
-  the rounds, the owner hears of his answers that can never be typed (`engine.talk.undelivered`). Before the
-  rehome pass and after the rounds, the line of a closed dialog is withdrawn when the session that had the dialog
-  can never take it (`engine.talk.closed_dialogs`).
-  No threads; the runtime loop (T4) calls `step` on a wake-up or every 30 s.
+- `Core(store, registry).step(now)`, in this order:
+  1. The cutover of the messages about lost answers, on the first step only (`engine.talk.mark_answers`); queued
+     key presses that are old or late (`engine.presses`); the line of a closed dialog is withdrawn when the
+     session that had the dialog can never take it (`engine.talk.closed_dialogs`); owner input stuck on a
+     finished job with a closed or gone session goes on through the goal's talk plan (`engine.talk.rehome`).
+  2. The heal pass of final goals (clears stale paused/held keys, withdraws open questions and cancels leftover
+     active jobs on `done` / `dropped` goals), then the notices that failed in an earlier step (`Core.tell_again`).
+  3. The rounds, until nothing new happens: lost leases and due timers become events, then for the batch of new
+     events the owner is told of messages that may not have arrived (`engine.talk.tell_unsure`) and of what
+     became of his key presses (`engine.presses.tell`), then evaluate every touched goal (final goals bypass
+     pause) -> apply. Talk jobs and their events never reach `evaluate`.
+  4. The owner hears of his answers that can never be typed (`engine.talk.undelivered`), closed dialogs once
+     more, and every unfinished goal keeps its session open (`engine.talk.keep`).
+  An error in a pass of 1 or 4 costs only that pass (`Core._guarded`). No threads; the runtime loop
+  (`runtime/loop.py`) calls `step` on a wake-up, when a timer is due, or every 30 s.
 - `goal_created_event(...)` builds a `goal.created` event the way the engine would (workflow,
   start step, space); the API, the CLI and agents use it to start goals.
 """
@@ -31,6 +33,7 @@ from ..model import (GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOL
                      CancelJob, Command, CreateGoal, Event, MessageGoal, ReframeQuestion, RequestEffect, RetryJob, RouteQuestion,
                      SendInput, SetFact, SetGoalState, SetJobWorker, SetTimer, StartJob, WithdrawQuestion,
                      goal_auto_merge, is_own_space)
+from ..once import Once
 from . import presses
 from . import talk as talk_apply
 from .evaluate import EngineError, evaluate
@@ -295,13 +298,16 @@ class Core:
                  auto_agent_default: bool = False, tell_undelivered: bool = False,
                  owner_name: str = "Owner"):
         self.store, self.registry = store, registry
-        # on in the daemon only: without a runner (`engine/sim.py`, a pack's tests) no answer is ever typed
+        # Whether a runner works for this core: on in the daemon only (`engine/sim.py` and a pack's tests have none).
+        # Its name is from the first pass it gated. Without it no answer is ever typed (`undelivered`), no key is
+        # pressed (`key_presses`: giving up late ones) and no dialog is closed (`closed_dialogs`), so none of these run.
         self.tell_undelivered = tell_undelivered
         self.owner_name = owner_name            # who he is in an answer that is typed (`talk.format_answer`)
         self.keep_sessions = keep_sessions      # off only in tests of other passes
         self.auto_agent_default = auto_agent_default
         self.max_rounds, self.strict, self.lease_grace_s = max_rounds, strict, lease_grace_s
         self._defer_leases = False
+        self._failing = Once()      # the passes (`_guarded`) that failed when they last ran
 
     def sweep(self, now: str) -> int:
         """Append `job.lost` for expired leases and `timer.fired` for due timers."""
@@ -326,17 +332,45 @@ class Core:
         j = self.store.get_job(ev.job)
         return bool(j) and j.get("mode") in ("talk", "delegate")
 
-    def rehome(self, now: str) -> list:
-        """Owner input stuck on a finished job whose session is closed or gone goes on through the
-        goal's talk plan (`engine.talk.rehome`). Never stops the step."""
+    # The passes beside the workflow rounds, by the name in their kv key `core:error:<name>`, which holds the
+    # error while one fails. "unsure" has only notices (`_tell`); "keys" is the name of a pass and of notices.
+
+    PASSES = {"unsure": "telling the owner about messages that may be lost",
+              "answers": "storing from when on lost answers are told", "rehome": "moving stranded owner input",
+              "keys": "following up queued key presses",
+              "undelivered": "telling the owner about undelivered answers",
+              "dialog-lines": "withdrawing the lines of closed dialogs", "keep": "keeping agent sessions open"}
+    ERROR = "core:error:"
+
+    def _guarded(self, name: str, fn) -> list:
+        """What the pass `fn()` returns, or [] when it fails: that never stops the step. The traceback is logged
+        once while it goes on failing, and one line when it works again."""
         try:
-            return talk_apply.rehome(self.store, self.registry, now)
+            out = fn()
         except Exception as e:     # noqa: BLE001 — the workflow steps must go on
             if self.strict:
                 raise
-            _log.exception("moving stranded owner input failed")
-            self.store.kv_set("core:error:rehome", f"{type(e).__name__}: {e}"[:1000])
+            if self._failing.first(name):
+                _log.exception("%s failed", self.PASSES[name])
+            self.store.kv_set(self.ERROR + name, f"{type(e).__name__}: {e}"[:1000])
             return []
+        self._failing.forget(name)
+        self._clear_error(name)
+        return out or []
+
+    def _clear_error(self, name: str) -> None:
+        """Remove `core:error:<name>`, also one that an earlier process left, unless the pass of that name fails
+        now or a notice of that name is still to be told."""
+        if self._failing.has(name) or self.store.kv_get(self.ERROR + name) is None \
+                or self.store.kv_keys(f"{self.UNTOLD}{name}:"):
+            return
+        self.store.kv_set(self.ERROR + name, None)
+        _log.info("%s works again", self.PASSES[name])
+
+    def rehome(self, now: str) -> list:
+        """Owner input stuck on a finished job whose session is closed or gone goes on through the
+        goal's talk plan (`engine.talk.rehome`)."""
+        return self._guarded("rehome", lambda: talk_apply.rehome(self.store, self.registry, now))
 
     # What the owner is told about single events. An event whose notice failed is kept in kv
     # `core:untold:<pass>:<seq>` (its value: the error) until a later step tells it.
@@ -359,7 +393,7 @@ class Core:
                     continue            # kept and logged when this batch was read before
                 with self.store.tx():
                     self.store.kv_set(key, why)
-                    self.store.kv_set(f"core:error:{name}", why)
+                    self.store.kv_set(self.ERROR + name, why)
                 _log.exception("telling the owner about event %s (%s) failed; each later step tries again",
                                ev.seq, ev.type)
         return out
@@ -376,6 +410,8 @@ class Core:
                 if self.strict:
                     raise
                 _log.debug("telling the owner about event %s failed again: %s: %s", seq, type(e).__name__, e)
+        for name in passes:
+            self._clear_error(name)
 
     def tell_unsure(self, events, now: str) -> list:
         """The owner hears of each message that may not have reached its agent (`engine.talk.tell_unsure`)."""
@@ -387,58 +423,31 @@ class Core:
         if events is not None:
             self._tell("keys", presses.tell, events, now)
             return
-        try:
+
+        def follow_up():
             presses.withdraw_old(self.store, now)
-            if self.tell_undelivered:       # without a runner no key is ever pressed
+            if self.tell_undelivered:
                 presses.give_up(self.store, now)
-        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
-            if self.strict:
-                raise
-            _log.exception("following up queued key presses failed")
-            self.store.kv_set("core:error:keys", f"{type(e).__name__}: {e}"[:1000])
+        self._guarded("keys", follow_up)
 
     def undelivered(self, now: str) -> list:
-        """The owner hears of each answer of his that can never be typed (`engine.talk.undelivered`).
-        Never stops the step."""
+        """The owner hears of each answer of his that can never be typed (`engine.talk.undelivered`)."""
         if not self.tell_undelivered:
             return []
-        try:
-            return talk_apply.undelivered(self.store, self.registry, now,
-                                          int(self.store.kv_get(self.CURSOR, 0) or 0), self.owner_name)
-        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
-            if self.strict:
-                raise
-            _log.exception("telling the owner about undelivered answers failed")
-            self.store.kv_set("core:error:undelivered", f"{type(e).__name__}: {e}"[:1000])
-            return []
+        return self._guarded("undelivered", lambda: talk_apply.undelivered(
+            self.store, self.registry, now, int(self.store.kv_get(self.CURSOR, 0) or 0), self.owner_name))
 
     def closed_dialogs(self, now: str) -> list:
-        """A line for the agent of a closed dialog never waits for another session (`engine.talk.closed_dialogs`).
-        Never stops the step."""
-        if not self.tell_undelivered:       # without a runner no dialog is ever closed
+        """A line for the agent of a closed dialog never waits for another session (`engine.talk.closed_dialogs`)."""
+        if not self.tell_undelivered:
             return []
-        try:
-            return talk_apply.closed_dialogs(self.store, now)
-        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
-            if self.strict:
-                raise
-            _log.exception("withdrawing the lines of closed dialogs failed")
-            self.store.kv_set("core:error:dialog-lines", f"{type(e).__name__}: {e}"[:1000])
-            return []
+        return self._guarded("dialog-lines", lambda: talk_apply.closed_dialogs(self.store, now))
 
     def keep(self, now: str) -> list:
-        """Every unfinished goal keeps its agent session open (`engine.talk.keep`). Never stops
-        the step."""
+        """Every unfinished goal keeps its agent session open (`engine.talk.keep`)."""
         if not self.keep_sessions:
             return []
-        try:
-            return talk_apply.keep(self.store, self.registry, now)
-        except Exception as e:     # noqa: BLE001 — the workflow steps must go on
-            if self.strict:
-                raise
-            _log.exception("keeping agent sessions open failed")
-            self.store.kv_set("core:error:keep", f"{type(e).__name__}: {e}"[:1000])
-            return []
+        return self._guarded("keep", lambda: talk_apply.keep(self.store, self.registry, now))
 
     def _heal_final(self, now: str, rep: StepReport) -> None:
         """Heal final goals (`done`/`dropped`) left with stale paused/held keys or uncancelled
@@ -473,7 +482,7 @@ class Core:
 
     def step(self, now: str, *, defer_leases: bool = False) -> StepReport:
         rep = StepReport()
-        talk_apply.mark_answers(self.store)
+        self._guarded("answers", lambda: talk_apply.mark_answers(self.store))
         self.key_presses(now)       # before `rehome`: an old one must not move on as words
         self.closed_dialogs(now)    # nor the line of a dialog whose session is gone
         self.rehome(now)
