@@ -299,5 +299,63 @@ class SigtermTest(unittest.TestCase):
         self.assertIn("rocid stopped", err)
 
 
+# Run in a child process: `main()` as `roci serve` calls it, with SIGTERM raised at one exact moment.
+AT_THE_LOCK = """
+import signal, sys, threading
+from roci.daemon import main
+wait, sent = threading.Condition.wait, []
+def wait_after_the_signal(self, timeout=None):      # the caller, Event.wait, holds the event's lock
+    if timeout is not None and not sent and threading.current_thread() is threading.main_thread():
+        sent.append(1)
+        signal.raise_signal(signal.SIGTERM)
+    return wait(self, timeout)
+threading.Condition.wait = wait_after_the_signal
+sys.exit(main(["--no-services"]))
+"""
+IN_A_LOG_WRITE = """
+import io, os, signal, sys
+from roci.daemon import main
+class Raw(io.RawIOBase):
+    sent = False
+    def writable(self):
+        return True
+    def write(self, b):                             # the caller, the buffer of stderr, is in use
+        if b"started on" in bytes(b) and not self.sent:
+            self.sent = True
+            signal.raise_signal(signal.SIGTERM)
+        return os.write(2, b)
+sys.stderr = io.TextIOWrapper(io.BufferedWriter(Raw()), line_buffering=True)
+sys.exit(main(["--no-services"]))
+"""
+
+
+class SigtermMomentTest(unittest.TestCase):
+    """Python runs a signal handler in the main thread, between any two steps of what it does."""
+
+    def stops(self, code):
+        state = tmpdir(self)
+        path = os.path.join(state, "roci.toml")
+        with open(path, "w") as f:
+            f.write(cfg_text(state, (SAMPLE,)))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ROCI_")}
+        env.update(PYTHONPATH=CORE, ROCI_CONFIG=path)
+        try:
+            p = subprocess.run([sys.executable, "-c", code], cwd=CORE, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+        except subprocess.TimeoutExpired as e:
+            self.fail("still running 15 s after SIGTERM:\n" + (e.stderr or b"").decode())
+        err = p.stderr.decode()
+        self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(err.count("signal 15: stopping"), 1, err)
+        self.assertIn("rocid stopped", err)
+        self.assertNotIn("Logging error", err)
+
+    def test_while_the_main_thread_holds_the_lock_of_the_stop_event(self):
+        self.stops(AT_THE_LOCK)
+
+    def test_while_the_main_thread_writes_a_log_line(self):
+        self.stops(IN_A_LOG_WRITE)
+
+
 if __name__ == "__main__":
     unittest.main()
