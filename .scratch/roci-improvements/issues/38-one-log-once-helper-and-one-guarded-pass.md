@@ -33,7 +33,7 @@ Rules:
 
 **One guarded pass.** `Core._guarded(name, fn)` runs `mark_answers`, `key_presses`, `closed_dialogs`, `rehome`, `undelivered` and `keep`. `tell_unsure` is no longer such a pass: since a later ticket it takes one event at a time (`Core._tell`), with its own retry. Its key and the one of `keys` stay while a notice is untold. The named changes have their tests in `tests/engine/test_guarded_passes.py`. A key that an older core left is removed too. The ticket says nothing reads these keys; today the smoke check does (`tests/live/instance_smoke.py`), and it now passes again once a pass has recovered.
 
-**`_dialog_logged`** is now `_pick_logged` and `_dialog_left`. Asking only the second one in `_dialog_close` does change what happens, so `_dialog_close` still asks both. The bug is ticket 45, with a test that fails on main.
+**`_dialog_logged`** is now `_pick_logged` and `_dialog_left`. Asking only the second one in `_dialog_close` does change what happens, so `_dialog_close` still asks both. The bug is ticket 46, with a test that fails on main.
 
 **Comments.** All the named ones are corrected. `leasing.py:200` has no comment today; I took it to mean the line there that checked a type `_load_caps` already guarantees, and removed that check.
 

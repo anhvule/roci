@@ -1,4 +1,4 @@
-# 45: A dialog whose pick was not taken is still closed when the card is answered in Roci
+# 46: A dialog whose pick was not taken is still closed when the card is answered in Roci
 
 **What to build:** when the runner does not take a pick from the session's dialog (it names no option of the card, the core refused it, or the runner never saw that dialog open), it never closes that dialog later. You then answer the card in Telegram or on the board, the dialog stays open, the session stays blocked, and your answer is never typed. Nobody is told: `_tend_dialogs` reports that the dialog is being closed, so no question about a blocked session is asked either.
 
