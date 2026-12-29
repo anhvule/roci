@@ -18,12 +18,36 @@ Left for later, not in this ticket: the full narrowing of the `Runner` seams and
 
 **Blocked by:** 38, 39, live-testing 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Events, database tables, log lines and backend calls are byte-identical on main and on the branch over the scenario set of ticket 10, with scenarios added for each of tickets 12 to 19 and 22, and random faults
-- [ ] The comparison catches each of at least 30 deliberate breaks of the branch
-- [ ] The new class has a test file that needs no runner
-- [ ] The existing runner tests pass unchanged
-- [ ] The full test suite and the rehearsal pass
+- [x] Events, database tables, log lines and backend calls are byte-identical on main and on the branch over the scenario set of ticket 10, with scenarios added for each of tickets 12 to 19 and 22, and random faults
+- [x] The comparison catches each of at least 30 deliberate breaks of the branch
+- [x] The new class has a test file that needs no runner
+- [x] The existing runner tests pass unchanged
+- [x] The full test suite and the rehearsal pass
 - [ ] Each home's pack suites pass against the change
 - [ ] The move and the named change of behaviour land as two pull requests
+
+## Answer
+
+The delivery lives in `InputDelivery` (`roci/runner/delivery.py`), held as `runner.delivery`. It owns the five stores and the code on them. `open`, `unsure` and `untyped` hold one `Input(job, goal, since, error, again)` per input, `outbox` one `Outcome`; `no_sign` stays a set. The words of a job whose session did not wake (`Runner._unwoken`, from later tickets) moved too, as `untold`, because the same step of the pass handles them. The rules without state are in the same module, and `talking.py` still has their public names.
+
+**The interface.** The runner calls `type_input`, `held_back`, `store_outcomes`, `settle`, `last_look`, `mark_no_sign`, `not_woken`, `woken` and `give_up`; `TalkJobs` calls `unsure_of` and `held_back`. The class gets the runner itself and uses only what the `Host` protocol names: six attributes, `clock` and `emit`. What is next in the inbox, and whether it may be typed now, stay on the runner.
+
+**The seams it touches.** `TalkJobs` takes the delivery in place of two callables (23 arguments now). `Runner._resume` calls `talking.resumed(…)` and `talking.resume_failed(…)` and sets no talk field itself. `sleeping._taken` is `taken`. `SessionSleeper` still takes 14: this move touches none of them.
+
+**The named step** is `Runner._settle_inputs`, at the same point of the pass as before. That it no longer depends on the finished jobs is ticket 48, with a test that fails on main.
+
+**Kept on the runner:** `_type_input`, and `_open`, `_unsure`, `_untyped`, `_no_sign`, `_open_seeded` and `_seed_open`, which tests read or set. No test or pack in this repo uses a name that tickets 10 and 11 took off, so none got its alias back.
+
+**The comparison.** Ticket 10's scenarios are not in the repo, so I wrote new ones: every runner test, which covers tickets 12 to 19 and 22, and 600 random scenarios with a core and a terminal program that fail (about 820,000 recorded lines). Events, tables, log lines, and calls to the core and the backend were the same on main and on the branch. Not compared: the six end-to-end tests, which run on the wall clock, and six runner tests whose records can also differ between two runs of main (process ids, times). All of them pass.
+
+I broke the branch on purpose in 87 ways. The comparison caught 79, one of them only after I added a scenario for it: a nudge that fails while the core does not answer. 3 more show only in the runner's memory, and 3 only in `tests/runner/test_delivery.py`, which needs no runner. The last 2 change `talk_base` after a resume, which nothing reads then.
+
+No existing test is changed.
+
+Left open:
+
+- The homes were not looked at, by the rules for this work. Before this is merged, run their pack suites and search their packs and tests for the names of tickets 10 and 11 listed above, and for what `roci.runner.runner` no longer has: `NO_OUTCOME`, `TYPED`, `UNSURE`, `UNCONFIRMED`, `open_inputs`, `unsure_inputs`, and the private methods that moved.
+- The change of behaviour (ticket 48) is not made.
+- The scripts of the comparison are not in the repo.

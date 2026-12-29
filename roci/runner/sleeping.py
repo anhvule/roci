@@ -103,7 +103,7 @@ class SessionSleeper:
         """What is kept by job, for `Runner._forget_gone`."""
         return self._refused, self._ctx_waits
 
-    def _taken(self, ev: dict, jid: str, key: str, what: str) -> bool:
+    def taken(self, ev: dict, jid: str, key: str, what: str) -> bool:
         """Whether the core took this event of job `jid`; a refusal that comes back on every try is logged once."""
         why = (ev.get("body") or {}).get("_rejected")
         if why and self._refused.first(jid, key):
@@ -161,7 +161,7 @@ class SessionSleeper:
                     key = f"{sid}:woke:cancel:{e.get('seq')}"
                     woke = self.emit(sleep_rules.WOKE, {"session": sid, "reason": f"sleep cancelled: {why}"},
                                      job=jid, key=key)
-                    if self._taken(woke, jid, key, f"{jid}: cancelling the sleep of {name}"):
+                    if self.taken(woke, jid, key, f"{jid}: cancelling the sleep of {name}"):
                         self._slept_todo.pop(sid, None)
                     continue
                 if info.exists:
@@ -176,7 +176,7 @@ class SessionSleeper:
                          if (x.get("body") or {}).get("session") == sid])
                 key = f"{sid}:closed:sleep:{n}"
                 closed = self.emit("session.closed", {"session": sid, "reason": "sleep"}, job=jid, key=key)
-                if not self._taken(closed, jid, key, f"{jid}: closing {name} for its sleep"):
+                if not self.taken(closed, jid, key, f"{jid}: closing {name} for its sleep"):
                     continue
                 self._slept_todo.pop(sid, None)
                 self._watching_stop(jid)
@@ -236,7 +236,7 @@ class SessionSleeper:
             body.update(how="fresh", agent_session=None)
         key = f"{woke.get('key')}:resumed"
         what = f"{job['id']}: the terminal {s.get('terminal_name')} of a wake"
-        if not self._taken(self.emit("session.resumed", body, job=job["id"], key=key), job["id"], key, what):
+        if not self.taken(self.emit("session.resumed", body, job=job["id"], key=key), job["id"], key, what):
             return False
         self.log(f"{what} was already started: kept")
         return True
@@ -246,7 +246,7 @@ class SessionSleeper:
         for it; then the same session row opens again (`session.woke{reopen}`) and, once the core took that,
         a new terminal starts (`session.resumed`). `woke`: the row is open since that event but the terminal
         did not start (`waking`): only the start is tried again, once its wait is over. The queued words are
-        never its first message: the runner types them at rest like any others (`Runner._type_input`), so
+        never its first message: the runner types them at rest like any others (`InputDelivery.type_input`), so
         `session.input.sent` is stored first and a start that fails or is repeated types nothing twice. The
         first message is the worker's resume command; words that begin with it bring it themselves, so for
         them it is empty."""
@@ -287,7 +287,7 @@ class SessionSleeper:
             key = self._woke_key(s, item)
             ev = self.emit(sleep_rules.WOKE, body, job=jid, key=key)
             what = f"{jid}: waking {s.get('terminal_name')} for input {item['seq']}"
-            return key if self._taken(ev, jid, key, what) else None
+            return key if self.taken(ev, jid, key, what) else None
 
         # an older runner stopped after it started this terminal with the words as its first message: keep it
         # and only reopen the session. The address of before the sleep: a terminal that was never closed.
@@ -402,7 +402,7 @@ class SessionSleeper:
                           {"session": sid, "job": jid, "wake": "fresh", "after_min": cfg["after_min"],
                            "reason": "context_limit", "context_tokens": tokens},
                           job=jid, key=key)
-        if not self._taken(slept, jid, key, f"{jid}: context sleep of {s.get('terminal_name')}"):
+        if not self.taken(slept, jid, key, f"{jid}: context sleep of {s.get('terminal_name')}"):
             return False
         self._ctx_checked.pop(sid, None)
         # from here on `tend_sleep` closes it too, should this not get to the end
