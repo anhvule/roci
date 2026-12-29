@@ -191,6 +191,33 @@ class ToldTest(RunCase):
         self.wait()
         self.assertEqual(self.seqs(UNCONFIRMED), [self.seq(j, WORDS)])
 
+    def test_nor_one_that_was_lost_and_is_retried_meanwhile(self):
+        """It is active again, but still among the finished jobs until a pass watches it."""
+        done = self.done_run()
+        self.g = self.goal(title="Another")
+        j = self.job(self.g)
+        self.tick(2)
+        self.record("job.lost", {"reason": "lease"}, job=j)
+        self.tick(2)
+        self.assertIn(j, self.runner._finished)
+        read = self.client.sessions
+
+        def sessions(jid):
+            if jid == done:
+                raise ClientError("no answer")
+            return read(jid)
+        self.client.sessions = sessions
+        self.assertIsNone(self.record("job.retry", {"attempt": 2}, job=j).rejected)
+        self.tick(2)
+        self.assertIn(j, self.runner._finished)
+        self.running(j)
+        self.at_rest(j, 0)
+        self.fails = {WORDS: "lost"}
+        self.queue(j)
+        self.tick(2)
+        self.wait()
+        self.assertEqual(self.seqs(UNCONFIRMED), [self.seq(j, WORDS)])
+
 
 class NudgeTest(RunCase):
     def test_it_is_told_just_before_a_nudge(self):

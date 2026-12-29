@@ -1966,8 +1966,12 @@ class Runner:
                             self._finished_inbox.add(j["id"])
         failed: set = set()
         self._finished_unread = set()
-        for jid in sorted(self._finished):
-            self._finished_step(self._watch_finished, jid, failed)
+        try:
+            for jid in sorted(self._finished):
+                self._finished_step(self._watch_finished, jid, failed)
+        except ClientError:             # the core ends the pass: the words of all other jobs are still followed up
+            self._settle_inputs(self._finished.difference(self.held))   # a retried job is held, and watched no more
+            raise
         unread = failed & self._finished_unread     # not judged on an old status, nor read again below
         self._settle_inputs(unread)
         evs = self.client.events(type="session.input.queued", after=self._inq_seq, all_pages=True)
@@ -1982,8 +1986,8 @@ class Runner:
 
     def _settle_inputs(self, unread: set) -> None:
         """Follow up the input with no known outcome, of finished jobs and of active ones too, but those of
-        `unread` (`InputDelivery.settle`). It is a step of `_tend_finished_inputs`: a pass that the core ends
-        while it watches the finished jobs does not come here."""
+        `unread` (`InputDelivery.settle`). It is a step of `_tend_finished_inputs`. When the core ends that pass
+        while it watches the finished jobs, `unread` is every watched job that is not held."""
         self.delivery.settle(skip=unread)
 
     def _finished_step(self, step, jid: str, failed: set) -> None:
