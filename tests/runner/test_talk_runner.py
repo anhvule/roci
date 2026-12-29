@@ -7,6 +7,7 @@ import sqlite3
 import unittest
 
 from roci import ids
+from roci.runner.client import ClientError
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds, codex_matches, pick, since_ms
 
@@ -381,6 +382,90 @@ class CodexLookupTest(TalkCase):
         r2.start()
         self.assertIn(s["id"], r2._lookups)
         self.assertEqual(r2._lookups[s["id"]]["since"], T0)
+
+    def restarted(self):
+        """The runner stops and a new one takes its place, not started yet."""
+        self.runner = Runner(self.client, self.registry, {"fake": self.backend}, machine="m1", state_dir=self.tmp,
+                             clock=self.clock, log=self.logs.append, session_ids=SessionIds(codex_db=self.codex_db))
+        self.clock.advance(5)
+
+    def no_answer(self, name, when, error=None):
+        """`client.<name>` fails for the calls `when(*a, **kw)` picks; returns what ends that."""
+        real = getattr(self.client, name)
+
+        def call(*a, **kw):
+            if when(*a, **kw):
+                raise error or ClientError("timed out")
+            return real(*a, **kw)
+
+        setattr(self.client, name, call)
+        return lambda: setattr(self.client, name, real)
+
+    def test_a_session_the_core_did_not_answer_for_at_the_restart_is_looked_up_later(self):
+        for name in ("sessions", "events"):
+            for error in (ClientError("timed out"), ClientError("502 bad gateway", 502), ValueError("not json")):
+                with self.case(name=name, error=str(error)):
+                    g, j = self.fresh_codex()
+                    self.runner.start()
+                    s = self.session(j)
+                    self.finish_talk(j)
+                    self.restarted()
+                    seeding = self.in_seeding()
+                    mend = self.no_answer(name, lambda *a, **kw: seeding and (name == "sessions" or
+                                                                               kw.get("type") == "session.started"), error)
+                    self.runner.start()
+                    self.tick(5)
+                    self.assertNotIn(s["id"], self.runner._lookups)
+                    mend()
+                    self.tick(5)
+                    self.assertEqual(self.runner._lookups[s["id"]]["since"], T0, self.logs)
+                    make_threads(self.codex_db, [{"id": CODEX_ID, "cwd": s["cwd"], "first": "his words"}])
+                    self.typed_in(j)
+                    self.tick(61)
+                    self.assertEqual(self.session(j)["agent_session"], CODEX_ID, self.logs)
+
+    def in_seeding(self):
+        """A list that is not empty while the runner reads which sessions to look up."""
+        real, inside = self.runner._seed_lookups, []
+
+        def seed():
+            inside.append(1)
+            try:
+                real()
+            finally:
+                inside.pop()
+
+        self.runner._seed_lookups = seed
+        return inside
+
+    def finish_talk(self, j):
+        """The talk job is done and its session open, with no id."""
+        self.backend.set_status(self.t(j).name, "idle", turn=1)
+        self.tick(2)
+        self.tick(61)
+        self.assertEqual(self.store.get_job(j)["state"], "done", self.logs)
+        self.assertIsNone(self.session(j)["agent_session"])
+
+    def test_while_one_job_cannot_be_read_the_others_are_not_read_again(self):
+        jobs = [self.fresh_codex()[1] for _ in range(3)]
+        self.runner.start()
+        self.tick(5)
+        self.restarted()
+        seeding, bad, asked = self.in_seeding(), jobs[1], []
+        mend = self.no_answer("sessions", lambda jid: bool(seeding) and (asked.append(jid) or jid == bad))
+        self.runner.start()
+        del asked[:]
+        for _ in range(3):
+            self.tick(5)
+        self.assertEqual(asked, [bad] * 3, self.logs)
+        self.assertEqual(len([line for line in self.logs if "timed out" in line]), 1, self.logs)
+        mend()
+        self.tick(5)
+        self.assertEqual({lk["job"] for lk in self.runner._lookups.values()}, set(jobs), self.logs)
+        self.no_answer("sessions", lambda jid: bool(seeding) and asked.append(jid))
+        del asked[:]
+        self.tick(5)
+        self.assertEqual(asked, [], "not read again once all were")
 
 
 class TalkReviewFixesTest(TalkCase):

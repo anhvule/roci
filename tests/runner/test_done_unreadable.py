@@ -521,6 +521,93 @@ class ListedAgainTest(DoneCase):
         self.assertIn(j, self.runner.delivery.followed())
         self.assertEqual(self.store.events(type="session.input.unconfirmed"), [], self.logs)
 
+    def test_an_error_that_is_not_the_cores_does_not_end_the_pass(self):
+        for bad in self.STATES:
+            with self.case(bad=bad):
+                jobs = self.ended()
+                active = self.job(self.goal(), worker="napper")
+                self.tick(5)
+                self.backend.set_status(self.store.session_for_job(active)["terminal_name"], "idle", turn=0)
+                self.lose_typing()
+                self.queue(active)
+                mend = self.no_list(bad, ValueError("not json"))
+                self.restart()
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual([e.job for e in self.store.events(type="session.input.unconfirmed")], [active], self.logs)
+                mend()
+                self.act(jobs, 4)
+                self.tick(PASS_S)
+                self.assertEqual(self.turns(jobs), dict.fromkeys(self.STATES, 4), self.logs)
+
+    def unsure_words(self):
+        """A done job whose typed words may be lost; the runner has not told so yet."""
+        [(j, s)] = self.waiting_words(1)
+        self.lose_typing()
+        self.tick(PASS_S)
+        self.assertEqual(len(self.store.events(type="session.input.unsure")), 1, self.logs)
+        return j, s
+
+    def told(self):
+        return [e.job for e in self.store.events(type="session.input.unconfirmed")]
+
+    def test_words_to_a_done_job_that_is_watched_are_followed_up_while_it_lasts(self):
+        with self.case("found by the listing"):
+            j, _ = self.unsure_words()
+            self.no_list("failed")
+            self.restart()
+            for _ in range(10):
+                self.tick(PASS_S)
+            self.assertEqual(self.told(), [j], self.logs)
+        with self.case("finished under this runner"):
+            j = self.job(self.goal(), worker="napper")
+            self.no_list("done")
+            self.runner.start()
+            self.record("job.result", {"verdict": "ok", "summary": "delivered"}, job=j)
+            self.backend.set_status(self.store.session_for_job(j)["terminal_name"], "done", turn=3)
+            self.tick(5)
+            self.lose_typing()
+            self.queue(j)
+            for _ in range(10):
+                self.tick(PASS_S)
+            self.assertEqual(self.told(), [j], self.logs)
+
+    def test_words_to_one_whose_session_is_gone_are_followed_up_while_it_lasts(self):
+        j, s = self.unsure_words()
+        self.no_list("failed")
+        self.restart()
+        del self.backend.terminals[self.term(s).address]
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertNotIn(j, self.runner._finished)
+        self.assertEqual(self.told(), [j], self.logs)
+
+    def test_a_job_with_nothing_to_watch_is_not_looked_at_again_while_it_lasts(self):
+        for bad in ("failed", "lost"):
+            with self.case(bad=bad):
+                jobs = self.ended()
+                for _, s in jobs.values():
+                    del self.backend.terminals[self.term(s).address]
+                    self.record("session.closed", {"session": s["id"], "reason": "test"})
+                self.no_list(bad)
+                self.restart()
+                asked = []
+                for name in ("get_job", "get_goal", "sessions", "inbox"):
+                    real = getattr(self.client, name)
+                    setattr(self.client, name, lambda *a, real=real, name=name: asked.append((name, *a)) or real(*a))
+                for _ in range(3):
+                    self.runner._tend_finished_inputs()
+                self.assertEqual(asked, [])
+
+    def test_it_is_said_again_now_and_then_while_it_lasts(self):
+        self.ended()
+        self.no_list("failed")
+        self.restart()
+        for _ in range(3 * 3600 // PASS_S):
+            self.tick(PASS_S)
+        said = len([line for line in self.logs if "timed out" in line])
+        self.assertTrue(3 <= said <= 30, said)
+
     def test_it_is_logged_once_and_not_listed_again_after_it_was_read(self):
         jobs = self.ended()
         mend = self.no_list("failed")

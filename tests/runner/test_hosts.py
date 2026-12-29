@@ -244,6 +244,67 @@ class HostGate(RunnerCase):
         self.assertEqual(len(self.resumed("runner:m1:codex")), 1)
         self.assertEqual(self.resumed("runner:m1:silent"), [], "the core's watch closes that one")
 
+    def no_scopes(self, error=None):
+        """The core does not answer which scopes are paused. Returns the calls it got, and what ends that."""
+        real, asked = self.client.paused_scopes, []
+
+        def paused_scopes():
+            asked.append(1)
+            raise error or ClientError("timed out")
+
+        self.client.paused_scopes = paused_scopes
+        return asked, lambda: setattr(self.client, "paused_scopes", real)
+
+    def test_a_stale_scope_is_closed_also_when_the_core_did_not_answer_at_the_start(self):
+        for error in (ClientError("timed out"), ClientError("502 bad gateway", 502), ValueError("not json")):
+            with self.case(error=str(error)):
+                scopes = ("runner:m1", "runner:m1:codex", "runner:m1:codex:model")
+                others = ("runner:m1:silent", "runner:m2", "all")
+                for scope in scopes + others:
+                    self.record("core.paused", {"scope": scope, "reason": "x"})
+                _, mend = self.no_scopes(error)
+                self.runner.start()
+                self.tick(31)
+                mend()
+                for _ in range(3):
+                    self.tick(31)
+                self.assertEqual([len(self.resumed(s)) for s in scopes], [1, 1, 1], self.logs)
+                self.assertEqual([len(self.resumed(s)) for s in others], [0, 0, 0], self.logs)
+
+    def test_a_scope_read_late_stays_open_while_its_check_is_unclear(self):
+        for scope in ("runner:m1:codex", "runner:m1:codex:model"):
+            with self.case(scope=scope):
+                self.record("core.paused", {"scope": scope, "reason": "x"})
+                clear = self.hosts.missing_model
+                if scope.endswith(":model"):
+                    self.hosts.missing_model = lambda host, model: None
+                else:
+                    self.hosts.logged["codex"] = None
+                self.job(self.goal(), worker="codexy")
+                _, mend = self.no_scopes()
+                self.runner.start()
+                mend()
+                for _ in range(3):
+                    self.tick(31)
+                self.assertEqual(self.resumed(scope), [], self.logs)
+                self.hosts.missing_model, self.hosts.logged["codex"] = clear, True
+                self.tick(31)
+                self.assertEqual(len(self.resumed(scope)), 1, self.logs)
+
+    def test_the_scopes_are_asked_for_on_each_pass_until_they_were_read(self):
+        asked, mend = self.no_scopes()
+        self.runner.start()
+        before = len(asked)
+        for _ in range(5):
+            self.tick(5)
+        self.assertEqual(len(asked) - before, 5)
+        self.assertEqual(len([line for line in self.logs if "timed out" in line]), 1, self.logs)
+        mend()
+        self.tick(5)
+        asked, _ = self.no_scopes()
+        self.tick(5)
+        self.assertEqual(asked, [])
+
     def test_worker_cwd_missing_on_this_machine_waits(self):
         w = self.registry.worker("codexy")
         w.cwd = "/nowhere/repo"

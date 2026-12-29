@@ -15,7 +15,7 @@ Loose ends of `Runner._list_finished`:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Each of the two reads: reproduced on main first, a test that fails on main, then the fix
 - [ ] Tests for the two branches; each fails when its branch is broken
