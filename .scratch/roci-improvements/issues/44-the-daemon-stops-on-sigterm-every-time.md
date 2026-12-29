@@ -10,7 +10,7 @@ A core that does not stop on SIGTERM matters outside the tests: `roci restart` a
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced, or the cause shown from the code, with the numbers (runs, failures)
 - [ ] A test that fails on main for the cause found, where one is possible
