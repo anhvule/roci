@@ -259,6 +259,9 @@ goals are in the core:
   it lasts; only a core that does not answer (or answers 5xx) ends the pass, and words to active
   jobs are followed up even then. A job whose status was not read is not judged by
   `InputDelivery.settle` in that pass, nor read again to type.
+  The jobs that finished before the runner started are listed in its first pass (`_list_finished`).
+  When the core does not answer that, those found so far are watched, the rest of the pass goes on,
+  and each pass lists again until all were read.
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
   goal's decision in `facts[name]` (None removes it); peers read it from the row.
@@ -441,8 +444,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   has the words of a job that will not be typed. Per pass the runner calls `store_outcomes()` before it tends any
   job, `held_back(…)` before it types, and `settle(skip=…)` in its step `_settle_inputs`, for the jobs that are over
   and the active ones. That step is part of `_tend_finished_inputs`; when the core ends that pass while it watches
-  the finished jobs, the step still runs, for every job but the watched finished ones. Around a nudge it calls
-  `last_look(…)` and `mark_no_sign(…)`; for a wake `not_woken(…)` and `woken(…)`; `give_up(…)` for words that
+  the finished jobs, the step still runs, for every job but the watched finished ones. While the jobs that
+  finished before the start are not all listed, it leaves out each job of `followed()` that is neither held nor
+  watched. Around a nudge it calls `last_look(…)` and `mark_no_sign(…)`; for a wake `not_woken(…)` and
+  `woken(…)`; `give_up(…)` for words that
   cannot be typed. `TalkJobs` asks it `unsure_of(…)`
   and `held_back(…)`. What is next in the inbox and whether it may be typed now stay on the runner (`_pending`,
   `_next_input`, `_may_type`), and so does `Runner._type_input`, which first asks the sleeper whether an older

@@ -346,6 +346,198 @@ class AnotherStepFailsTest(DoneCase):
                     self.assertEqual(told, [] if acted else sorted(j for j, _ in pairs), self.logs)
 
 
+class ListedAgainTest(DoneCase):
+    """The first pass lists the jobs that finished before the runner started, one list per state. When the core
+    does not answer one of them, the listing is tried again on each pass until all were read."""
+
+    STATES = ("done", "failed", "lost")
+    ENDS = {"done": ("job.result", {"verdict": "ok", "summary": "delivered"}),
+            "failed": ("job.result", {"verdict": "failed", "summary": "no"}),
+            "lost": ("job.lost", {"reason": "lease"})}
+
+    def ended(self):
+        """`{state: (job, session)}`: a job of each state, its session open and at rest on turn 3."""
+        out = {}
+        for state in self.STATES:
+            j = self.job(self.goal(), worker="napper")
+            if out:
+                self.tick(5)
+            else:
+                self.runner.start()
+            s = self.store.session_for_job(j)
+            type_, body = self.ENDS[state]
+            self.record(type_, body, job=j)
+            self.assertEqual(self.store.get_job(j)["state"], state)
+            self.backend.set_status(s["terminal_name"], "done", turn=3)
+            self.tick(5)
+            out[state] = (j, s)
+        return out
+
+    def no_list(self, state, error=None):
+        """The core does not answer the list of the jobs in `state`; returns what ends that."""
+        real = self.client.list_jobs
+
+        def list_jobs(*a, **kw):
+            if kw.get("state") == state:
+                raise error or ClientError("timed out")
+            return real(*a, **kw)
+
+        self.client.list_jobs = list_jobs
+        return lambda: setattr(self.client, "list_jobs", real)
+
+    def turns(self, jobs):
+        return {state: self.store.get_session(s["id"])["turn"] for state, (_, s) in jobs.items()}
+
+    def act(self, jobs, turn):
+        for _, s in jobs.values():
+            self.backend.set_status(s["terminal_name"], "done", turn=turn)
+
+    def test_their_sessions_are_watched_once_the_core_answers(self):
+        for bad in self.STATES:
+            for error in (ClientError("timed out"), ClientError("502 bad gateway", 502)):
+                with self.case(bad=bad, code=error.code):
+                    jobs = self.ended()
+                    mend = self.no_list(bad, error)
+                    self.restart()
+                    self.tick(PASS_S)
+                    mend()
+                    self.act(jobs, 4)
+                    self.tick(PASS_S)
+                    self.assertEqual(self.turns(jobs), dict.fromkeys(self.STATES, 4), self.logs)
+
+    def test_that_a_session_is_gone_is_stored(self):
+        for bad in self.STATES:
+            with self.case(bad=bad):
+                jobs = self.ended()
+                mend = self.no_list(bad)
+                self.restart()
+                mend()
+                for _, s in jobs.values():
+                    del self.backend.terminals[self.term(s).address]
+                self.tick(PASS_S)
+                gone = {e.job for e in self.store.events(type="session.status") if e.body["status"] == "gone"}
+                self.assertEqual(gone, {j for j, _ in jobs.values()}, self.logs)
+
+    def test_those_found_before_the_call_that_failed_are_watched_while_it_lasts(self):
+        for n, bad in enumerate(self.STATES):
+            with self.case(bad=bad):
+                jobs = self.ended()
+                self.no_list(bad)
+                self.restart()
+                self.act(jobs, 4)
+                self.tick(PASS_S)
+                self.act(jobs, 5)
+                self.tick(PASS_S)
+                self.assertEqual(self.turns(jobs), {s: 5 if i < n else 3 for i, s in enumerate(self.STATES)}, self.logs)
+
+    def test_a_goal_the_core_does_not_answer_for_is_asked_again(self):
+        jobs = self.ended()
+        goal = self.store.get_job(jobs["failed"][0])["goal"]
+        real = self.client.get_goal
+
+        def get_goal(gid):
+            if gid == goal:
+                raise ClientError("timed out")
+            return real(gid)
+
+        self.client.get_goal = get_goal
+        self.restart()
+        self.client.get_goal = real
+        self.act(jobs, 4)
+        self.tick(PASS_S)
+        self.assertEqual(self.turns(jobs), dict.fromkeys(self.STATES, 4), self.logs)
+
+    def test_words_to_a_done_job_are_typed_while_it_lasts(self):
+        for bad in self.STATES:
+            with self.case(bad=bad):
+                pairs = self.waiting_words(1)
+                self.no_list(bad)
+                self.restart()
+                for _ in range(3):
+                    self.tick(PASS_S)
+                self.assertEqual(self.typed(pairs), [[WORDS]], self.logs)
+
+    def lose_typing(self):
+        send = self.backend.send
+
+        def lost(ref, text, only_if=None):
+            if text == WORDS:
+                raise BackendError("hc send timed out", "timeout")
+            return send(ref, text, only_if)
+
+        self.backend.send = lost
+
+    def test_words_to_an_active_job_are_followed_up_while_it_lasts(self):
+        for bad in self.STATES:
+            with self.case(bad=bad):
+                self.ended()
+                j = self.job(self.goal(), worker="napper")
+                self.tick(5)
+                self.backend.set_status(self.store.session_for_job(j)["terminal_name"], "idle", turn=0)
+                self.lose_typing()
+                self.queue(j)
+                self.no_list(bad)
+                self.restart()
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual([e.job for e in self.store.events(type="session.input.unconfirmed")], [j], self.logs)
+
+    def test_words_to_a_job_that_is_not_listed_yet_are_not_judged_on_an_old_status(self):
+        for acted in (True, False):
+            with self.case(acted=acted):
+                [(j, s)] = self.waiting_words(1)
+                self.lose_typing()
+                self.tick(PASS_S)
+                self.assertEqual(len(self.store.events(type="session.input.unsure")), 1, self.logs)
+                mend = self.no_list("done")
+                self.restart()
+                if acted:
+                    self.backend.set_status(s["terminal_name"], "done", turn=4)
+                for _ in range(10):
+                    self.tick(PASS_S)
+                self.assertEqual(self.store.events(type="session.input.unconfirmed"), [], self.logs)
+                mend()
+                for _ in range(10):
+                    self.tick(PASS_S)
+                told = [e.job for e in self.store.events(type="session.input.unconfirmed")]
+                self.assertEqual(told, [] if acted else [j], self.logs)
+
+    def test_nor_when_the_core_ends_the_pass_at_a_watched_one(self):
+        [(j, s)] = self.waiting_words(1)
+        self.lose_typing()
+        self.tick(PASS_S)
+        other = self.job(self.goal(), worker="napper")
+        self.tick(5)
+        self.no_list("done")
+        self.restart()
+        self.record("job.result", {"verdict": "ok", "summary": "delivered"}, job=other)
+        self.tick(5)
+        self.assertEqual(self.runner._finished, {other}, "it finished under this runner, so it is watched")
+        self.watch_pass()
+        self.fail_for("sessions", other, ClientError("timed out"))
+        self.backend.set_status(s["terminal_name"], "done", turn=4)
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertIn(j, self.runner.delivery.followed())
+        self.assertEqual(self.store.events(type="session.input.unconfirmed"), [], self.logs)
+
+    def test_it_is_logged_once_and_not_listed_again_after_it_was_read(self):
+        jobs = self.ended()
+        mend = self.no_list("failed")
+        self.restart()
+        for _ in range(10):
+            self.tick(PASS_S)
+        self.assertEqual(len([line for line in self.logs if "timed out" in line]), 1, self.logs)
+        mend()
+        self.tick(PASS_S)
+        asked = []
+        real = self.client.list_jobs
+        self.client.list_jobs = lambda *a, **kw: asked.append(kw.get("state")) or real(*a, **kw)
+        self.runner._tend_finished_inputs()
+        self.assertEqual(asked, [])
+        self.assertEqual(self.turns(jobs), dict.fromkeys(self.STATES, 3))
+
+
 class LogTest(DoneCase):
     def test_it_names_the_job_and_the_terminal_once(self):
         for listing_works in (False, True):
