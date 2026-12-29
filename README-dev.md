@@ -480,10 +480,13 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 - Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
   Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
 - Smoke check of a running instance, e.g. after an update, from a home's `core/`:
-  `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]... [--tell]`.
+  `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]...
+  [--doctor-may-fail <check>]... [--tell]`.
   Read-only: both processes run and were started from the commit now in `core/`, `roci doctor`, the
   API, the paused packs, no `core:error:*` key, no traceback in the logs since the start. Exit 1 when
-  a check fails. `--tell` sends the owner one Telegram message with the outcome.
+  a check fails. The error key of a goal that is done or dropped is only a note, and so is a failed
+  doctor check named with `--doctor-may-fail` (`"tailnet route"` on a machine with no tailscale).
+  `--tell` sends the owner one Telegram message with the outcome.
 - `core.started`, and the `runner.online` a runner stores when it starts, have an optional `commit`
   (`roci/commit.py`, 12 digits; empty when `core/` is not a git checkout of its own).
 
