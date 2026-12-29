@@ -4,38 +4,14 @@ words (`test_run_unsure.py`, `test_done_unsure.py`); only the core knows who gav
 
 import unittest
 
-from roci.engine.core import Core
-
-from .test_done_unsure import UNCONFIRMED, UNSURE
-from .test_run_unsure import RunCase
-from .test_talk_runner import WORDS
-from .test_typing_outcome import SENT
-
-V1, V2 = "Owner chose A: v1", "Owner chose B: v2"
-BY_MANAGER = "Answer (agent:manager, source PRD.md): v2"
+from ._util import SENT, UNCONFIRMED, UNSURE, WORDS
+from ._words import BY_MANAGER, V1, V2, CoreCase
 
 
-class AnswerCase(RunCase):
+class AnswerCase(CoreCase):
     def setUp(self):
         super().setUp()
-        self.new_core()
-        self.core.step(self.clock())        # the first step with this version
         self.fails = {V2: "lost"}
-
-    def new_core(self):
-        self.core = Core(self.store, self.registry, strict=True, keep_sessions=False)
-
-    def ask(self, j, text="Which API?"):
-        q = self.record("question.asked", {"text": text, "options": [
-            {"id": "A", "label": "v1"}, {"id": "B", "label": "v2"}]}, job=j).question
-        self.record("question.routed", {"to": "you"}, question=q)
-        return q
-
-    def tap(self, q, option="B"):
-        self.record("you.tapped", {"ref": q, "option": option, "via": "telegram"})
-
-    def manager(self, q):
-        self.record("question.answered", {"answer": "v2", "by": "agent:manager", "source": "PRD.md"}, question=q)
 
     def asking(self, turn=0, text="Which API?"):
         """An active run job at rest that waits on its question. On turn 0 Roci does not nudge it."""
@@ -45,12 +21,6 @@ class AnswerCase(RunCase):
         self.tick(2)
         self.assertEqual(self.store.get_job(j)["state"], "waiting")
         return j, q
-
-    def messages(self):
-        for _ in range(2):
-            self.core.step(self.clock())
-        return [e["payload"]["text"] for e in self.store.list_effects(kind="telegram.send")
-                if "may not have reached" in e["payload"]["text"]]
 
     def told_once(self, *questions):
         """One message per question, also after both programs started again; no answer typed twice."""
@@ -101,8 +71,7 @@ class ToldTest(AnswerCase):
         for type_, body in (("job.result", {"verdict": "ok", "summary": "x"}), ("job.lost", {"reason": "lease"}),
                             ("job.cancelled", {"reason": "stop"})):
             for restarted in (False, True):
-                with self.subTest(type=type_, restarted=restarted):
-                    self.setUp()
+                with self.case(type=type_, restarted=restarted):
                     j, q = self.asking()
                     self.tap(q)
                     self.tick(2)
@@ -142,8 +111,7 @@ class ToldTest(AnswerCase):
 
     def test_several_answers_and_one_is_lost(self):
         for lost in (V1, V2):
-            with self.subTest(lost=lost):
-                self.setUp()
+            with self.case(lost=lost):
                 self.fails = {lost: "lost"}
                 self.g, j, _ = self.started()
                 first, second = self.ask(j, "First?"), self.ask(j, "Second?")
@@ -176,8 +144,7 @@ class ToldTest(AnswerCase):
 class NotToldTest(AnswerCase):
     def test_an_answer_that_arrived(self):
         for how in ("late", None):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 self.fails = {V2: how} if how else {}
                 j, q = self.asking()
                 self.tap(q)
@@ -188,8 +155,7 @@ class NotToldTest(AnswerCase):
 
     def test_an_answer_he_did_not_give(self):
         for make in ("run", "talk"):
-            with self.subTest(make=make):
-                self.setUp()
+            with self.case(make=make):
                 self.fails = {BY_MANAGER: "lost"}
                 if make == "run":
                     j, q = self.asking()
@@ -208,8 +174,7 @@ class NotToldTest(AnswerCase):
     def test_an_answer_typed_before_the_update(self):
         """The core of the version before stored it, up to each of these events, and did not step since."""
         for last in (SENT, UNSURE, UNCONFIRMED):
-            with self.subTest(last=last):
-                self.setUp()
+            with self.case(last=last):
                 self.store.kv_set("core:answers:cutover", None)
                 self.fails = {}
                 j, q = self.asking()
@@ -243,10 +208,8 @@ class NotToldTest(AnswerCase):
 
 class AsBeforeTest(AnswerCase):
     def test_his_other_words_and_workflow_input(self):
-        self.fails = {WORDS: "lost"}
         for sender, told in (("owner", 1), ("roci", 0)):
-            with self.subTest(sender=sender):
-                self.setUp()
+            with self.case(sender=sender):
                 self.fails = {WORDS: "lost"}
                 j = self.fresh()
                 self.queue(j, sender=sender)
@@ -259,18 +222,18 @@ class AsBeforeTest(AnswerCase):
     def test_the_job_is_nudged_and_goes_to_the_manager_as_before(self):
         seen = []
         for who in (self.tap, self.manager):        # his is told, the manager's is not: nothing else differs
-            self.setUp()
-            self.fails = {V2: "lost", BY_MANAGER: "lost"}
-            j, q = self.asking(turn=1)
-            who(q)
-            self.tick(2)
-            self.tick(2)
-            self.at_rest(j, 2)
-            self.tick(2)
-            self.tick(20 * 60)
-            job = self.store.get_job(j)
-            seen.append((len(self.messages()), self.nudged(j), job["state"], job["attempt"], job["result"],
-                         len(self.store.list_questions(state="open"))))
+            with self.case(who=who.__name__):
+                self.fails = {V2: "lost", BY_MANAGER: "lost"}
+                j, q = self.asking(turn=1)
+                who(q)
+                self.tick(2)
+                self.tick(2)
+                self.at_rest(j, 2)
+                self.tick(2)
+                self.tick(20 * 60)
+                job = self.store.get_job(j)
+                seen.append((len(self.messages()), self.nudged(j), job["state"], job["attempt"], job["result"],
+                             len(self.store.list_questions(state="open"))))
         self.assertEqual([s[0] for s in seen], [1, 0])
         self.assertEqual(seen[0][1:], seen[1][1:])
 

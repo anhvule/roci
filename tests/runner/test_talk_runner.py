@@ -10,11 +10,10 @@ from roci import ids
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds, codex_matches, pick, since_ms
 
-from ._util import T0, RunnerCase
+from ._util import CLAUDE_ID, T0, WORDS
+from ._words import TalkCase
 
-CLAUDE_ID = "0726e9b9-da90-4433-b276-899770f5976e"
 CODEX_ID = "01a1ecec-a2be-7313-b740-e793ae38cc3a"
-WORDS = "Owner (via Roci): check CI please"
 
 
 def ms(ts):
@@ -32,27 +31,6 @@ def make_threads(path, rows):
                       r.get("first", ""), r.get("archived", 0), "sessions/x.jsonl"))
     conn.commit()
     conn.close()
-
-
-class TalkCase(RunnerCase):
-    def talk(self, goal, worker="agent", agent="claude", resume=None, reason="message", text=WORDS):
-        body = {"step": "talk", "kind": "talk", "mode": "talk", "worker": worker, "agent": agent,
-                "inputs": {"ticket": "X-1", "resume": resume, "reason": reason}, "attempt": 1}
-        j = self.record("job.created", body, goal=goal).job
-        if text is not None:
-            self.queue(j, text)
-        return j
-
-    def queue(self, j, text=WORDS, sender="owner", key=None):
-        return self.record("session.input.queued", {"job": j, "text": text, "from": sender}, job=j,
-                           key=key or f"q:{j}:{text}")
-
-    def session(self, j):
-        return self.store.session_for_job(j)
-
-    def t(self, j):
-        s = self.session(j)
-        return self.backend.find(s["terminal_name"]) if s else None
 
 
 class TalkStartTest(TalkCase):

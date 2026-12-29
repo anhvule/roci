@@ -1,3 +1,8 @@
+"""What the runner's tests share: a world with a store, a fake backend and a `Runner`, and the words and event
+names they use. The cases for words typed into sessions are in `_words.py`, those for sleeping sessions in
+`_sleep.py`. A test module imports from these three and never from another test module."""
+
+import contextlib
 import os
 import shutil
 import tempfile
@@ -8,6 +13,7 @@ from roci.backends.fake import FakeBackend
 from roci.model import Event
 from roci.packs import load_packs
 from roci.runner.client import StoreClient
+from roci.runner.native import NativeAdapter
 from roci.runner.runner import Runner
 from roci.runner.session_ids import SessionIds
 from roci.store import Store
@@ -15,6 +21,15 @@ from roci.store import Store
 HERE = os.path.dirname(os.path.abspath(__file__))
 PACK = os.path.join(HERE, "fixtures", "pack_runner")
 T0 = "2026-11-22T10:00:00Z"
+
+WORDS, SECOND = "Owner (via Roci): check CI please", "Owner (via Roci): and rebase"
+CLAUDE_ID = "0726e9b9-da90-4433-b276-899770f5976e"
+QUEUED, SENT, TYPED = "session.input.queued", "session.input.sent", "session.input.typed"
+UNSURE, UNCONFIRMED = "session.input.unsure", "session.input.unconfirmed"
+
+# A card that the job's own dialog shows too.
+OPTS = [{"id": "A", "label": "v1"}, {"id": "B", "label": "v2"}]
+KEY = "J:ask:ask-api.json:d1"
 
 
 class Clock:
@@ -29,7 +44,53 @@ class Clock:
         return self.t
 
 
-class RunnerCase(unittest.TestCase):
+class Stopped(BaseException):
+    """The runner's process ends here: nothing in the runner catches it."""
+
+
+class Cards(NativeAdapter):
+    cards: list = []
+
+    def dialogs(self, job, session, ctx):
+        return [dict(c) for c in self.cards]
+
+
+def question_card(pick=None):
+    return {"ask": "ask-api.json", "kind": "question", "since": T0, "key": KEY,
+            "options": [{"id": "A", "write": False}, {"id": "B", "write": False}], "pick": pick}
+
+
+def result_card(pick=None):
+    return {"ask": "ask-result.json", "kind": "result", "since": T0, "key": None,
+            "options": [{"id": "create", "write": True}, {"id": "hold", "write": False}], "pick": pick}
+
+
+class Worlds(unittest.TestCase):
+    """For tests that loop over cases: `with self.case(how=how):` instead of `self.subTest`."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self._world_over = False
+        self._bare = {*vars(self), "_bare"}
+
+    @contextlib.contextmanager
+    def case(self, /, *msg, **params):
+        """A `subTest` in a world of its own. The first case has the one `setUp` made for the test, each later
+        one a new one. When the case ends, also by a failure, its cleanups run (a `tearDown` does not) and all
+        it set on `self` goes, so that no later case can use what is closed."""
+        with self.subTest(*msg, **params):
+            try:
+                if self._world_over:
+                    self.setUp()
+                yield
+            finally:
+                self.doCleanups()
+                for name in set(vars(self)) - self._bare:
+                    delattr(self, name)
+                self._world_over = True
+
+
+class RunnerCase(Worlds):
     machine = "m1"
 
     def setUp(self):

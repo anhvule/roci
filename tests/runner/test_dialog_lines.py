@@ -9,60 +9,11 @@ from roci import talk
 from roci.backends.base import BackendError
 from roci.engine.core import Core
 
-from .test_answer_undelivered import UndeliveredCase
-from .test_dialogs import OPTS, Cards, result_card
-from .test_talk_runner import CLAUDE_ID, WORDS
-from .test_typing_outcome import SENT, Stopped
-
-KINDS = ("result", "choice")
-QUEUED = "session.input.queued"
+from ._util import CLAUDE_ID, OPTS, QUEUED, SENT, WORDS, Stopped
+from ._words import KINDS, ClosingCase
 
 
-class LineCase(UndeliveredCase):
-    def setUp(self):
-        super().setUp()
-        self.install()
-
-    def install(self):
-        self.cards = Cards(self.registry.worker("agent"))
-        self.runner.adapters["agent"] = self.cards
-
-    def restart(self):
-        super().restart()
-        self.install()
-
-    # --- how a line comes to be queued -------------------------------------------------
-
-    def result(self, j, kind, verdict="failed"):
-        """The job's result, and what its card waits on in Roci: a tap effect, or the workflow's question."""
-        body = {"verdict": verdict, "summary": "one ticket"}
-        if kind == "choice":
-            body["choice"] = {"options": OPTS}
-        self.record("job.result", body, job=j, actor="worker:agent")
-        self.record("goal.state", {"state": "parked", "reason": "test"}, goal=self.g)   # no next step here
-        if kind == "result":
-            return self.record("effect.requested", {"kind": "linear.create", "policy": "tap"}, goal=self.g).body["effect"]
-        q = self.record("question.asked", {"text": "Which option?", "options": OPTS}, goal=self.g,
-                        key=f"{self.g}:choose:ask:2").question
-        self.record("question.routed", {"to": "you"}, question=q)
-        return q
-
-    def dialog(self, j, kind):
-        """The job's session shows the card as a dialog and is blocked on it."""
-        card = result_card() if kind == "result" else {**result_card(), "kind": "choice", "key": f"{self.g}:choose:ask:"}
-        self.clock.advance(1)
-        self.cards.cards = [{**card, "since": self.clock()}]
-        self.at_rest(j, 0, "blocked")
-        self.tick(5)
-
-    def answer(self, kind, ref):
-        """The owner answers the card in Roci."""
-        if kind == "result":
-            self.record("you.tapped", {"ref": ref, "option": "send", "via": "telegram"})
-            self.record("effect.sent", {"effect": ref, "result": {}}, goal=self.g)
-        else:
-            self.record("you.tapped", {"ref": ref, "option": "B", "via": "board"})
-
+class LineCase(ClosingCase):
     def over(self, kind="result", verdict="failed", esc=True):
         """The job reported its result with the dialog open. The card is answered in Roci; the runner closes
         the dialog and queues the line. Nothing is typed into a failed job, so the line waits there. Without
@@ -84,44 +35,9 @@ class LineCase(UndeliveredCase):
     def no_keys(self, *a, **kw):
         raise BackendError("no answer", "timeout")
 
-    def second(self, kind="result", closing=True):
-        """The dialog is open in the second attempt, and the result of the first settles its card. The job is
-        running, so it can be lost. With `closing` the runner has closed the dialog and queued the line."""
-        self.g, j, _ = self.started()
-        ref = self.result(j, kind)
-        self.retry(j)
-        self.dialog(j, kind)
-        self.answer(kind, ref)
-        if closing:
-            self.tick(5)
-            self.cards.cards = []
-        return j
-
-    def retry(self, j, attempt=2, lost=False):
-        """The job is started again: a new session, with no dialog."""
-        if lost:
-            self.assertIsNone(self.record("job.lost", {"reason": "lease"}, job=j).rejected)
-        self.record("goal.state", {"state": "open", "reason": "test"}, goal=self.g)
-        self.assertIsNone(self.record("job.retry", {"attempt": attempt}, job=j).rejected)
-        self.tick(5)
-        self.record("goal.state", {"state": "parked", "reason": "test"}, goal=self.g)
-        self.assertEqual(int(self.session(j)["attempt"]), attempt, self.logs[-3:])
-
-    # --- what is looked at ----------------------------------------------------------------
-
     def line(self, j):
         """The line that waits for job `j`: its inbox items from Roci."""
         return [i for i in self.store.inbox(job=j) if i["sender"] == "roci"]
-
-    def lines(self):
-        """Every try to type such a line, into any terminal."""
-        return [t for t in self.tried if "Roci handles this result" in t or t.startswith("Roci: the card")]
-
-    def keys(self):
-        return [c for c in self.backend.calls if c[0] == "keys"]
-
-    def typed_into(self, j):
-        return [t for t in self.t(j).sent if "Roci handles this result" in t or t.startswith("Roci: the card")]
 
     def dropped(self, typed=0):
         """The line is typed `typed` times in all and waits nowhere, also after both programs started again.
@@ -139,8 +55,7 @@ class QueuedTest(LineCase):
     def test_the_line_is_queued_for_the_session_that_had_the_dialog(self):
         for kind, text in (("result", "Roci: the card ask-result.json was answered outside this terminal"),
                            ("choice", "Owner chose B: v2\nRoci handles this result.")):
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.over(kind)
                 [item] = self.line(j)
                 ev = self.store.get_event(item["seq"])
@@ -152,8 +67,7 @@ class QueuedTest(LineCase):
 class RetryTest(LineCase):
     def test_a_retry_before_the_core_step_does_not_type_it(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.over(kind)
                 self.retry(j)
                 self.at_rest(j, 1)
@@ -164,8 +78,7 @@ class RetryTest(LineCase):
 
     def test_a_retry_after_the_core_step_does_not_type_it(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.over(kind)
                 self.core.step(self.clock())
                 self.assertEqual(self.line(j), [], "a failed job is never typed into: withdrawn at once")
@@ -182,8 +95,7 @@ class RetryTest(LineCase):
 
     def test_a_lost_job_that_is_started_again(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.second(kind)
                 self.assertEqual((self.store.get_job(j)["state"], len(self.line(j))), ("running", 1))
                 self.retry(j, 3, lost=True)
@@ -202,8 +114,7 @@ class RetryTest(LineCase):
 
     def test_words_behind_the_line_are_typed(self):
         for core_first in (False, True):
-            with self.subTest(core_first=core_first):
-                self.setUp()
+            with self.case(core_first=core_first):
                 j = self.over()
                 self.queue(j)
                 self.retry(j)
@@ -229,8 +140,7 @@ class StaysTest(LineCase):
 
     def test_an_active_job_gets_it_once(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.second(kind)
                 self.core.step(self.clock())
                 self.tick(2)
@@ -239,8 +149,7 @@ class StaysTest(LineCase):
 
     def test_a_done_job_with_an_open_session_gets_it_once(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.over(kind, "ok")
                 self.assertEqual(self.store.get_job(j)["state"], "done")
                 self.core.step(self.clock())
@@ -365,8 +274,7 @@ class BrokenTest(LineCase):
 
     def test_a_stop_between_the_line_and_esc_and_then_a_retry(self):
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.second(kind, closing=False)
                 self.stop_at_esc()
                 self.stopped(5)
@@ -478,8 +386,7 @@ class VersionsTest(LineCase):
     def test_an_older_runner_with_this_core(self):
         """It would type the line; the core withdraws it in the step that sees the retry."""
         for kind in KINDS:
-            with self.subTest(kind=kind):
-                self.setUp()
+            with self.case(kind=kind):
                 j = self.over(kind)
                 self.runner._without_other_sessions_lines = lambda job, pending, *a: pending
                 self.retry(j)

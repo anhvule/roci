@@ -1,29 +1,8 @@
 """One card in Telegram, the board and the job's own dialog (CONTRACTS § 11 "Dialogs")."""
 
 from roci.model import Event
-from roci.runner.native import NativeAdapter
 
-from ._util import T0, RunnerCase
-
-OPTS = [{"id": "A", "label": "v1"}, {"id": "B", "label": "v2"}]
-KEY = "J:ask:ask-api.json:d1"
-
-
-class Cards(NativeAdapter):
-    cards: list = []
-
-    def dialogs(self, job, session, ctx):
-        return [dict(c) for c in self.cards]
-
-
-def question_card(pick=None):
-    return {"ask": "ask-api.json", "kind": "question", "since": T0, "key": KEY,
-            "options": [{"id": "A", "write": False}, {"id": "B", "write": False}], "pick": pick}
-
-
-def result_card(pick=None):
-    return {"ask": "ask-result.json", "kind": "result", "since": T0, "key": None,
-            "options": [{"id": "create", "write": True}, {"id": "hold", "write": False}], "pick": pick}
+from ._util import KEY, OPTS, Cards, RunnerCase, question_card, result_card
 
 
 class DialogCase(RunnerCase):

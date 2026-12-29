@@ -9,21 +9,11 @@ from roci.backends.base import BackendError
 from roci.engine.talk import mark_answers
 from roci.runner.talking import open_inputs, unsure_inputs
 
-from .test_done_unsure import UNCONFIRMED, UNSURE
-from .test_talk_runner import WORDS
-from .test_talk_unsure import SECOND
-from .test_typing_outcome import SENT, TYPED, OutcomeCase
-
-NUDGE = "Continue ticket X-1."
+from ._util import SECOND, SENT, TYPED, UNCONFIRMED, UNSURE, WORDS
+from ._words import NUDGE, TypingCase
 
 
-class RunCase(OutcomeCase):
-    def fresh(self):
-        """An active run job at rest before its first turn: Roci does not nudge it."""
-        self.g, j, _ = self.started()
-        self.at_rest(j, 0)
-        return j
-
+class RunCase(TypingCase):
     def failed(self, how="lost", make=None):
         """Typing WORDS into an active run job failed just now; no nudge follows."""
         self.fails = {WORDS: how}
@@ -31,9 +21,6 @@ class RunCase(OutcomeCase):
         self.queue(j)
         self.tick(2)
         return j
-
-    def nudged(self, j):
-        return self.t(j).sent.count(NUDGE)
 
     def settled(self, j, *texts, noted=None):
         """`texts` are told, once each, also after another restart; the note stays; nothing typed twice."""
@@ -78,10 +65,8 @@ class ToldTest(RunCase):
         self.settled(j, WORDS)
 
     def test_a_core_that_does_not_take_one_of_the_events(self):
-        for i, (type_, answer_lost) in enumerate((t, a) for t in ("job.progress", UNSURE) for a in (False, True)):
-            with self.subTest(type=type_, answer_lost=answer_lost):
-                if i:
-                    self.setUp()
+        for type_, answer_lost in ((t, a) for t in ("job.progress", UNSURE) for a in (False, True)):
+            with self.case(type=type_, answer_lost=answer_lost):
                 self.fails = {WORDS: "lost"}
                 j = self.fresh()
                 self.queue(j)
@@ -134,9 +119,7 @@ class ToldTest(RunCase):
 
     def test_words_the_agent_was_seen_to_act_on_are_not_told(self):
         for how, after in (("late", "working"), ("lost", "done")):
-            with self.subTest(after=after):
-                if after == "done":
-                    self.setUp()
+            with self.case(after=after):
                 j = self.failed(how)
                 if after == "working":
                     self.tick(2)
@@ -170,13 +153,11 @@ class ToldTest(RunCase):
         self.settled(j, WORDS)
 
     def test_a_job_that_is_over_during_the_wait_does_not_hide_them(self):
-        for i, (type_, body, state) in enumerate((("job.result", {"verdict": "ok", "summary": "x"}, "done"),
-                                                  ("job.lost", {"reason": "lease"}, "lost"),
-                                                  ("job.cancelled", {"reason": "stop"}, "cancelled"))):
+        for type_, body, state in (("job.result", {"verdict": "ok", "summary": "x"}, "done"),
+                                   ("job.lost", {"reason": "lease"}, "lost"),
+                                   ("job.cancelled", {"reason": "stop"}, "cancelled")):
             for restarted in (False, True):
-                with self.subTest(type=type_, restarted=restarted):
-                    if i or restarted:
-                        self.setUp()
+                with self.case(type=type_, restarted=restarted):
                     j = self.failed()
                     self.record(type_, body, job=j)
                     if restarted:
@@ -231,9 +212,7 @@ class NudgeTest(RunCase):
 
     def test_the_turn_of_a_nudge_typed_before_the_words_is_no_sign(self):
         for stops in (True, False):
-            with self.subTest(stops=stops):
-                if not stops:
-                    self.setUp()
+            with self.case(stops=stops):
                 self.g, j, _ = self.started()
                 self.at_rest(j, 1)
                 self.tick(2)
@@ -252,10 +231,8 @@ class NudgeTest(RunCase):
                 self.settled(j, WORDS)
 
     def test_a_core_that_takes_nothing_just_before_the_nudge(self):
-        for i, type_ in enumerate(("job.progress", UNSURE, UNCONFIRMED)):
-            with self.subTest(type=type_):
-                if i:
-                    self.setUp()
+        for type_ in ("job.progress", UNSURE, UNCONFIRMED):
+            with self.case(type=type_):
                 self.fails = {WORDS: "lost"}
                 j = self.active_run()
                 self.queue(j)
@@ -290,8 +267,7 @@ class NudgeTest(RunCase):
 
     def test_a_nudge_of_another_job_changes_nothing(self):
         for how, told in (("lost", [WORDS]), ("late", [])):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j = self.failed(how)
                 other = self.job(self.goal())
                 self.tick(2)
@@ -305,17 +281,17 @@ class NudgeTest(RunCase):
     def test_the_job_is_nudged_and_goes_to_the_manager_as_before(self):
         asked = []
         for fails in ({}, {WORDS: "lost"}):
-            self.setUp()
-            j = self.active_run()
-            self.fails = fails
-            if fails:
-                self.queue(j)
+            with self.case(fails=fails):
+                j = self.active_run()
+                self.fails = fails
+                if fails:
+                    self.queue(j)
+                    self.tick(2)
                 self.tick(2)
-            self.tick(2)
-            self.at_rest(j, 2)
-            self.tick(2)
-            self.tick(20 * 60)
-            asked.append((self.nudged(j), len(self.store.list_questions(state="open")), self.store.get_job(j)["state"]))
+                self.at_rest(j, 2)
+                self.tick(2)
+                self.tick(20 * 60)
+                asked.append((self.nudged(j), len(self.store.list_questions(state="open")), self.store.get_job(j)["state"]))
         self.assertEqual(asked[0], asked[1])
 
 
@@ -328,9 +304,7 @@ class NotToldTest(RunCase):
 
     def test_a_note_stored_before_this(self):
         for extra in ({}, {"tracked": True}):
-            with self.subTest(**extra):
-                if extra:
-                    self.setUp()
+            with self.case(**extra):
                 j = self.fresh()
                 seq = self.old_sent(j, **extra)
                 self.record("job.progress", {"text": f"Queued input {seq} may not have reached the agent: typing it "
@@ -349,8 +323,7 @@ class NotToldTest(RunCase):
 
     def test_workflow_input_and_an_answer_he_did_not_give_are_stored_but_not_told(self):
         for sender in ("roci", "answer:Q-1", "agent:manager"):
-            with self.subTest(sender=sender):
-                self.setUp()
+            with self.case(sender=sender):
                 mark_answers(self.store)
                 self.fails = {WORDS: "lost"}
                 j = self.fresh()
@@ -366,8 +339,7 @@ class NotToldTest(RunCase):
 
     def test_a_key_press_stored_as_input_is_neither_typed_nor_noted(self):
         for key, text in (("enter", ""), ("y", "y")):
-            with self.subTest(key=key):
-                self.setUp()
+            with self.case(key=key):
                 self.backend.send = lambda ref, words, only_if=None: self.lose(words)
                 j = self.fresh()
                 self.record("session.input.queued", {"job": j, "text": text, "from": "owner", "keys": key}, job=j)
@@ -404,8 +376,7 @@ class NotToldTest(RunCase):
 
     def test_talk_and_done_jobs_store_what_they_did(self):
         for make in (self.active_talk, self.done_run, self.done_talk):
-            with self.subTest(make=make.__name__):
-                self.setUp()
+            with self.case(make=make.__name__):
                 j = make()
                 self.fails = {WORDS: "lost"}
                 self.queue(j)

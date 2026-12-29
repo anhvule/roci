@@ -6,85 +6,13 @@ reached a terminal, as a first message or typed."""
 import unittest
 
 from roci.backends.base import BackendError, SessionSpec
-from roci.engine import talk as talk_apply
 from roci.runner.client import ClientError
-from roci.runner.runner import Runner
-from roci.runner.session_ids import SessionIds
 
-from .test_sleep_runner import WORDS, SleepRunnerCase
-from .test_typing_outcome import Stopped
-
-CMD = "Continue ticket X-1."
-READY = CMD + " — Roci: stacked parent is ready."
-SENT, TYPED, WOKE = "session.input.sent", "session.input.typed", "session.woke"
+from ._sleep import CMD, READY, WOKE, WakeCase
+from ._util import SENT, TYPED, WORDS, Stopped
 
 
-class WakeCase(SleepRunnerCase):
-    wake = "fresh"
-
-    def setUp(self):
-        super().setUp()
-        self.registry.worker("napper").raw["sleep"]["wake"] = self.wake
-        self.arrived = []
-        start, send = self.backend.start, self.backend.send
-
-        def started(spec):
-            ref = start(spec)
-            if spec.first_message:
-                self.arrived.append(spec.first_message)
-            return ref
-
-        def typed(ref, text, only_if=None):
-            turn = send(ref, text, only_if)
-            self.arrived.append(text)
-            return turn
-        self.backend.start, self.backend.send = started, typed
-
-    def asleep(self, *texts, sender="owner"):
-        """A waiting job whose session is asleep, then `texts` queued for it."""
-        self.g, self.j, s = self.started(worker="napper")
-        self.sid, self.name = s["id"], s["terminal_name"]
-        self.backend.set_status(self.name, "done", turn=2)
-        self.record("job.waiting", {"on": "parent"}, job=self.j)
-        self.tick(5)
-        self.slept(self.j, s)
-        self.tick(20)
-        self.assertIsNotNone(self.row()["closed"], self.logs)
-        self.arrived.clear()
-        self.queued = [self.queue(self.j, t, sender=sender).seq for t in texts]
-
-    def row(self):
-        return self.store.get_session(self.sid)
-
-    def restart(self):
-        n = iter(range(5000, 10_000))
-        self.runner = Runner(self.client, self.registry, {"fake": self.backend}, machine=self.machine,
-                             state_dir=self.tmp, clock=self.clock,
-                             new_uuid=lambda: f"00000000-0000-4000-8000-{next(n):012d}",
-                             log=self.logs.append, workdir_exists=lambda p: True,
-                             session_ids=SessionIds(codex_db=self.codex_db, agy_db=self.agy_db))
-        self.clock.advance(2)
-        self.runner.start()
-
-    def passes(self, n=8):
-        """Passes 20 s apart; the agent answers what reached it and is at rest again."""
-        for _ in range(n):
-            self.tick(20)
-            t = self.backend.find(self.name)
-            if t is not None and t.status == "working":
-                self.backend.set_status(t.name, "done", turn=t.turn)
-
-    def stop_when(self, type_):
-        """The runner stops when it is about to store an event of this type."""
-        append = self.client.append
-
-        def die(ev):
-            if ev["type"] == type_:
-                self.client.append = append
-                raise Stopped
-            return append(ev)
-        self.client.append = die
-
+class WordsCase(WakeCase):
     def refuse(self, type_, times=1, answer_lost=False):
         """The core does not answer when `type_` is stored; with `answer_lost` it did store it."""
         append, left = self.client.append, [times]
@@ -97,24 +25,6 @@ class WakeCase(SleepRunnerCase):
                 raise ClientError("no answer")
             return append(ev)
         self.client.append = down
-
-    def told(self):
-        for _ in range(2):          # the same events again tell nothing new
-            talk_apply.tell_unsure(self.store, self.registry, self.store.events(), self.clock())
-        return [e["payload"]["text"].split("It was: ")[1]
-                for e in self.store.list_effects(goal=self.g, kind="telegram.send")]
-
-    def ends(self, *arrived, told=()):
-        """`arrived` reached the agent in this order, also after a restart; `told` is what the owner hears."""
-        self.passes()
-        self.restart()
-        self.passes()
-        self.assertEqual(self.arrived, list(arrived), self.logs[-5:])
-        self.assertEqual(self.told(), list(told))
-        self.assertEqual(self.store.inbox(self.j), [])
-        self.assertIsNone(self.row()["closed"], "the session is awake")
-        self.assertEqual(self.store.get_job(self.j)["state"], "waiting")
-        self.assertEqual((self.runner._open, self.runner._unsure), ({}, {}))
 
 
 class Faults:
@@ -133,29 +43,23 @@ class Faults:
         self.assertEqual([e.body["input_seq"] for e in self.store.events(type=TYPED)], self.queued)
 
     def test_the_core_does_not_take_an_event(self):
-        for i, type_ in enumerate((SENT, WOKE, "session.resumed", TYPED)):
+        for type_ in (SENT, WOKE, "session.resumed", TYPED):
             for times in (1, 4):
-                with self.subTest(type=type_, times=times):
-                    if i or times > 1:
-                        self.setUp()
+                with self.case(type=type_, times=times):
                     self.asleep(READY)
                     self.refuse(type_, times)
                     self.ends(READY)
 
     def test_the_core_took_the_event_but_its_answer_is_lost(self):
-        for i, type_ in enumerate((WOKE, "session.resumed", TYPED)):
-            with self.subTest(type=type_):
-                if i:
-                    self.setUp()
+        for type_ in (WOKE, "session.resumed", TYPED):
+            with self.case(type=type_):
                 self.asleep(READY)
                 self.refuse(type_, answer_lost=True)
                 self.ends(READY)
 
     def test_the_runner_stops_at_an_event(self):
-        for i, type_ in enumerate((WOKE, "session.resumed", SENT)):
-            with self.subTest(type=type_):
-                if i:
-                    self.setUp()
+        for type_ in (WOKE, "session.resumed", SENT):
+            with self.case(type=type_):
                 self.asleep(READY)
                 self.stop_when(type_)
                 with self.assertRaises(Stopped):
@@ -165,9 +69,7 @@ class Faults:
 
     def test_the_runner_stops_before_and_as_the_terminal_starts(self):
         for started in (False, True):
-            with self.subTest(started=started):
-                if started:
-                    self.setUp()
+            with self.case(started=started):
                 self.asleep(READY)
                 start = self.backend.start
 
@@ -184,9 +86,7 @@ class Faults:
 
     def test_the_start_fails_or_times_out_after_it_started(self):
         for started in (False, True):
-            with self.subTest(started=started):
-                if started:
-                    self.setUp()
+            with self.case(started=started):
                 self.asleep(READY)
                 start = self.backend.start
 
@@ -215,15 +115,15 @@ class Faults:
         self.ends(READY)
 
 
-class FreshTest(Faults, WakeCase):
+class FreshTest(Faults, WordsCase):
     pass
 
 
-class ByIdTest(Faults, WakeCase):
+class ByIdTest(Faults, WordsCase):
     wake = "resume"
 
 
-class MaybeLostTest(WakeCase):
+class MaybeLostTest(WordsCase):
     """Once the typing may have started the words are never typed again: the owner is told once."""
 
     def test_the_answer_to_sent_is_lost(self):
@@ -233,11 +133,9 @@ class MaybeLostTest(WakeCase):
         self.ends(READY)
 
     def test_the_typing_fails_or_is_cut_short(self):
-        for i, (error, arrived) in enumerate(((BackendError("no", "timeout"), False), (Stopped(), False),
-                                              (Stopped(), True))):
-            with self.subTest(error=type(error).__name__, arrived=arrived):
-                if i:
-                    self.setUp()
+        for error, arrived in ((BackendError("no", "timeout"), False), (Stopped(), False),
+                               (Stopped(), True)):
+            with self.case(error=type(error).__name__, arrived=arrived):
                 self.asleep(READY)
                 send = self.backend.send
 
@@ -268,7 +166,7 @@ class MaybeLostTest(WakeCase):
         self.ends(READY)
 
 
-class SeveralTest(WakeCase):
+class SeveralTest(WordsCase):
     def test_each_is_typed_once_in_order(self):
         third = CMD + " third"
         self.asleep(READY, WORDS, third)
@@ -300,7 +198,7 @@ class SeveralTest(WakeCase):
         self.assertEqual((self.arrived, self.told()), ([READY], []))
 
 
-class OtherRunnerTest(WakeCase):
+class OtherRunnerTest(WordsCase):
     """What a runner of another version left behind when it stopped during a wake."""
 
     def left(self, first, *, woke, labels=(), body=()):
@@ -317,9 +215,7 @@ class OtherRunnerTest(WakeCase):
 
     def test_an_older_runner_that_handed_the_words_over(self):
         for woke in (False, True):
-            with self.subTest(woke=woke):
-                if woke:
-                    self.setUp()
+            with self.case(woke=woke):
                 self.asleep(READY)
                 self.left(READY, woke=woke)
                 t = self.backend.find(self.name)
@@ -407,7 +303,7 @@ class OtherRunnerTest(WakeCase):
         self.assertIn("roci.wake", self.backend.find(self.name).labels)
 
 
-class NoRestStatusTest(WakeCase):
+class NoRestStatusTest(WordsCase):
     def test_a_backend_without_a_rest_status_gets_the_command_first(self):
         """It types words only once the worker reported something, so an empty agent would wait for ever."""
         self.asleep(READY)

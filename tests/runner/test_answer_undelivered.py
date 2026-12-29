@@ -7,22 +7,15 @@ import unittest
 
 from roci.model import PICK_VIA
 
-from .test_answer_unsure import BY_MANAGER, V1, V2, AnswerCase
-from .test_talk_runner import WORDS
-from .test_typing_outcome import SENT
+from ._util import SENT, WORDS
+from ._words import BY_MANAGER, V1, V2, CoreCase
 
 OVER = {"failed": ("job.result", {"verdict": "failed", "summary": "x"}), "lost": ("job.lost", {"reason": "lease"}),
         "cancelled": ("job.cancelled", {"reason": "stop"})}
 
 
-class UndeliveredCase(AnswerCase):
-    def setUp(self):
-        super().setUp()
-        self.fails = {}
-
-    def new_core(self):
-        super().new_core()
-        self.core.tell_undelivered = True
+class UndeliveredCase(CoreCase):
+    tell_undelivered = True
 
     def busy(self, text="Which API?"):
         """An active run job whose agent works; its question is open."""
@@ -46,15 +39,6 @@ class UndeliveredCase(AnswerCase):
         self.record(type_, body, job=j)
         if self.store.get_goal(self.g)["state"] != "parked":
             self.record("goal.state", {"state": "parked", "reason": "test"}, goal=self.g)
-
-    def close(self, j):
-        """The terminal of the job is gone."""
-        del self.backend.terminals[self.t(j).address]
-
-    def passes(self, n=3):
-        for _ in range(n):
-            self.tick(61)
-            self.core.step(self.clock())
 
     def never(self):
         """The messages about answers that were never typed."""
@@ -99,8 +83,7 @@ class QueuedTest(UndeliveredCase):
     def test_the_job_failed_was_lost_or_was_cancelled(self):
         for how, why in (("failed", "failed"), ("lost", "was lost"), ("cancelled", "was cancelled")):
             for closed in (False, True):
-                with self.subTest(how=how, closed=closed):
-                    self.setUp()
+                with self.case(how=how, closed=closed):
                     j, q = self.queued()
                     self.end(j, how)
                     if closed:
@@ -116,8 +99,7 @@ class QueuedTest(UndeliveredCase):
 
     def test_a_later_retry_does_not_type_what_he_was_told_about(self):
         for how in ("failed", "lost"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 j, q = self.queued()
                 self.end(j, how)
                 self.core.step(self.clock())
@@ -138,8 +120,7 @@ class QueuedTest(UndeliveredCase):
 
     def test_a_retry_before_the_core_step_drops_it(self):
         for core_first in (False, True):
-            with self.subTest(core_first=core_first):
-                self.setUp()
+            with self.case(core_first=core_first):
                 j, q = self.queued()
                 self.retry(j)
                 if core_first:
@@ -213,8 +194,7 @@ class QueuedTest(UndeliveredCase):
         for how, why in (("failed", "the talk job {} that held it ended failed"),
                          ("lost", "the talk job {} that held it ended lost"), ("cancelled", "{} was cancelled")):
             for who in ("tap", "manager"):
-                with self.subTest(how=how, who=who):
-                    self.setUp()
+                with self.case(how=how, who=who):
                     j = self.active_talk()
                     self.at_rest(j, 0, "working")
                     q = self.ask(j)
@@ -234,8 +214,7 @@ class NeverQueuedTest(UndeliveredCase):
         for how, why in (("done", "had already finished"), ("failed", "failed"), ("lost", "was lost"),
                          ("cancelled", "was cancelled")):
             for closed in (False, True):
-                with self.subTest(how=how, closed=closed):
-                    self.setUp()
+                with self.case(how=how, closed=closed):
                     j, q = self.busy()
                     self.end(j, how)
                     self.at_rest(j, 1)
@@ -279,8 +258,7 @@ class NeverQueuedTest(UndeliveredCase):
 
     def test_a_retry_drops_it(self):
         for first in ("answer", "retry"):
-            with self.subTest(first=first):
-                self.setUp()
+            with self.case(first=first):
                 j, q = self.busy()
                 if first == "answer":
                     self.tap(q)
@@ -350,8 +328,7 @@ class SeveralTest(UndeliveredCase):
 class NotToldTest(UndeliveredCase):
     def test_an_answer_that_only_waits(self):
         for over in (False, True):
-            with self.subTest(done=over):
-                self.setUp()
+            with self.case(done=over):
                 j, q = self.queued()
                 if over:
                     self.end(j)
@@ -365,8 +342,7 @@ class NotToldTest(UndeliveredCase):
 
     def test_an_answer_he_did_not_give(self):
         for late in (False, True):
-            with self.subTest(late=late):
-                self.setUp()
+            with self.case(late=late):
                 j, q = self.busy() if late else self.queued(self.manager)
                 self.end(j)
                 self.close(j)
@@ -386,8 +362,7 @@ class NotToldTest(UndeliveredCase):
 
     def test_what_is_never_typed_by_design(self):
         for how in ("blocked", "dialog", "core"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 self.g, j, _ = self.started()
                 q = self.record("question.asked", {"text": "Which API?", "options": [{"id": "B", "label": "v2"}],
                                                    "tags": ["blocked"] if how == "blocked" else []}, job=j,
@@ -403,8 +378,7 @@ class NotToldTest(UndeliveredCase):
             for late in (False, True):
                 if queued and late:
                     continue
-                with self.subTest(queued=queued, late=late):
-                    self.setUp()
+                with self.case(queued=queued, late=late):
                     self.store.kv_set("core:undelivered:cutover", None)
                     j, q = self.queued() if queued else self.busy()
                     if not queued and not late:
@@ -425,8 +399,7 @@ class NotToldTest(UndeliveredCase):
     def test_what_waited_before_the_update_is_not_typed_either(self):
         """In a sleeping session of an active job, in a done session he used, and in an exited agent's shell."""
         for how in ("asleep", "used", "shell"):
-            with self.subTest(how=how):
-                self.setUp()
+            with self.case(how=how):
                 self.store.kv_set("core:undelivered:cutover", None)
                 j, q = self.busy()
                 if how == "asleep":

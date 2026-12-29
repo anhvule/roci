@@ -10,12 +10,9 @@ from roci.engine.core import apply
 from roci.runner.client import ClientError
 from roci.runner.talking import open_inputs
 
-from .test_done_unsure import UNCONFIRMED, UNSURE
-from .test_talk_runner import WORDS
-from .test_talk_unsure import SECOND
-from .test_typing_outcome import SENT, TYPED, OutcomeCase, Stopped
+from ._util import QUEUED, SECOND, SENT, TYPED, UNCONFIRMED, UNSURE, WORDS, Stopped
+from ._words import TypingCase
 
-QUEUED = "session.input.queued"
 THIRD = "Owner (via Roci): and the docs"
 
 
@@ -27,7 +24,7 @@ def is_sent(ev) -> bool:
     return ev["type"] == SENT
 
 
-class UntypedCase(OutcomeCase):
+class UntypedCase(TypingCase):
     def begin(self):
         self.fails = {}
         talk_apply.mark_answers(self.store)
@@ -110,11 +107,8 @@ class EveryJob:
     """On every kind of job."""
 
     def test_typed_once_whoever_sent_them(self):
-        for i, sender in enumerate(("owner", "roci")):
-            with self.subTest(sender=sender):
-                if i:
-                    self.setUp()
-                    self.begin()
+        for sender in ("owner", "roci"):
+            with self.case(sender=sender):
                 self.lost(sender=sender)
                 self.go()
                 self.typed_once(WORDS)
@@ -256,10 +250,8 @@ class EveryJob:
 
     def test_words_that_were_withdrawn_are_never_typed(self):
         """The core did not store `sent`; when it comes late it is refused."""
-        for i, late in enumerate((False, True)):
-            with self.subTest(late=late):
-                if i:
-                    self.setUp()
+        for late in (False, True):
+            with self.case(late=late):
                 q = self.queue(self.j)
                 back = self.lose(is_sent, stored=False)
                 self.tick(2)
@@ -467,10 +459,8 @@ class BothActive:
         self.told_once("may not have reached the agent")
 
     def test_his_answer_to_a_job_that_is_over_did_not_arrive(self):
-        for i, (type_, body) in enumerate((("job.cancelled", {"reason": "x"}), ("job.lost", {"reason": "lease"}))):
-            with self.subTest(type=type_):
-                if i:
-                    self.setUp()
+        for type_, body in (("job.cancelled", {"reason": "x"}), ("job.lost", {"reason": "lease"})):
+            with self.case(type=type_):
                 back = self.answer()
                 self.record(type_, body, job=self.j)
                 back()
@@ -505,9 +495,7 @@ class OnlyAtTest(UntypedCase):
 
     def test_it_is_kept_and_a_step_that_passed_drops_them(self):
         for left in (False, True):
-            with self.subTest(left=left):
-                if left:
-                    self.setUp()
+            with self.case(left=left):
                 self.record(QUEUED, {"job": self.j, "text": WORDS, "from": "roci", "only_at": "build"}, job=self.j)
                 back = self.lose(is_sent)
                 self.tick(2)

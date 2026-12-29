@@ -5,71 +5,12 @@ again, and words are typed once. `did` counts what the runner did to terminals."
 import unittest
 
 from roci.backends.base import BackendError, SessionSpec
-from roci.runner.client import ClientError
 
-from .test_sleep_runner import WORDS
-from .test_sleeping import SID, SleeperCase
-from .test_typing_outcome import Stopped
-from .test_wake_words import CMD, READY, WakeCase
-
-SLEPT, WOKE, CLOSED, RESUMED = "session.slept", "session.woke", "session.closed", "session.resumed"
-EVER = 10_000
+from ._sleep import CLOSED, CMD, EVER, READY, RESUMED, SID, SLEPT, WOKE, SleeperCase, WakeCase
+from ._util import WORDS, Stopped
 
 
-class OrderCase(WakeCase):
-    def fault(self, type_, how, times=EVER):
-        """What the core does with the next `times` events of this type: it refuses them, does not
-        answer, or stores them and its answer is lost. Returns the function that ends it."""
-        append, left = self.client.append, [times]
-
-        def faulty(ev):
-            if ev["type"] != type_ or not left[0]:
-                return append(ev)
-            left[0] -= 1
-            if how == "refused":
-                return {**ev, "body": {**ev["body"], "_rejected": "409 no"}}
-            if how == "lost":
-                append(ev)
-            raise ClientError("the core does not answer")
-        self.client.append = faulty
-        return lambda: left.__setitem__(0, 0)
-
-    def stop_after(self, type_):
-        """The runner stops right after the core stored an event of this type."""
-        append = self.client.append
-
-        def die(ev):
-            out = append(ev)
-            if ev["type"] == type_:
-                self.client.append = append
-                raise Stopped
-            return out
-        self.client.append = die
-
-    def did(self):
-        return tuple(sum(c[0] == k for c in self.backend.calls) - self.before[k] for k in ("start", "stop"))
-
-    def count_from_here(self):
-        self.before = {k: sum(c[0] == k for c in self.backend.calls) for k in ("start", "stop")}
-
-    def quick(self, n=10):
-        """Passes 5 s apart, so most of them are no sleep pass."""
-        for _ in range(n):
-            self.tick(5)
-            t = self.backend.find(self.name)
-            if t is not None and t.agent and t.status == "working":
-                self.backend.set_status(t.name, "done", turn=t.turn)
-
-    def each(self, *cases):
-        """The cases of one test, each on a new store."""
-        for i, case in enumerate(cases):
-            if i:
-                self.setUp()
-            self.logs.append(f"case: {case}")
-            yield case
-
-
-class WakeTest(OrderCase):
+class WakeTest(WakeCase):
     def asleep(self, *texts, **kw):
         super().asleep(*texts, **kw)
         self.count_from_here()
@@ -78,15 +19,16 @@ class WakeTest(OrderCase):
         return self.store.events(type=WOKE)
 
     def test_no_terminal_while_the_core_does_not_take_the_wake(self):
-        for how, text in self.each(("refused", READY), ("refused", WORDS), ("down", READY), ("down", WORDS)):
-            self.asleep(text)
-            over = self.fault(WOKE, how)
-            self.quick()
-            self.assertEqual((self.did(), self.arrived, len(self.store.inbox(self.j))), ((0, 0), [], 1))
-            self.assertIsNotNone(self.row()["closed"], "still asleep")
-            over()
-            self.ends(*([READY] if text == READY else [CMD, WORDS]))
-            self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
+        for how, text in (("refused", READY), ("refused", WORDS), ("down", READY), ("down", WORDS)):
+            with self.case(how=how, text=text):
+                self.asleep(text)
+                over = self.fault(WOKE, how)
+                self.quick()
+                self.assertEqual((self.did(), self.arrived, len(self.store.inbox(self.j))), ((0, 0), [], 1))
+                self.assertIsNotNone(self.row()["closed"], "still asleep")
+                over()
+                self.ends(*([READY] if text == READY else [CMD, WORDS]))
+                self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
 
     def test_a_refused_wake_is_logged_once(self):
         self.asleep(READY)
@@ -97,99 +39,104 @@ class WakeTest(OrderCase):
         self.assertIn(self.name, line)
 
     def test_no_answer_once_or_a_lost_one_starts_one_terminal(self):
-        for how, times in self.each(("down", 1), ("lost", 1), ("lost", EVER)):
-            self.asleep(READY)
-            self.fault(WOKE, how, times)
-            self.ends(READY)
-            self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
+        for how, times in (("down", 1), ("lost", 1), ("lost", EVER)):
+            with self.case(how=how, times=times):
+                self.asleep(READY)
+                self.fault(WOKE, how, times)
+                self.ends(READY)
+                self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
 
     def test_the_runner_stops_between_the_wake_and_the_terminal(self):
-        for wake, text in self.each(("fresh", READY), ("fresh", WORDS), ("resume", READY)):
-            self.registry.worker("napper").raw["sleep"]["wake"] = wake
-            self.asleep(text)
-            self.stop_after(WOKE)
-            with self.assertRaises(Stopped):
-                self.quick()
-            self.assertEqual(self.did(), (0, 0))
-            self.restart()
-            self.assertIn("--session-id" if wake == "fresh" else "--resume", self.backend.find(self.name).argv)
-            self.ends(*([READY] if text == READY else [CMD, WORDS]))
-            self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
+        for wake, text in (("fresh", READY), ("fresh", WORDS), ("resume", READY)):
+            with self.case(wake=wake, text=text):
+                self.registry.worker("napper").raw["sleep"]["wake"] = wake
+                self.asleep(text)
+                self.stop_after(WOKE)
+                with self.assertRaises(Stopped):
+                    self.quick()
+                self.assertEqual(self.did(), (0, 0))
+                self.restart()
+                self.assertIn("--session-id" if wake == "fresh" else "--resume", self.backend.find(self.name).argv)
+                self.ends(*([READY] if text == READY else [CMD, WORDS]))
+                self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
 
     def test_a_start_that_fails_after_the_wake_is_tried_again(self):
-        for restart, text in self.each((False, READY), (True, READY), (False, WORDS)):
-            self.asleep(text)
-            start, fails = self.backend.start, [5]
+        for restart, text in ((False, READY), (True, READY), (False, WORDS)):
+            with self.case(restart=restart, text=text):
+                self.asleep(text)
+                start, fails = self.backend.start, [5]
 
-            def fail(spec, start=start, fails=fails):
-                if fails[0]:
-                    fails[0] -= 1
-                    raise BackendError("hc run failed", "error")
-                return start(spec)
-            self.backend.start = fail
-            self.quick(3)
-            self.assertEqual((self.arrived, len(self.woken()), len(self.store.inbox(self.j))), ([], 1, 1))
-            if restart:
-                self.restart()
-            self.quick(4)
-            self.ends(*([READY] if text == READY else [CMD, WORDS]))
-            self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
-            self.assertEqual(self.store.list_questions(goal=self.g), [], "no manager or owner is asked")
+                def fail(spec, start=start, fails=fails):
+                    if fails[0]:
+                        fails[0] -= 1
+                        raise BackendError("hc run failed", "error")
+                    return start(spec)
+                self.backend.start = fail
+                self.quick(3)
+                self.assertEqual((self.arrived, len(self.woken()), len(self.store.inbox(self.j))), ([], 1, 1))
+                if restart:
+                    self.restart()
+                self.quick(4)
+                self.ends(*([READY] if text == READY else [CMD, WORDS]))
+                self.assertEqual((self.did(), len(self.woken())), ((1, 0), 1))
+                self.assertEqual(self.store.list_questions(goal=self.g), [], "no manager or owner is asked")
 
     def test_a_terminal_that_started_although_the_start_failed_is_kept(self):
-        for restart in self.each(False, True):
-            self.asleep(READY)
-            start = self.backend.start
+        for restart in (False, True):
+            with self.case(restart=restart):
+                self.asleep(READY)
+                start = self.backend.start
 
-            def fail(spec, start=start, restart=restart):
-                self.backend.start = start
-                self.backend.late_agent = True
-                start(spec)
-                raise Stopped if restart else BackendError("hc run timed out", "timeout")
-            self.backend.start = fail
-            if restart:
-                with self.assertRaises(Stopped):
-                    self.tick(2)
-                self.restart()
-            self.quick(8)               # its agent takes a while to show itself
-            self.assertEqual((self.did(), self.arrived), ((1, 0), []))
-            self.assertEqual([c for c in self.backend.calls if c[0] == "send_line"], [], "nothing goes into it")
-            self.backend.report(self.name, "idle")
-            self.ends(READY)
-            self.assertEqual(self.did(), (1, 0))
-            [woke], [resumed] = self.store.events(type=WOKE), self.store.events(type=RESUMED)
-            self.assertEqual(resumed.key, f"{woke.key}:resumed", "the same one from every runner")
+                def fail(spec, start=start, restart=restart):
+                    self.backend.start = start
+                    self.backend.late_agent = True
+                    start(spec)
+                    raise Stopped if restart else BackendError("hc run timed out", "timeout")
+                self.backend.start = fail
+                if restart:
+                    with self.assertRaises(Stopped):
+                        self.tick(2)
+                    self.restart()
+                self.quick(8)               # its agent takes a while to show itself
+                self.assertEqual((self.did(), self.arrived), ((1, 0), []))
+                self.assertEqual([c for c in self.backend.calls if c[0] == "send_line"], [], "nothing goes into it")
+                self.backend.report(self.name, "idle")
+                self.ends(READY)
+                self.assertEqual(self.did(), (1, 0))
+                [woke], [resumed] = self.store.events(type=WOKE), self.store.events(type=RESUMED)
+                self.assertEqual(resumed.key, f"{woke.key}:resumed", "the same one from every runner")
 
     def test_a_kept_terminal_is_not_measured_by_the_agent_before_the_sleep(self):
         """That agent was over the context cap; with its id the new terminal would be replaced at once."""
-        for how in self.each("no answer", "timeout", "stop"):
-            self.asleep(READY)
-            old = self.row()["agent_session"]
-            self.registry.worker("napper").raw["sleep"]["max_context_tokens"] = 100
+        for how in ("no answer", "timeout", "stop"):
+            with self.case(how=how):
+                self.asleep(READY)
+                old = self.row()["agent_session"]
+                self.registry.worker("napper").raw["sleep"]["max_context_tokens"] = 100
 
-            def read(host, agent, cwd, old=old):
-                return 500 if agent == old else 1
-            self.runner.context_reader = read
-            start = self.backend.start
-
-            def fail(spec, start=start, how=how):
-                self.backend.start = start
-                start(spec)
-                raise Stopped if how == "stop" else BackendError("hc run timed out", "timeout")
-            if how == "no answer":
-                self.fault(RESUMED, "down", 1)
-            else:
-                self.backend.start = fail
-            try:
-                self.tick(2)
-            except Stopped:
-                self.restart()
+                def read(host, agent, cwd, old=old):
+                    return 500 if agent == old else 1
                 self.runner.context_reader = read
-            self.passes()
-            self.assertEqual((self.did(), self.arrived), ((1, 0), [READY]), self.logs[-5:])
-            row = self.row()
-            self.assertEqual((row["agent_session"], row["terminal_address"]),
-                             (None, self.backend.find(self.name).address))
+                start = self.backend.start
+
+                def fail(spec, start=start, how=how):
+                    self.backend.start = start
+                    start(spec)
+                    raise Stopped if how == "stop" else BackendError("hc run timed out", "timeout")
+                if how == "no answer":
+                    self.fault(RESUMED, "down", 1)
+                else:
+                    self.backend.start = fail
+                try:
+                    self.tick(2)
+                except Stopped:
+                    self.restart()
+                    self.runner.context_reader = read
+                self.passes()
+                self.assertEqual((self.did(), self.arrived), ((1, 0), [READY]), self.logs[-5:])
+                row = self.row()
+                self.assertEqual((row["agent_session"], row["terminal_address"]),
+                                 (None, self.backend.find(self.name).address))
 
     def test_a_kept_terminal_whose_resume_the_core_refuses_still_gets_the_words(self):
         self.asleep(READY)
@@ -292,18 +239,19 @@ class WakeTest(OrderCase):
         self.assertEqual(self.did(), (1, 0))
 
     def test_a_crash_after_the_wake_is_recovered_as_before(self):
-        for seen in self.each(True, False):
-            self.asleep(READY)
-            self.passes(3 if seen else 0)
-            if not seen:
-                self.tick(2)
-            self.backend.lose(self.name)
-            self.passes()
-            self.assertIsNotNone(self.backend.find(self.name))
-            self.assertEqual((self.did()[0], self.arrived.count(READY)), (2, 1))
+        for seen in (True, False):
+            with self.case(seen=seen):
+                self.asleep(READY)
+                self.passes(3 if seen else 0)
+                if not seen:
+                    self.tick(2)
+                self.backend.lose(self.name)
+                self.passes()
+                self.assertIsNotNone(self.backend.find(self.name))
+                self.assertEqual((self.did()[0], self.arrived.count(READY)), (2, 1))
 
 
-class ContextCapTest(OrderCase):
+class ContextCapTest(WakeCase):
     def setUp(self):
         super().setUp()
         self.registry.worker("napper").raw["sleep"]["max_context_tokens"] = 100
@@ -348,17 +296,18 @@ class ContextCapTest(OrderCase):
         self.assertEqual(marks, [1])
 
     def test_no_terminal_stops_while_the_core_does_not_take_the_mark(self):
-        for how in self.each("refused", "down"):
-            self.waiting()
-            t = self.backend.find(self.name)
-            over = self.fault(SLEPT, how)
-            self.quick(30)
-            self.assertEqual(self.did(), (0, 0))
-            self.assertIs(self.backend.find(self.name), t)
-            self.assertIsNone(self.row()["closed"])
-            over()
-            self.quick(15)
-            self.closes()
+        for how in ("refused", "down"):
+            with self.case(how=how):
+                self.waiting()
+                t = self.backend.find(self.name)
+                over = self.fault(SLEPT, how)
+                self.quick(30)
+                self.assertEqual(self.did(), (0, 0))
+                self.assertIs(self.backend.find(self.name), t)
+                self.assertIsNone(self.row()["closed"])
+                over()
+                self.quick(15)
+                self.closes()
 
     def test_a_refused_mark_is_logged_once(self):
         self.waiting()
@@ -391,38 +340,41 @@ class ContextCapTest(OrderCase):
         self.assertEqual(self.did(), (0, 0))
 
     def test_no_answer_once_or_a_lost_one(self):
-        for how, times in self.each(("down", 1), ("lost", 1), ("lost", EVER)):
-            self.waiting()
-            self.fault(SLEPT, how, times)
-            self.quick(15)
-            self.closes()
+        for how, times in (("down", 1), ("lost", 1), ("lost", EVER)):
+            with self.case(how=how, times=times):
+                self.waiting()
+                self.fault(SLEPT, how, times)
+                self.quick(15)
+                self.closes()
 
     def test_the_runner_stops_at_each_point(self):
         """After the mark, and after the terminal stopped: closed later, and never taken for a crash."""
-        for at in self.each(SLEPT, "stop", CLOSED):
-            self.waiting()
-            if at == "stop":
-                stop = self.backend.stop
+        for at in (SLEPT, "stop", CLOSED):
+            with self.case(at=at):
+                self.waiting()
+                if at == "stop":
+                    stop = self.backend.stop
 
-                def die(ref, stop=stop):
-                    self.backend.stop = stop
-                    raise Stopped
-                self.backend.stop = die
-            elif at == SLEPT:
-                self.stop_after(SLEPT)
-            else:
-                self.stop_when(CLOSED)
-            with self.assertRaises(Stopped):
-                self.quick()
-            self.restart()
-            self.closes()
+                    def die(ref, stop=stop):
+                        self.backend.stop = stop
+                        raise Stopped
+                    self.backend.stop = die
+                elif at == SLEPT:
+                    self.stop_after(SLEPT)
+                else:
+                    self.stop_when(CLOSED)
+                with self.assertRaises(Stopped):
+                    self.quick()
+                self.restart()
+                self.closes()
 
     def test_the_core_does_not_answer_when_the_session_is_closed(self):
-        for how, times in self.each(("down", 1), ("down", 6), ("lost", 1)):
-            self.waiting()
-            self.fault(CLOSED, how, times)
-            self.quick(20)
-            self.closes()
+        for how, times in (("down", 1), ("down", 6), ("lost", 1)):
+            with self.case(how=how, times=times):
+                self.waiting()
+                self.fault(CLOSED, how, times)
+                self.quick(20)
+                self.closes()
 
     def test_words_that_come_after_the_terminal_stopped(self):
         """They wake it like any sleeping session: one terminal, no command before them."""
@@ -449,7 +401,7 @@ class ContextCapTest(OrderCase):
         self.closes()
 
 
-class CancelTest(OrderCase):
+class CancelTest(WakeCase):
     def test_a_refused_cancel_keeps_the_mark(self):
         """The core still has the session asleep, so it is closed once the agent is at rest again."""
         self.g, self.j, s = self.started(worker="napper")
@@ -470,28 +422,29 @@ class CancelTest(OrderCase):
         """The agent got words, or went on by itself, after the mark; then its terminal died before the sleep pass
         saw that. It did not go to sleep: it is started again, also by a runner that did not see the crash. Once
         that agent is at rest too it may sleep."""
-        for how, restart, late in self.each(*((h, r, w) for h in ("typed", "typed and seen", "by itself")
-                                              for r in (0, 1) for w in (0, 1))):
-            self.waits()
-            self.slept(self.j, self.row())
-            if how != "by itself":
-                self.queue(self.j, WORDS)
+        for how, restart, late in ((h, r, w) for h in ("typed", "typed and seen", "by itself")
+                                   for r in (0, 1) for w in (0, 1)):
+            with self.case(how=how, restart=restart, late=late):
+                self.waits()
+                self.slept(self.j, self.row())
+                if how != "by itself":
+                    self.queue(self.j, WORDS)
+                    self.tick(3)
+                    self.assertEqual(self.arrived, [WORDS])
+                if how != "typed":
+                    self.backend.set_status(self.name, "working", turn=3)
+                    self.tick(3)
+                self.assertEqual(self.store.events(type=WOKE), [], "the sleep pass did not run in between")
+                self.backend.lose(self.name)
+                self.arrived.clear()
+                if late:
+                    self.clock.advance(20)      # the sleep pass is due, and comes before the job's own
+                if restart:
+                    self.restart()
                 self.tick(3)
-                self.assertEqual(self.arrived, [WORDS])
-            if how != "typed":
-                self.backend.set_status(self.name, "working", turn=3)
-                self.tick(3)
-            self.assertEqual(self.store.events(type=WOKE), [], "the sleep pass did not run in between")
-            self.backend.lose(self.name)
-            self.arrived.clear()
-            if late:
-                self.clock.advance(20)      # the sleep pass is due, and comes before the job's own
-            if restart:
-                self.restart()
-            self.tick(3)
-            self.assertEqual(self.did()[0], 1, "on the next pass")
-            self.quick(20)
-            self.assertEqual((self.did()[0], self.arrived), (1, [CMD]), self.logs[-5:])
+                self.assertEqual(self.did()[0], 1, "on the next pass")
+                self.quick(20)
+                self.assertEqual((self.did()[0], self.arrived), (1, [CMD]), self.logs[-5:])
 
     def test_the_sleep_pass_leaves_a_crash_to_the_runner(self):
         """The job's own pass did not get to it, so the sleep pass sees the missing terminal first."""
@@ -510,18 +463,19 @@ class CancelTest(OrderCase):
 
     def test_a_terminal_that_dies_at_rest_stays_asleep(self):
         """Also when words were typed after the mark and the agent was seen at rest again after them."""
-        for words in self.each(False, True):
-            self.waits()
-            self.slept(self.j, self.row())
-            if words:
-                self.queue(self.j, WORDS)
-                self.tick(3)
-                self.backend.set_status(self.name, "done", turn=3)
-                self.tick(3)
-            self.backend.lose(self.name)
-            self.quick(20)
-            self.assertEqual(self.did()[0], 0)
-            self.assertIsNotNone(self.row()["closed"])
+        for words in (False, True):
+            with self.case(words=words):
+                self.waits()
+                self.slept(self.j, self.row())
+                if words:
+                    self.queue(self.j, WORDS)
+                    self.tick(3)
+                    self.backend.set_status(self.name, "done", turn=3)
+                    self.tick(3)
+                self.backend.lose(self.name)
+                self.quick(20)
+                self.assertEqual(self.did()[0], 0)
+                self.assertIsNotNone(self.row()["closed"])
 
     def test_a_refused_close_is_tried_again(self):
         self.waits()
