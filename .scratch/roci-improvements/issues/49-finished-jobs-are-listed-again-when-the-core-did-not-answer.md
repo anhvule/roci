@@ -18,7 +18,7 @@ Rules:
 
 **Blocked by:** nothing
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Reproduced on main first
 - [ ] Tests first, failing on main: a failure of the first, the second and the third list
