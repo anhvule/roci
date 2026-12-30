@@ -85,6 +85,9 @@ class SaidTest(unittest.TestCase):
         a, b = self.say(), self.say()
         self.assertEqual(a[2].seq, b[2].seq)
         self.assertEqual(len(self.events()), 1)
+        self.sim.feed({"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "dropped"}})
+        self.assertEqual(self.say()[0].how, "flow", "it was taken, and that stays so")
+        self.assertEqual(self.say(key="k2")[0].how, "refuse")
 
     def test_a_job_that_ends_with_the_message_already_sees_it(self):
         """Both events in one batch: what the message noted is there for the hook of the job."""

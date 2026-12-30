@@ -1340,7 +1340,7 @@ def after_since(view, job, now):
     known = [*(f.get("named") or []), *(x for v in view.inputs.values() for x in (v if isinstance(v, list) else [v]))]
     new = [[u for u in dict.fromkeys(m.rstrip(".,;:!?") for x in r["texts"] for m in p.findall(x)) if u not in known] for p in (LINK, PATH)]
     r["scan"] = {"changed": _texts(data.get("changed")) if data else None, "links": new[0], "given": new[1]}
-    same = data and data.get("commit") == f.get("commit") and not r["scan"]["changed"] and not any(new)
+    same = data and not r["scan"]["changed"] and not any(new)
     return _go(view, "replan" if same else "rescan", "nothing is new since the report" if same else "the scout looks at what is new",
                request=r, said=None)
 

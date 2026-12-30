@@ -324,7 +324,7 @@ The runner injects `ROCI_JOB`, `ROCI_URL`, and `ROCI_TOKEN` into every job sessi
 - `roci progress "<status line>"`
 - `roci handoff --kind <kind> --inputs '<json>'`
 - `roci result --ok --summary "<text>" --data '<json object>'` (or `--data -` to read it from stdin): adds the output `{"name": "data", "data": {...}}`, for hooks to decide on
-- `roci doc list`, `roci doc get <name>`, `roci doc put <name> [--text "<text>"]` (without `--text` from stdin): the goal's own documents in the pack's store, linked from the goal on the board. A job reaches only those of its own goal.
+- `roci doc list`, `roci doc get <name>`, `roci doc put <name> [--text "<text>"]` (without `--text` from stdin): the goal's own documents in the pack's store, linked from the goal on the board. A job writes only those of its own goal; `list` and `get` take `--goal G-n` to read those of another.
 
 Owner-only commands (`say`, `answer`, `approve`, `pause`, `resume`, `stop`, `retry`, `clean`, `restart`, `set`) are blocked inside job sessions (`ROCI_JOB` set).
 
@@ -336,6 +336,7 @@ Top-level keys:
 - `close_after`: list of step ids whose completion into `end.done` cleans up open sessions.
 - `announce`: `false` or a template string (`{goal.*}` / `{facts.*}`) for start announcements.
 - `peers`: optional hook name in `hooks.py` returning link values to watch on peer goals.
+- `said = { take = "<hook>", do = "<hook>", label = "Change request" }`: messages of the owner to a goal go to its workflow instead of a session; see "Words to a goal" below.
 - `title`, `description`, `starts`: human-readable metadata for the board.
 
 Step types (`[step.<id>]`):
@@ -348,6 +349,7 @@ Step types (`[step.<id>]`):
 3. `type = "ask"`
    - Required: `text`, `options = [{ id = "...", label = "..." }]` (1 to 6 options), `on.<option_id> = "<target>"`.
    - Optional: `tags = [...]`, `allow_text = true|false`, `on.text = "<target>"`.
+   - `offer = "<hook>"`: `hook(view) -> [option ids]`, for options that do not always apply. Only those are shown.
    - Several questions in one ask: `questions` instead of `options`; see "An ask with several questions" below.
 4. `type = "effect"`
    - Required: `effect = "<kind>"`, `on = { sent, declined, failed }`.
@@ -404,6 +406,20 @@ on = { ok = "end.done", partial = "end.parked", failed = "end.parked", lost = "m
 - Telegram sends one message with the number of questions and a link to the form. When every question has a recommended option, it has the button "Accept all recommended".
 - On the command line, `roci goal G-1` lists the questions, and `roci answer Q-3 api=B --text name="Basket"` answers them.
 - In a simulator test the owner's answer is `{"type": "question.answered", "question": "Q-1", "actor": "you", "body": {"by": "you", "answers": {"api": {"option": "B"}, "name": {"text": "Basket"}}}}`.
+
+#### Words to a goal
+Without `said` a message to a goal is typed into its session. With it the workflow takes the words, at any
+step and also after the goal's end:
+
+- `take(view, text) -> (how, reply)` says what becomes of them, and must change nothing. `how` is `"take"`,
+  `"answer"` (the words answer the open question, which must allow text) or `"refuse"`. The owner reads `reply`.
+  It is also called with an empty text, to show on the board whether the goal takes words now.
+- `do(view, event, now) -> list[Command | dict]` is called once for each message that was taken
+  (`event.body["text"]`), at whatever step the goal is. A parked goal is opened first.
+- `label` names the box on the goal's page.
+- To go on from a goal that is over, `do` can return `CreateGoal(..., step="<step>", facts={...})`: the new
+  goal starts at that step, with those facts.
+- In a simulator test: `{"type": "goal.said", "goal": "G-1", "actor": "you", "body": {"text": "..."}}`.
 
 ---
 
@@ -469,7 +485,7 @@ For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch
 3. Give goals a link to their issue, `links = {"ticket": "ABC-12"}`: an issue key that is only in
    `inputs` or in the goal's words is not watched.
 4. In your workflows, use the effects `jira.create`, `jira.comment` and `jira.update` (it changes the
-   description or the assignee of an issue). Each waits for a tap, and is a dry run until you add it
+   title, the description or the assignee of an issue, and can add a comment). Each waits for a tap, and is a dry run until you add it
    to `[effects] live`. Only `jira.update` may go without a tap, when a workflow asks for that.
 
 To have mentions answered too, set `mentions = true` under `[pack.jira]`: a comment that mentions you
@@ -549,9 +565,9 @@ Then "Start goal" on the board has the form **Feature**.
 | Key under `[pack.feature]` | Default | Notes |
 |---|---|---|
 | `repos` | `[]` | The repos the form offers. |
-| `ticket_cap` | `6` | At most so many tickets. What does not fit is listed as later phases. |
+| `ticket_cap` | `6` | At most so many tickets that are not merged yet. What does not fit is listed as later phases. |
 | `round_cap` | `4` | At most so many rounds of questions for a plan. What is open after that is written down as an assumption. A change you ask for at the plan's approval starts a new count. |
-| `skills` | `[]` | Skills the griller, planner and writer use when they are installed. |
+| `skills` | `[]` | Skills the griller, planner, writer and replanner use when they are installed. |
 | `ticket_template` | the pack's own | A text file the tickets follow. A path is relative to the instance's config file. |
 | `source_tools` | reading tools of hosted connectors | What the scout may call to read sources. List reading tools only. When your connectors have other names, set your own list. |
 | `browser_tool` | `""` | A tool that reads a Figma page when its connector refuses because of its limit. Without one you are asked for screenshots or a PDF. |
@@ -566,7 +582,7 @@ Then "Start goal" on the board has the form **Feature**.
 
 A wrong value, an unknown role or a template that is not there stops the load, with the key in the message.
 
-**Who may do what.** Four roles plan: `scout`, `griller`, `planner`, `writer`. Two build: `dev` and
+**Who may do what.** Five roles plan: `scout`, `griller`, `planner`, `writer`, and `replanner` for change requests. Two build: `dev` and
 `reviewer` (below). Only the scout opens the
 sources and searches the repo. It works in a copy of the default branch, so work that is not merged is
 not read; to make the copy, Roci runs `git fetch` in your repo and touches nothing else there. The
@@ -596,11 +612,45 @@ checkout is never changed; Roci runs `git fetch` in it and adds the branch and t
 - One feature builds in a repo at a time. Others wait for their turn, the one that has waited longest
   first. A parked feature keeps its turn until you resume or drop it. Two repos build side by side.
 - After two failures of a ticket, a second review that does not pass, or a pull request you closed, you
-  are asked: Retry, Skip this ticket, Change the plan, or Stop. For now Skip and Change only park the
-  feature with a note.
+  are asked: Retry, Skip this ticket, Change the plan, or Stop. Skip and Change start a change request (below).
 - A job of the `headless` backend is stopped after an hour. For longer builds set
   `[runner.headless] timeout_s = 7200`.
 - The goal's page shows which ticket the feature is on, and what each role has used.
+
+**Changing a feature.** From the first approval on, write what should be different: in the box **Change
+request** on the goal's page, or as a reply to one of its messages in Telegram. Before that approval the box
+says where to put your words instead. While a question about the plan or the tickets is open, your words answer it.
+
+1. No new ticket starts. When an agent is at work you choose: let it finish first, or pause it. A paused
+   ticket keeps its branch and goes on from there.
+2. When files in the repo changed since the report, or your words name a new link or file, the scout looks at
+   that alone. With neither it does not run. What the documents say and the code does differently is asked, as for a new feature.
+3. The `replanner` drafts the changed plan, spec and tickets. It may ask one round of questions; what is
+   open after that is an assumption on the card.
+4. The card shows what is added, changed and dropped. Approve, change it again, or drop the request: the
+   build then goes on where it was. Until you approve, no document has changed.
+
+Merged tickets are never rewritten. A ticket whose pull request waits for you stays as it is, unless you tap
+"Redo the open ticket": after your approval of that change its pull request is closed and it is built again on a new branch.
+When a dev finds that its ticket cannot be built as written, that becomes a change request too, with its reason.
+
+A request to a feature whose last ticket is merged starts a new feature with the old documents. It only
+adds tickets. A feature you dropped or stopped takes none.
+
+With tickets in Jira the button is "Approve and update Jira". New issues are created with one tap; then changed
+ones get their new title and text, and those of dropped tickets a comment, without another tap. Roci closes no
+issue. This needs `jira.update` in `[effects] live`.
+
+**Starting from your own plan or spec.** The form has two optional fields for them, each a file path or a
+link. They are copied; your own files are never changed.
+
+| You give | What happens |
+|---|---|
+| plan and spec | Only the tickets are written and approved. |
+| a plan | The spec and the tickets are written and approved. |
+| a spec | A plan is written from it without rounds of questions, and you approve it. |
+
+When a document has gaps, or says something the code does differently, you are asked about that first.
 
 **Your own builder.** If you have a workflow that builds one ticket, name its goal kind, and the dev and the
 reviewer do not run:
@@ -625,7 +675,7 @@ marker to the ticket's issue when its turn comes and assigns it to you, without 
 builder after that. This needs `jira.update` in `[effects] live`; without it the feature parks and says so.
 
 **Which model for which role.** The scout reads a lot and decides nothing: a cheap model will do. The
-griller, planner and writer read little and decide a lot: give them a strong one. The dev and the
+griller, planner, writer and replanner read little and decide a lot: give them a strong one. The dev and the
 reviewer write and judge code: a strong one too.
 
 **Your own worker for a role.** Name it under `[pack.feature.workers]`. It gets the same inputs as the

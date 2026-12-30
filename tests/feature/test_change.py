@@ -259,6 +259,36 @@ class ReplanTest(ChangeCase):
         self.report(commit="abc", changed=[])
         self.assertEqual(self.job()["inputs"]["may_ask_scout"], "yes", "once for each change request")
 
+    def test_words_during_the_look_start_the_request_again(self):
+        self.report(commit="abc", changed=[])
+        self.report(scout="Is there a mailer?")
+        self.say("And by text message.")
+        self.assertEqual(self.report(commit="abc"), "since")
+        self.assertEqual(self.facts()["request"]["texts"], ["Mail it too.", "And by text message."])
+
+    def test_what_a_dropped_request_found_is_sorted_by_the_next(self):
+        self.report(commit="b", changed=["a.py"])
+        self.report(commit="b", differences=[{"what": "It is there", "where": "a.py:1"}])
+        self.report(tickets=[TWO, THREE], sorted=[{"id": "D1", "kind": "already built", "settled": "Named."}])
+        self.assertEqual(self.tap("drop"), "merge")
+        self.say("Again.")
+        self.report(commit="b", changed=[])
+        self.assertEqual(self.report(tickets=[TWO, THREE]), "replan", "no document names it yet")
+        self.assertIn("not sorted: D1", self.job()["inputs"]["problem"])
+
+    def test_the_scout_does_not_run_for_a_commit_that_changed_no_file(self):
+        self.assertEqual(self.report(commit="def", changed=[]), "replan")
+
+    def test_a_ticket_that_is_built_again_as_it_was_written(self):
+        self.replan(TWO, THREE)
+        self.assertEqual(self.tap("redo"), "since")
+        self.assertEqual(self.replan(ONE, TWO, THREE), "approve-change")
+        self.assertIn("01 Share a basket (built again)", self.question()["text"])
+        old = self.facts()["build"]["branch"]
+        self.assertEqual(self.approve_change(), "build")
+        self.assertEqual((self.job()["inputs"]["ticket"], self.facts()["build"]["pr"]), ("01", ""))
+        self.assertNotEqual(self.facts()["build"]["branch"], old)
+
     def test_a_second_change_has_its_own_round_and_its_own_card(self):
         diff = [{"what": "It is there", "where": "a.py:1"}]
         ask = [{"id": "who", "text": "Who?", "allow_text": True}]
@@ -312,6 +342,7 @@ class ReplanTest(ChangeCase):
         self.tap("approve")
         self.assertEqual(self.job()["inputs"]["close"], [PR(1)])
         self.assertEqual(self.report(merged=PR(1)), "since", "a merged ticket is never rewritten")
+        self.pull("closed", 1)                  # late, or wrong: what the script saw counts
         self.report(commit="abc", changed=[])
         self.assertIn("01 Share a basket: merged", self.job()["inputs"]["states"])
 
@@ -447,8 +478,9 @@ class FinishedTest(ChangeCase):
     def test_what_was_settled_stays_settled(self):
         self.sim.start_goal("feature", title="Baskets", inputs={"repo": "shop"})
         self.report(commit="abc", differences=[{"what": "The limit is 20", "where": "a.py:1"}])
-        self.report(sorted=[{"id": "D1", "kind": "built differently", "documents": "50", "code": "20"}])
-        self.answer(D1={"option": "documents"})
+        self.report(sorted=[{"id": "D1", "kind": "built differently", "documents": "50", "code": "20"}],
+                    questions=[{"id": "who", "text": "Who may share?", "allow_text": True}])
+        self.answer(D1={"option": "documents"}, who={"text": "Members"})
         for _ in range(3):
             self.report()
         self.tap("approve")
@@ -459,6 +491,7 @@ class FinishedTest(ChangeCase):
         self.report(gid="G-2")
         self.report(gid="G-2", commit="abc", changed=[])
         self.assertIn("The documents are right.", self.job("G-2")["inputs"]["differences"])
+        self.assertIn("Who may share? -> Members", self.job("G-2")["inputs"]["decided"])
         self.assertEqual(self.report(gid="G-2", tickets=[FOUR]), "approve-change", "and it is not asked again")
 
     def test_refused_when_it_was_dropped_or_its_tickets_were_not_built(self):
@@ -569,6 +602,20 @@ class JiraTest(JiraChangeCase):
         self.assertEqual(self.keys(), {"01": "ABC-8", "02": "ABC-9", "04": "ABC-14"})
         self.assertNotIn("behind", json.dumps(self.facts()["tickets"]))
 
+    def test_a_comment_that_failed_is_sent_again_and_one_that_was_sent_is_not(self):
+        self.to_jira({**TWO, "title": "List all"}, texts=("02",), changed=self.CHANGED)
+        changed, gone = self.effects("jira.update")
+        self.settle(changed, result={"updated": "u"})
+        self.assertEqual(self.settle(gone, "failed", error="no", attempt=1, retryable=False), "end.parked")
+        self.sim.feed({"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "open"}})
+        self.sim.feed({"type": "goal.step", "goal": "G-1", "body": {"to": "texts", "reason": "again"}})
+        self.report(texts={})
+        [_, _, again] = self.effects("jira.update")
+        self.assertEqual(again["payload"], gone["payload"])
+        self.assertEqual(self.settle(again, result={"updated": "u"}), "adopt")
+        self.report()
+        self.assertNotIn("gone", self.facts())
+
     def test_only_changed_issues_need_no_further_tap(self):
         self.to_jira({**TWO, "title": "List all"}, THREE, texts=("02",), changed=self.CHANGED)
         [e] = self.effects("jira.update")
@@ -605,6 +652,21 @@ class JiraTest(JiraChangeCase):
         self.say("Again.")
         self.replan({**TWO, "title": "List all"}, THREE)
         self.assertIn("jira", self.options())
+
+
+class WordsWhileJiraIsFilledTest(JiraChangeCase):
+    def approve_tickets(self, gid):
+        self.tap("jira", gid)
+        self.say()
+        self.report(gid=gid, texts={i: f"# {i}\n" for i in self.KEYS})
+        self.settle(self.effects("jira.create")[-1], result=self.made(*self.KEYS))
+
+    def test_the_change_comes_before_the_first_ticket_is_built(self):
+        self.approve()
+        self.assertEqual(self.at(), "keys")
+        self.assertEqual(self.report(), "since")
+        self.assertNotIn("build", [j["step"] for j in self.sim.store.list_jobs(goal="G-1")])
+        self.assertEqual(self.facts()["request"]["texts"], ["Mail it too."])
 
 
 class JiraKeysTest(jira.JiraFlowTest):

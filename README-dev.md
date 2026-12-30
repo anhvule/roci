@@ -278,6 +278,13 @@ goals are in the core:
 - Command `SetLink{goal, name, value}` → event `goal.link{name, value}`: sets one link of a goal (None
   removes it). From then on events about what it names reach the goal, and a goal that waits on the value
   has it as a peer.
+- Workflow key `said = {take, do, label}`: the owner's words to a goal go to its workflow. `talk_apply.message`
+  asks the hook `take`, then records `goal.said{text, via?}` (or answers the open question) and opens a parked
+  goal. `do` runs before the goal's step is looked at, for a goal that is done too. `Plan.how` is `flow` then: no job,
+  no session. A Telegram reply about such a goal gets there in any state (`Facts.goal_hears`), unless a
+  question takes it. `GET /v1/goals/<id>` has `said {label, refused}`, a row of `/v1/workflows` has `said`.
+- `CreateGoal` and `goal.created` take `step` (not set: the workflow's start) and `facts`.
+- Ask step `offer = "<hook>"`: `hook(view) -> option ids`; the question gets only those.
 - `usage` of `GET /v1/goals/<id>` has `roles`: `[{role, cost_usd, input_tokens, output_tokens, turns}]`, the
   most expensive first. The goal's page shows them when there are at least two.
 - Peer rows also carry `sessions` (open sessions of their jobs: id, job, status, turn).
@@ -741,7 +748,7 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   issue moved to another project is asked for alone and keeps the key the goal links.
 - `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?}]}` (or
   one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text}`
-  -> `{comment: url}`; `jira.update {ticket, description?, assignee?, format?}` -> `{updated: url}`, where
+  -> `{comment: url}`; `jira.update {ticket, title?, description?, assignee?, comment?, format?}` -> `{updated: url}`, where
   `assignee` is an account id or `me` (the token's account). Text is sent as plain paragraphs, markdown
   unconverted; `format = "markdown"` turns headings, lists, code, bold and links into Jira's own
   (`adf_markdown`), so a tool that reads the issue back finds the same headings. A `blocked_by` in a
@@ -750,8 +757,9 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   "check Jira"; when some tickets of one effect were created, the error names them, the effect's result
   has them (`result.result.created`), and nothing is sent again. A second request for the rest should carry
   `find_existing: true`: an issue of the same title under the same `parent` is then taken instead of
-  created. `jira.update` can be repeated without harm, so it is retried on every passing error.
-- `jira.update` has `may_skip_tap`: a workflow's hook may request it with `policy = "auto"`. The other
+  created. The fields of `jira.update` can be written twice without harm, so they are retried on
+  every passing error; its `comment` comes last and is retried like `jira.comment`.
+- `jira.update` has `may_skip_tap`: a workflow's hook may request it with `policy = "auto"`, its comment included. The other
   two always wait for a tap. No effect moves a status or deletes an issue.
 - `JiraMentions` (120 s, does nothing until `[pack.jira] mentions = true`): Jira documents no way to
   search for a mention, so it lists the issues updated since its last good poll (JQL `updated >= -Nm`,
@@ -787,7 +795,7 @@ ticket a branch → a review → a pull request → its merge. Switching it on a
   question by the hook, so no prompt can settle it. `ticket_problem` is the ticket rule.
 - A report that is not right goes back to its job with the reason, twice; then the manager gets it.
 - Documents are in the pack store's namespace `goal_docs_namespace(goal)` (`feature-g12`). A job token may
-  write only there; the owner's routes are as before.
+  write only there; the owner's routes are as before. It may read those of another goal.
 - Tickets in Jira: the Jira pack is optional, so the workflow names `jira.create` only in `hooks.py`. The
   second approval is one of three steps (`APPROVALS`), chosen by `_approval` from the issue type the scout
   reported. `texts` is a script job (`feature-files`, `adapters/files.py`, no agent) that reports the text
@@ -801,6 +809,16 @@ ticket a branch → a review → a pull request → its merge. Switching it on a
   `_failed` retries a step once, then `stuck` asks. The wait steps have a timer to themselves
   (`after = "60d -> <same step>"`): its `timer.set` calls their hook right after they are entered, so what
   happened before is not missed, and `tick` repeats that every minute.
+- Change requests: `take_words` says what becomes of the owner's words, `on_words` keeps them in the fact
+  `said` and leaves the step when no job runs. Every building step looks at `said` before it goes on and leads to
+  `since` (`git diff` from the report's commit) → `rescan` (only when there is something new) → `replan` →
+  `change-round`, once → `approve-change` → `adopt`. The fact `request` is the request at hand, `change` what the
+  replanner wants. It writes drafts (`change-…`); `adopt` makes them the documents after the approval, so a
+  dropped request leaves nothing to undo. `adopt` reads the state of the pull requests before it writes.
+- After the last merge `on_words` creates a goal at `take-over` with the older one's facts; the script copies the documents.
+- The owner's own plan and spec: the scout copies them, `given` says what they lack, `_from` picks the first step.
+- Jira after a change: `jira_work` has the effects the step waits for. An issue belongs to the ticket's id,
+  whatever its title; one that Jira was not told about yet is `behind`, and goes along with the next change.
 - With a `builder` the steps are `turn` → `hand` (the script reads the ticket's file) → `mark` (only with
   `builder_reads_jira`: one `jira.update`) → `outside` (a child goal, followed by `follow`) → `merge`.
 - `DevJob` (`adapters/jobs.py`) makes the worktree under `<state>/packs/feature/work/`, `ReviewJob` the diff
