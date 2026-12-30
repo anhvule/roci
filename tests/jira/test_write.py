@@ -121,6 +121,23 @@ class UpdateTest(WriteCase):
         self.assertEqual(self.jira.sent[1]["fields"]["description"]["content"],
                          [{"type": "paragraph", "content": [{"type": "text", "text": "## plain"}]}])
 
+    def test_a_title_and_a_comment(self):
+        self.jira.replies = [(204, None), (201, {"id": "77"})]
+        e = self.effect("jira.update", {"ticket": "ABC-8", "title": "01: Share", "comment": "Not needed\nany more."})
+        self.assertEqual((e["state"], self.jira.asked), ("sent", ["PUT issue/ABC-8", "POST issue/ABC-8/comment"]))
+        self.assertEqual(self.jira.sent[0], {"fields": {"summary": "01: Share"}})
+        self.assertEqual(markdown(self.jira.sent[1]["body"]).strip(), "Not needed\nany more.")
+        self.assertEqual(self.effects.describe(e["id"])["draft"], "Title: 01: Share\n\nComment: Not needed\nany more.")
+
+    def test_a_comment_alone_changes_no_field_and_is_not_sent_twice_when_unsure(self):
+        self.jira.replies = [(201, {"id": "77"})]
+        self.effect("jira.update", {"ticket": "ABC-8", "comment": "Gone."})
+        self.assertEqual(self.jira.asked, ["POST issue/ABC-8/comment"])
+        self.jira.replies = [TimeoutError()]
+        e = self.effect("jira.update", {"ticket": "ABC-8", "comment": "Gone."})
+        self.assertEqual(e["state"], "failed")
+        self.assertIn("check Jira", e["result"]["error"])
+
     def test_a_repeat_does_no_harm_so_it_is_tried_again(self):
         for reply, state in (((429, {}), "pending"), ((503, {}), "pending"), (TimeoutError(), "pending"),
                              (urllib.error.URLError(socket.gaierror()), "pending"), ((400, {}), "failed"), ((404, {}), "failed")):
@@ -135,8 +152,10 @@ class UpdateTest(WriteCase):
         self.assertEqual(e["result"]["result"]["would"], {"target": "Jira ABC-8", "draft": "Assignee: me\n\nNew"})
 
     def test_a_bad_payload_is_never_sent(self):
-        for payload, word in (({"description": "x"}, "ticket"), ({"ticket": "ABC-8"}, "description or assignee"),
+        for payload, word in (({"description": "x"}, "ticket"), ({"ticket": "ABC-8"}, "title, description, assignee or comment"),
                               ({"ticket": "ABC-8", "description": " "}, "description"),
+                              ({"ticket": "ABC-8", "comment": " "}, "comment"), ({"ticket": "ABC-8", "title": "a\nb"}, "title"),
+                              ({"ticket": "ABC-8", "title": "x" * 256}, "title"),
                               ({"ticket": "ABC-8", "assignee": "a b"}, "assignee"),
                               ({"ticket": "ABC-8", "assignee": ""}, "assignee"),
                               ({"ticket": "ABC-8", "description": "x", "format": "html"}, "format")):

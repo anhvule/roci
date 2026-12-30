@@ -65,6 +65,18 @@ class JobDocsTest(JobDocs):
         self.assertEqual(rc, 2)
         self.assertIn("inside a Roci job session", err)
 
+    def test_the_documents_of_another_goal_can_be_read_and_not_written(self):
+        self.c.pack_store_put("sample", "sample-g77", "plan.md", b"# Old\n")
+        gid = self.c.post("/v1/goals", {"kind": self.c.get(f"/v1/goals/{self.job['goal']}")["goal"]["kind"], "title": "x",
+                                        "inputs": {}, "via": "cli"})["goal"]
+        self.c.pack_store_put("sample", "sample-g" + gid[2:], "plan.md", b"# Other\n")
+        self.assertEqual(self.roci("doc", "get", "plan.md", "--goal", gid)[:2], (0, "# Other\n"))
+        self.assertIn("plan.md", self.roci("doc", "list", "--goal", gid)[1])
+        rc, _, err = self.roci("doc", "put", "plan.md", "--goal", gid, "--text", "x")
+        self.assertEqual(rc, 2)
+        self.assertIn("another goal", err)
+        self.assertEqual(self.roci("doc", "get", "plan.md", "--goal", gid)[1], "# Other\n")
+
     def test_the_token_writes_only_in_its_own_goals_namespace(self):
         c = self.client(self.token)
         c.pack_store_put("sample", self.ns, "a.md", b"x")

@@ -1,0 +1,608 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "goal.said",
+   "goal": "G-1",
+   "actor": "you",
+   "body": {
+    "text": "Mail the link too."
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "finish",
+    "answer": "finish"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-9",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-9",
+   "body": {
+    "session": "S-9"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "changed": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-10",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-10",
+   "body": {
+    "session": "S-10"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-10",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        },
+        {
+         "id": "03",
+         "title": "Mail the link",
+         "minutes": 15,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ],
+       "changed": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "github.pr.merged",
+   "body": {
+    "url": "https://git.example/o/shop/pull/1"
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-4",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-11",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-11",
+   "body": {
+    "session": "S-11"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-11",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "step": "build",
+   "inputs": {
+    "ticket": "01"
+   }
+  },
+  {
+   "type": "Ask",
+   "question": {
+    "text": "You asked for a change while ticket 1 of 2 (Share a basket by link) is being built. Let it finish first, or pause it? It goes on until you answer.",
+    "options": [
+     {
+      "id": "finish",
+      "label": "Let it finish"
+     },
+     {
+      "id": "pause",
+      "label": "Pause it"
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "review",
+   "inputs": {
+    "ticket": "01"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "ready"
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:ready:goto:1",
+   "to": "since"
+  },
+  {
+   "type": "StartJob",
+   "step": "since",
+   "inputs": {
+    "branch": "main"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "replan",
+   "worker": "feature-replanner",
+   "inputs": {
+    "role": "replanner",
+    "request": "- Mail the link too.",
+    "drafts": "change-1",
+    "cap": "5",
+    "states": "01 Share a basket by link: its pull request is open, leave it alone\n02 Show who added what: not started"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-change:ask:1",
+   "question": {
+    "text": "Change request for Shared baskets:\n- Mail the link too.\ndone\nAdded:\n- 03 Mail the link (after 01)\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\n- 02 Show who added what\nDocuments and code: no differences found.\nNot read: nothing was left out.",
+    "options": [
+     {
+      "id": "approve",
+      "label": "Approve"
+     },
+     {
+      "id": "redo",
+      "label": "Redo the open ticket"
+     },
+     {
+      "id": "change",
+      "label": "Change"
+     },
+     {
+      "id": "drop",
+      "label": "Drop the request"
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "adopt",
+   "inputs": {
+    "drafts": "change-1",
+    "write": [
+     "03"
+    ],
+    "drop": [],
+    "close": []
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:adopt:goto:1",
+   "to": "turn"
+  },
+  {
+   "type": "StartJob",
+   "step": "build",
+   "inputs": {
+    "ticket": "02"
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "open",
+  "step": "build",
+  "facts": {
+   "tickets": [
+    {
+     "id": "01",
+     "title": "Share a basket by link",
+     "minutes": 25,
+     "blocked_by": [],
+     "state": "merged",
+     "pr": "https://git.example/o/shop/pull/1"
+    },
+    {
+     "id": "02",
+     "title": "Show who added what",
+     "minutes": 20,
+     "blocked_by": [
+      "01"
+     ]
+    },
+    {
+     "id": "03",
+     "title": "Mail the link",
+     "minutes": 15,
+     "blocked_by": [
+      "01"
+     ]
+    }
+   ]
+  }
+ }
+}

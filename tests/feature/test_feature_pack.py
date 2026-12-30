@@ -18,8 +18,8 @@ from roci.runner.hosts import pinned_model
 
 CORE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CORE_PACK, PACK = (os.path.join(CORE, "packs", p) for p in ("core", "feature"))
-ROLES = ("scout", "griller", "planner", "writer", "dev", "reviewer")
-DECIDERS = ROLES[1:4]
+ROLES = ("scout", "griller", "planner", "writer", "replanner", "dev", "reviewer")
+DECIDERS = ROLES[1:5]
 UNTIL = "2026-01-01T00:01:30Z"
 SHOP = '[[pack.feature.repos]]\nname = "shop"\npath = "/work/shop"\n'
 
@@ -55,7 +55,8 @@ class LoadTest(unittest.TestCase):
     def test_the_form(self):
         row = load().pack("feature").intake[0]
         self.assertEqual([(f["name"], f["kind"], bool(f.get("required")), bool(f.get("watch"))) for f in row["fields"]], [
-            ("repo", "choice", True, False), ("jira", "text", False, True), ("figma", "links", False, False),
+            ("repo", "choice", True, False), ("jira", "text", False, True), ("plan", "text", False, False),
+            ("spec", "text", False, False), ("figma", "links", False, False),
             ("slack", "links", False, False), ("notion", "links", False, False), ("links", "links", False, False),
             ("notes", "long_text", False, False)])
         self.assertEqual(row["fields"][0]["options_from"], "repos")
