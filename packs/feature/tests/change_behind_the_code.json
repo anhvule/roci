@@ -620,7 +620,7 @@
    "type": "Ask",
    "key": "G-1:approve-change:ask:1",
    "question": {
-    "text": "Change request for Shared baskets:\n- Names for baskets.\ndone\nNo ticket changes.\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\n- 02 Show who added what\nDocuments and code:\n- A basket can be named already: already built. The spec names it as there.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
+    "text": "Change request for Shared baskets:\n- Names for baskets.\ndone\nNo ticket changes.\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\n- 02 Show who added what\nDocuments and code:\n- A basket can be named already: already built.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
    }
   }
  ],

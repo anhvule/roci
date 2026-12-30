@@ -33,13 +33,11 @@ Rules:
 - You may open a file that end-check.md names, with Read, in the copy of the repo at {repo_dir}. Do not search the repo: the scout did that.
 - Judge what is there, not how it is written.
 
-Run each `roci` command alone: no pipes, no `&&`, no other command beside it. If one with `<<'EOF'` is refused, give the text in single quotes instead: `roci result ... --data '<json>'`.
+Run each `roci` command alone: no pipes, no `&&`, no other command beside it. Give the JSON of a report in single quotes, as below, and write an apostrophe in it as \\u0027 (the owner\\u0027s basket), never by leaving it out or by other words.
 
 When you are done, report once. Nobody reads what you print, and nobody can answer you here.
 
-roci result --ok --summary "<what came out, in one or two plain sentences>" --data - <<'EOF'
-<json>
-EOF
+roci result --ok --summary "<what came out, in one or two plain sentences>" --data '<json>'
 
 The JSON has this shape:
 {report_as}

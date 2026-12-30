@@ -1027,7 +1027,7 @@
       "label": "Drop the request"
      }
     ],
-    "text": "Change request for Shared baskets:\n- Mail the link too.\ndone\nAdded:\n- 03 Mail the link (after 02)\nStays as it is:\n- 01 Share a basket by link (merged)\n- 02 Show who added what (merged)\nDocuments and code:\n- A basket can be named already: already built. The spec names it as there.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
+    "text": "Change request for Shared baskets:\n- Mail the link too.\ndone\nAdded:\n- 03 Mail the link (after 02)\nStays as it is:\n- 01 Share a basket by link (merged)\n- 02 Show who added what (merged)\nDocuments and code:\n- A basket can be named already: already built.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
    }
   },
   {
