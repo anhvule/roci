@@ -11,7 +11,7 @@
 
 **Blocked by:** 04, 06
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Scenario tests cover a resume of each kind with the pack's builder, and that nothing is resumed for an outside builder; an approving review; a change the builder refuses and raises
 - [ ] The round limit and the spend limit each park the feature with the right ask; raising the spend limit resumes it
