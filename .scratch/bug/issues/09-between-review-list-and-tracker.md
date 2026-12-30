@@ -8,7 +8,7 @@
 
 **Blocked by:** 03, 04, 07
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Each line of the list above has a scenario in `packs/bug/tests`
 - [ ] No test of tickets 03, 04 and 07 is changed, except where this ticket replaces what it says
