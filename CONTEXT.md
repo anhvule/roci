@@ -55,3 +55,41 @@ _Avoid_: Amendment, scope change, replan
 **End check**:
 The comparison of what was merged with the user stories of the spec, after the last ticket of a feature.
 _Avoid_: Acceptance test, final review, QA
+
+## Investigating a bug
+
+**Bug**:
+One fault of an app under investigation; a crash is one kind of bug.
+_Avoid_: Issue, defect, crash (for the general case)
+
+**Release**:
+A tagged version of an app that users run.
+_Avoid_: Tag version, build, version
+
+**Reproduction**:
+A run in which the observation agreed for a bug was seen and recorded.
+_Avoid_: Repro attempt, replay
+
+**Control run**:
+The steps of a reproduction, run on a release believed to be free of the bug.
+_Avoid_: Baseline, comparison run
+
+**Bug report**:
+The tracker issue an investigation ends in, with its evidence.
+_Avoid_: Ticket, crash ticket
+
+**Release review**:
+One reading of all the crashes of a release, which drops some, ranks the rest and starts an investigation for each one the owner keeps.
+_Avoid_: Sweep, crash triage
+
+**Investigation**:
+The work on one bug, from its evidence to a reproduction or a reasoned failure to get one, ending in a bug report or in none.
+_Avoid_: Repro job, analysis
+
+**Gate**:
+A rule that drops a bug from a release review, with a written reason.
+_Avoid_: Filter, skip rule
+
+**Band**:
+One of four ranks, P1 to P4, a release review gives a bug from the share of users it affects and from whether it is new, at startup or rising.
+_Avoid_: Score, severity
