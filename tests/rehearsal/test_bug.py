@@ -1,6 +1,7 @@
 """The bug pack from the form to the tap, on a rehearsal instance: the real core, runner, CLI, document store and script,
 with `bug_agent.py` in place of the agent and a throwaway git repo. The tracker's effect is a dry run. Once for one bug,
-once for a tester's list of three, and once for one bug with an investigator: the stand-in kind of `tests/fixtures`."""
+once for a tester's list of three, once for one bug with an investigator (the stand-in kind of `tests/fixtures`), and once
+for one bug with the reviewer switched on."""
 
 import json
 import os
@@ -167,6 +168,54 @@ class BugInvestigatorTest(RehearsalCase):
             with open(os.path.join(docs, "result.json"), encoding="utf-8") as f:
                 self.assertEqual(json.load(f), {**given["says"], "evidence": []})
             self.assertEqual(d["goal"]["facts"]["result"], {**given["says"], "evidence": []})
+            self.assertEqual([e for e in home.events(goal=goal) if e["body"].get("_rejected")], [])
+        self.assertEqual(home.git("status", "--porcelain"), "")
+
+
+class ReviewerHome(BugHome):
+    """A home that switched the reviewer on."""
+
+    def config_text(self):
+        return super().config_text() + "\n[pack.bug]\nreviewer = true\n"
+
+
+class BugReviewerTest(RehearsalCase):
+    def test_with_a_reviewer_the_card_has_what_it_found(self):
+        home = ReviewerHome(self)
+        home.start()
+        with home.explained():
+            form = next(i for p in home.client.get("/v1/workflows")["packs"] for i in p["intake"] if i["kind"] == "bug-investigation")
+            goal = home.client.post("/v1/goals", {"kind": "bug-investigation", "title": "Refunds", "via": "board", "inputs": {
+                **{f["name"]: "" for f in form["fields"]}, "repo": "shop", "release": "4.2.0", "description": "The total is wrong after a refund."}})["goal"]
+
+            home.answer(home.ask(goal, "agree"), option="agree")
+            q = home.ask(goal, "card", 2)                # the first visit went on to the reviewer, before anything was asked
+            text = q["body"]["text"]
+            finding = 'The report "The total is wrong" says that the total is wrong after every refund. The evidence has one refund. [evidence/description.md]'
+            self.assertIn(f"found that it says more than the evidence shows (1):\n- {finding}\nThe reviewer changed nothing.", text)
+            self.assertIn("not verified", text)
+            home.answer(q, option="create")
+            e = home.wait_event("effect.requested", lambda e: e["goal"] == goal and e["body"]["kind"] == "jira.create", timeout=60)
+            row = e["body"]["payload"]["tickets"][0]
+            self.assertEqual(row["title"], "The total is wrong")
+            self.assertNotIn("every refund", row["description"], "what the reviewer found is for the owner, not for the tracker")
+            home.client.post(f"/v1/effects/{e['body']['effect']}/approve", {"via": "board"})
+            home.wait_event("goal.state", lambda e: e["goal"] == goal and e["body"]["state"] == "done", timeout=60)
+
+            d = home.client.get(f"/v1/goals/{goal}")
+            jobs = sorted(d["jobs"], key=lambda j: int(j["id"][2:]))
+            self.assertEqual([j["step"] for j in jobs], ["locate", "diagnose", "check", "diagnose", "check", "review"])
+            self.assertEqual(jobs[-1]["worker"], "bug-reviewer")
+            self.assertEqual({f["name"] for f in d["files"] if f["source"] == "store"}, {"diagnosis.md", "report.md", "evidence/description.md"},
+                             "the reviewer stored no document")
+            self.assertEqual(d["goal"]["facts"]["reviewed"]["findings"], [finding])
+            with open(os.path.join(home.root, "user", "jobs", jobs[-1]["id"] + ".json"), encoding="utf-8") as f:
+                told = json.load(f)
+            args = " ".join(told["args"])
+            self.assertIn("Bash(roci doc get:*)", args)
+            self.assertNotIn("Bash(roci doc:*)", args, "it may not store a document")
+            self.assertEqual(told["cwd"], os.path.join(home.state, "packs", "bug", "repo", d["files"][0]["namespace"]))
+            self.assertIn("4.2.0 (tag v4.2.0", told["prompt"])
             self.assertEqual([e for e in home.events(goal=goal) if e["body"].get("_rejected")], [])
         self.assertEqual(home.git("status", "--porcelain"), "")
 

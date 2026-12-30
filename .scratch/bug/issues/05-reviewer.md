@@ -7,7 +7,7 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A report that claims more than the evidence shows reaches the card with the finding
 - [ ] A reviewer that fails does not hold the card back; the card says it was not reviewed
