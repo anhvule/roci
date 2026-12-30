@@ -1,6 +1,6 @@
-# 07: The queryable crash source and daily reviews of a new release
+# 06: The queryable crash source and daily reviews of a new release
 
-**What to build:** Spec: "A release review" (`fetch`), user stories 19, 23.
+**What to build:** Spec: "A release review" (`fetch`), user stories 15, 20.
 
 - A script that queries the export through the vendor's command line and returns the fixed shape, with exact user counts across merged bugs.
 - A trigger that notices a release's first appearance and, with `schedule = true`, starts a review each day of its first 7 days.
