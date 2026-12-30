@@ -22,6 +22,14 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(decide({"text": "/now"}, Facts()).kind, "command")
         self.assertEqual(decide({"text": "hello"}, Facts()).kind, "frontdoor")
 
+    def test_words_do_not_answer_an_ask_with_several_questions(self):
+        q = {"id": "Q-1", "state": "open", "asked_of": "you", "allow_text": False,
+             "questions": [{"id": "a", "text": "A?"}, {"id": "b", "text": "B?"}]}
+        r = decide({"text": "v2"}, Facts(ref="Q-1", question=q, goal={"id": "G-1", "state": "open"}))
+        self.assertEqual(r.kind, "refuse")
+        self.assertIn("Q-1 has 2 questions", r.reason)
+        self.assertIn("board", r.reason)
+
     def test_job_states(self):
         goal = {"id": "G-1", "state": "open"}
         r = decide({"text": "x"}, Facts(ref="J-1", job={"id": "J-1", "state": "lost"}, goal=goal))

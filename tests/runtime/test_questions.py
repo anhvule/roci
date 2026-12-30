@@ -105,6 +105,29 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(self.routed(qid), ["manager", "you"])
         self.assertEqual(self.store.get_goal(self.gid)["state"], "waiting_you")
 
+    def test_an_ask_with_several_questions_goes_straight_to_you(self):
+        """Nobody else can answer each of its questions."""
+        self.build()
+        for tags in ((), ("product",), ("approval",)):
+            with self.subTest(tags=tags):
+                qid = self.store.record({"type": "question.asked", "source": "test", "goal": self.gid, "ts": T0, "body": {
+                    "text": "Which port does the API use?", "tags": list(tags),
+                    "questions": [{"id": "a", "text": "A?", "allow_text": True}]}}).question
+                self.route()
+                self.assertEqual(self.routed(qid), ["you"])
+                self.assertEqual(self.q(qid)["state"], "open")
+
+    def test_answers_to_several_questions_answer_no_other_question(self):
+        self.build(answerer=None)
+        first = self.store.record({"type": "question.asked", "source": "test", "goal": self.gid, "ts": T0, "body": {
+            "text": "Which DB?", "questions": [{"id": "a", "text": "A?", "allow_text": True}]}}).question
+        self.assertFalse(self.store.record({"type": "question.answered", "source": "board", "actor": "you", "ts": T0,
+                                            "question": first, "body": {"by": "you", "answers": {
+                                                "a": {"text": "x"}}}}).rejected)
+        qid = self.ask("Which DB?", job="")
+        self.route()
+        self.assertEqual(self.routed(qid), ["manager"])
+
     # --- hop 2 ----------------------------------------------------------------------
 
     def test_lookup_answers_from_the_same_goal_tree(self):

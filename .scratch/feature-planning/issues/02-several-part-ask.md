@@ -11,7 +11,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A several-part ask is answered in one submit and the workflow sees every answer in a hook and in templates
 - [ ] "Accept all recommended" in Telegram answers the ask; without a recommendation on every question the button is absent
