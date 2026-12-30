@@ -3,9 +3,10 @@
 # report covers, which are fixed on the default branch and which are inside an SDK (`judge`). What is dropped and how the
 # rest is ranked is then computed by the `then` hook of that job (`review_rank` in hooks.py, plain code): the spec's
 # step `rank`. The owner gets one card with every crash and a tick per ranked bug, and each bug that is kept becomes a
-# goal of the kind `bug-investigation`, which starts with the code this review found. With `source = "bigquery"` a script
-# reads the numbers from the export of the crash source in place of the analyst (`fetch`), and counts the users of each
-# merged bug before the rank (`count`). Before each step
+# goal of the kind `bug-investigation`, which starts with the code this review found. A bug that a later review ranks
+# higher and whose investigation ended in a bug report gets a comment there instead (`comment`). With `source = "bigquery"`
+# a script reads the numbers from the export of the crash source in place of the analyst (`fetch`), and counts the users
+# of each merged bug before the rank (`count`). Before each step
 # `review_look_after` (`always`) refuses a start that lacks something and repeats what waits for the owner too long.
 name = "release-review"
 title = "Review a release"
@@ -80,11 +81,19 @@ note = "A script stores the whole list as review.md."
 worker = "bug-files"
 more_inputs = "review_files_inputs"
 then = "review_after_write"
-moves = { card = "there are bugs to tick", "end.done" = "every crash was dropped, or is as in an earlier review", write = "it failed once", stuck = "it failed twice" }
+moves = { card = "there are bugs to tick", comment = "a bug that has its bug report got worse", "end.done" = "every crash was dropped, or is as in an earlier review", write = "it failed once", stuck = "it failed twice" }
 on.ok = "card"
 on.partial = "card"
 on.failed = "stuck"
 on.lost = "stuck"
+
+[step.comment]
+type = "wait"
+note = "A bug that an earlier review ranked lower and whose investigation ended in a bug report gets one comment there with the new numbers, after your tap. No second investigation starts for it."
+for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
+do = "between_comment"
+after = "60d -> comment"      # the timer also calls the hook right after the goal comes here
+moves = { card = "the comments are settled, and there are bugs to tick", "end.done" = "the comments are settled, and there is none to investigate" }
 
 [step.card]
 type = "ask"

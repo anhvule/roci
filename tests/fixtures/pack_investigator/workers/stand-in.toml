@@ -1,0 +1,10 @@
+# A script, no agent (adapters/stand_in.py). Off like every new worker: a rehearsal switches it on in its own copy.
+name = "stand-in"
+title = "Stand-in"
+role = "Reports what its goal was told to say."
+backend = "headless"
+host = "none"
+cap = 2
+live = false
+adapter = "adapters.stand_in.StandIn"
+args = ["python3"]

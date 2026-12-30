@@ -11,6 +11,7 @@ handles = ["bug-investigation"]
 start = "locate"
 manager = false
 always = "look_after"
+peers = "inv_peers"           # while it waits for an investigator: the others that do, and its release review
 
 [step.locate]
 type = "job"
@@ -71,14 +72,45 @@ on.text = "diagnose"
 type = "ask"
 note = "The drafted bug report: you create it, post it as a comment on the issue the bug came from, drop it, or say what should be different."
 text = "{facts.card}"
-options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "comment", label = "Comment on the issue" }, { id = "drop", label = "Drop" }]
-offer = "card_options"        # "keep" when no tracker's pack is loaded; "comment" in place of "create" when the form named an issue
+options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "comment", label = "Comment on the issue" }, { id = "fix", label = "Fix it" }, { id = "again", label = "Ask the investigator again" }, { id = "drop", label = "Drop" }]
+offer = "card_options"        # "keep" when no tracker's pack is loaded; "comment" in place of "create" when the form named an issue; "fix" with a fixer and the verdict fix; "again" with an investigator, after cannot-reproduce
 allow_text = true
 on.create = "publish"
 on.keep = "publish"
 on.comment = "publish"
+on.fix = "hand-on"
+on.again = "reproduce"
 on.drop = "end.dropped"
 on.text = "reword"
+
+# Only with `[pack.bug.investigator]`: `look_after` leads here from `card`, before the card is shown (hooks.py, `inv_first`).
+[step.reproduce]
+type = "wait"
+note = "A goal of your investigator's kind reproduces the bug on a real build. The pack builds and runs nothing itself."
+for = ["timer.set", "tick", "goal.created", "goal.state"]
+do = "inv_follow"
+after = "60d -> reproduce"    # the timer also calls the hook right after the goal comes here
+moves = { result = "its goal is done", stuck = "its goal is parked or dropped, or no pack has that kind", spend = "the spend limit is reached" }
+
+[step.result]
+type = "job"
+note = "A script reads what the investigator's goal gave, refuses what is not in the fixed shape, keeps it as result.json and makes report.md again."
+worker = "bug-files"
+more_inputs = "files_inputs"
+then = "inv_after_result"
+moves = { card = "it reproduced the bug, or could not", "end.done" = "its verdict is not-code or elsewhere", reproduce = "the result does not fit: the investigation is parked there", result = "it failed once", stuck = "it failed twice" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.hand-on]
+type = "wait"
+note = "Fix it: the diagnosis and what the investigator found go to a goal of your fixer's kind. Nothing is created in the tracker."
+for = ["timer.set", "tick", "goal.created"]
+do = "inv_hand_on"
+after = "60d -> hand-on"
+moves = { "end.done" = "its goal is there" }
 
 [step.reword]
 type = "job"
@@ -134,4 +166,4 @@ note = "Goes on at the step that waited."
 for = ["timer.set", "tick"]
 do = "go_on"
 after = "60d -> go-on"
-moves = { locate = "it goes on", diagnose = "it goes on", check = "it goes on", reword = "it goes on", "check-report" = "it goes on", publish = "it goes on" }
+moves = { locate = "it goes on", diagnose = "it goes on", check = "it goes on", reword = "it goes on", "check-report" = "it goes on", publish = "it goes on", reproduce = "it goes on", result = "it goes on" }

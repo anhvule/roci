@@ -902,7 +902,7 @@ investigation per bug → one card with every bug report. Switching it on and it
 - A bug that is reported already: the optional line `**Covered by:**` of the diagnosis (`covered` in what `check()`
   returns). `after_check` ends an investigation that has a parent goal, with nothing created; one without a parent gets the
   card, with a note and the option to comment there. What a later release review does with a bug that got worse (a comment
-  with the new numbers) belongs to the review's own workflow; it can request `jira.comment` the way `_request` does.
+  with the new numbers) is the review's own step `comment`, below.
 - A bug list (`workflows/bug-list.toml`, kind `bug-list`; its hooks and facts are the last part of `hooks.py`): `split` (the
   analyst writes `list.md`) → `check-list` (the script's `parse_list`, a plain function with unit tests) → `card` → `fanout` →
   `reports` → `publish` → `summary` (the script stores `summary.md`).
@@ -913,6 +913,13 @@ investigation per bug → one card with every bug report. Switching it on and it
   `look_after` ends it where its card would be (`_to_its_list`). The list reads its report and diagnosis from `view.children`.
 - `publish_list` requests one `jira.create` for all reports and one `jira.comment` per bug whose message links an issue. The
   facts `made`, `unmade` and `refused` keep what became of each, so a new try sends only what is missing.
+- Its requests are made as those of one investigation, by the hooks `_between_*` at the end of `hooks.py`: `_between_ticket`
+  (`project`, `type`, `team`, `labels`, and the child's fact `evidence.files` as `attachments`; no priority, because a list
+  gives no band) and `_between_note` (the comment, with the same files). `tests/bug/test_between.py` compares the comment with
+  the one `_request` makes for the same bug. `reports_card` names the files with `_along`, and does not tick a report whose
+  diagnosis names an open bug report that covers the bug (`_between_covers`). A failed upload leaves the issue or the comment
+  there: `_between_left` keeps the files of `not_attached` as `made[n].left`, and the summary names them. There is no new try
+  for them.
 - The same chat twice: a list sets its chat as a link, `list_peers` names it while the list is split, and `_read_before` takes
   the fact `read` of the newest earlier list that has one.
 - For `split` there is no code to read: without a `commit`, `AnalystJob` gives the analyst an empty folder and the prompt of the
@@ -921,8 +928,32 @@ investigation per bug → one card with every bug report. Switching it on and it
 - Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent, once for one bug and once for a
   list), and `roci test packs/bug --with packs/core`.
 
-A release review (`workflows/release-review.toml`, the hooks `review_*` at the end of `hooks.py`): `locate` → `fetch` → `judge` →
-`write` → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
+The investigator and the fixer of a home (the part of `hooks.py` with that name; every name in it starts with `inv_`, and its
+facts are listed at its top). Without `[pack.bug.investigator]` and `[pack.bug.fixer]` none of it runs.
+
+- `look_after` has the one way in: `inv_first` moves an investigation from `card` to `reproduce` when there is an investigator,
+  the verdict is `fix` or `cannot-reproduce` and no fact `result` is there yet. So the steps before it need no second path.
+- `reproduce` is a wait step (`inv_follow`): it creates the goal of the home's kind with `CreateGoal` (key
+  `<goal>:investigator:<n>`) and follows it by its state. `inv_state` says where that stands, from the fact `repro` and the child.
+- A hook reads no document and no job of another goal, so the step `result` is a job of `bug-files` (task `result`): it asks the
+  API for the child (`GET /v1/goals/<id>`), takes its document `result.json` or the data of its last job, checks it
+  (`result_shape`), stores it as the investigation's own `result.json` and makes `report.md` again (`result_words`).
+  `result_shape` and `good_release` are plain functions with unit tests.
+- A result that does not fit: `inv_after_result` goes back to `reproduce` and parks the goal there (`SetGoalState`). `end.parked`
+  would not do: with `manager = false` a resumed goal leaves it for `end.dropped`.
+- The good release is chosen by the script in the task `check`, which has the repo: the input `good` (what the owner named, the
+  tag pattern) is there only with an investigator, and so is the line `**Good release:**` in what the analyst is told.
+- At most `investigators` at once: an investigation at `reproduce` holds the link `investigator`, `peers = "inv_peers"` makes
+  them peers, and `inv_waits` counts those whose goal is at work and those with a lower number that wait. It also reads the fact
+  `diagnosed` of the release review.
+- The band without "new": a release review hands down `band_not_new` beside `band`, and `_band` takes it once the control run
+  failed.
+- "Fix it" is the wait step `hand-on` (`inv_hand_on`): one `CreateGoal` of the fixer's kind, then `end.done`.
+- A stand-in kind for tests is the pack `tests/fixtures/pack_investigator`: a script worker that reports what its goal's input
+  `says` holds. Scenario tests load it with `"packs": ["../tests/fixtures/pack_investigator"]`.
+
+A release review (`workflows/release-review.toml`, the hooks `review_*` in `hooks.py`): `locate` → `fetch` → `judge` →
+`write` → `comment` (only for a bug that got worse) → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
 
 - The spec's step `rank` is no job: `review_rank(numbers, marks, config, earlier)` is plain code, called from the `then` hook of
   `judge` (or of `fetch`, when the numbers leave nothing to judge). It returns `{ranked, dropped, before}`, and the order of its
@@ -941,15 +972,26 @@ A release review (`workflows/release-review.toml`, the hooks `review_*` at the e
   `analysts` whose diagnosis is not there yet, and ends when all are done or dropped. A child wakes its parent only when its
   state changes, so a new diagnosis is seen at the next tick, within a minute.
 - A child is a goal of the kind `bug-investigation` that starts at `diagnose` with the fact `code`, so no child looks the build
-  up or asks for it. Besides the inputs of the form it has `band` ("P2") and `review` (the review's goal).
-- The fact `diagnosed` of the review is true once every kept bug has its diagnosis or is over. Nothing reads it yet: it is there
-  for the step that starts an investigator, which must not run before.
+  up or asks for it. Besides the inputs of the form it has `band` ("P2"), `review` (the review's goal) and `crashes` (the crash
+  source's ids of its bug), and it carries the link `review` of its release, so a later review has it among its peers.
+- The fact `diagnosed` of the review is true once every kept bug has its diagnosis or is over. The step that starts an
+  investigator reads it (`inv_waits`): none runs before.
 - The analyst's worker is the same one. Its prompt is about one bug, so the two tasks of a review bring their own as the input
   `kickoff` (`REVIEW_KICKOFF`), which `adapters/jobs.py` renders in its place. With `branch_commit` in its inputs a job gets two
   copies, `<state>/packs/bug/repo/<namespace>/release` (where it starts) and `.../branch`.
 - A later review: `review_look_after` sets the link `review` (`bug-review:<repo>:<release>`), and `peers = "review_peers"` makes
   the reviews of one release peers. `_review_earlier` reads the fact `seen` (`{crash id: {band, users}}`) of the others, which
   have it once they are ranked; a bug with a band that is not better than before goes to `before`.
+- A bug that got worse: `_between_rank` wraps `review_rank`. `_between_reports` reads, from the peers that are investigations,
+  the fact `bug` of each crash in their input `crashes` (the newest goal wins). A ranked bug that had a band before (`was`) and
+  has such a report moves from `ranked` to `worse`, with `report` `{key, url, goal}`, and the ticks are counted again without it
+  (`_between_tick`). The analyst's mark `covered` on a crash that has such a report is set aside before the rank. `review_text`
+  lists `worse` (`_between_text`), and `seen` has those bugs too. After `write`, `_between_waits` sends the review to the wait
+  step `comment` when there is one and `jira.comment` is loaded: `between_comment` requests one effect per bug (key
+  `<goal>:comment:worse:<n>:<visit>`), waits until each is sent, declined or failed, adds what became of each to the fact `card`,
+  keeps the posted ones as the fact `commented`, and goes on to `card` or to the end. An investigation that an older core started
+  has no `crashes` and no link, so its bug is asked about as before. A review ranked by an older core has no `worse`: read it
+  with `.get`.
 - `review.md` is written by the script (`bug-files`, task `review`), from the text the hook made: a hook writes no document.
 
 The export as the crash source, and daily reviews (`source = "bigquery"`, `schedule = true`; the hooks `export_*` at the end of

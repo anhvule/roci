@@ -1,6 +1,6 @@
 """The bug pack from the form to the tap, on a rehearsal instance: the real core, runner, CLI, document store and script,
 with `bug_agent.py` in place of the agent and a throwaway git repo. The tracker's effect is a dry run. Once for one bug,
-and once for a tester's list of three."""
+once for a tester's list of three, and once for one bug with an investigator: the stand-in kind of `tests/fixtures`."""
 
 import json
 import os
@@ -9,13 +9,17 @@ import subprocess
 
 from ._home import REHEARSAL, Home, RehearsalCase
 
+STAND_IN = os.path.join(os.path.dirname(REHEARSAL), "fixtures", "pack_investigator")
+
 
 class BugHome(Home):
+    COMMITS = (("sum of all\n", "v4.2.0"), ("sum without refunds\n", None))
+
     def _build(self):
         self.repo = os.path.join(self.root, "shop")
         os.makedirs(self.repo)
         self.git("init", "-q", "-b", "main")
-        for text, tag in (("sum of all\n", "v4.2.0"), ("sum without refunds\n", None)):
+        for text, tag in self.COMMITS:
             with open(os.path.join(self.repo, "cart.txt"), "w", encoding="utf-8") as f:
                 f.write(text)
             self.git("add", "-A")
@@ -94,6 +98,77 @@ class BugTest(RehearsalCase):
             self.assertEqual(before, (home.git("rev-parse", "HEAD"), home.git("for-each-ref"), home.git("worktree", "list")))
         self.assertEqual(home.git("status", "--porcelain"), "")
         self.assertEqual(sorted(os.listdir(home.repo)), [".git", "cart.txt"], "nothing was written in the repo")
+
+
+class InvestigatorHome(BugHome):
+    """A home with an investigator: the stand-in kind, whose goal stores the `result.json` its inputs hold."""
+
+    COMMITS = (("sum\n", "v4.1.0"), *BugHome.COMMITS)
+
+    def _build(self):
+        super()._build()
+        pack = os.path.join(self.root, "packs", "stand-in")
+        shutil.copytree(STAND_IN, pack)
+        worker = os.path.join(pack, "workers", "stand-in.toml")
+        with open(worker, encoding="utf-8") as f:
+            text = f.read()
+        with open(worker, "w", encoding="utf-8") as f:
+            f.write(text.replace("live = false", "live = true"))
+
+    def config_text(self):
+        return (super().config_text().replace('"../core/packs/core",', '"../core/packs/core", "../packs/stand-in",')
+                + '\n[pack.bug.investigator]\nkind = "stand-in-investigator"\n'
+                + '\n[pack.bug.investigator.inputs]\nref = "{tag}"\ncontrol = "{good_tag}"\ngood = "{good_release}"\ndiagnosis = "{diagnosis}"\n'
+                + 'observation = "{observation}"\nbug = "{goal}"\nas = "document"\n'
+                + 'says = { verdict = "fix", reproduction = "proven", control = "passed", suspect = "abc1234", tried = ["A refund of one item."], '
+                + 'notes = "It fails each time." }\n')
+
+
+class BugInvestigatorTest(RehearsalCase):
+    def test_with_an_investigator_from_the_form_to_the_tap(self):
+        home = InvestigatorHome(self)
+        home.start()
+        with home.explained():
+            form = next(i for p in home.client.get("/v1/workflows")["packs"] for i in p["intake"] if i["kind"] == "bug-investigation")
+            goal = home.client.post("/v1/goals", {"kind": "bug-investigation", "title": "Refunds", "via": "board", "inputs": {
+                **{f["name"]: "" for f in form["fields"]}, "repo": "shop", "release": "4.2.0", "description": "The total is wrong after a refund."}})["goal"]
+
+            q = home.ask(goal, "agree")
+            self.assertIn("An investigator then reproduces it on 4.2.0", q["body"]["text"])
+            self.assertIn("with a control run on 4.1.0 (the tag before)", q["body"]["text"])
+            home.answer(q, option="agree")
+            q = home.ask(goal, "card", 2)                # the first visit went on to the investigator, before anything was asked
+            text = q["body"]["text"]
+            self.assertIn("Reproduction: proven on 4.2.0", text)
+            self.assertIn("Control run: passed on 4.1.0 (the tag before).", text)
+            self.assertIn("Suspect change: abc1234.", text)
+            self.assertIn("What was tried:\n- A refund of one item.", text)
+            self.assertNotIn("not verified", text.lower())
+            home.answer(q, option="create")
+            e = home.wait_event("effect.requested", lambda e: e["goal"] == goal and e["body"]["kind"] == "jira.create", timeout=60)
+            told = e["body"]["payload"]["tickets"][0]["description"]
+            self.assertIn("**Reproduction:** proven: a check that captures the bug failed on 4.2.0", told)
+            self.assertIn("**Control run:** passed on 4.1.0 (tag v4.1.0): the bug is not there", told)
+            self.assertIn("**Suspect change:** abc1234", told)
+            self.assertNotIn("not verified", told.lower())
+            home.client.post(f"/v1/effects/{e['body']['effect']}/approve", {"via": "board"})
+            home.wait_event("goal.state", lambda e: e["goal"] == goal and e["body"]["state"] == "done", timeout=60)
+
+            d = home.client.get(f"/v1/goals/{goal}")
+            self.assertEqual([j["step"] for j in sorted(d["jobs"], key=lambda j: int(j["id"][2:]))], ["locate", "diagnose", "check", "diagnose", "check", "result"],
+                             "the fake agent's first diagnosis is refused, as in the test above; the investigator's goal has its own job")
+            self.assertEqual({f["name"] for f in d["files"] if f["source"] == "store"},
+                             {"diagnosis.md", "report.md", "result.json", "evidence/description.md"})
+            self.assertEqual([(c["kind"], c["state"]) for c in d["children"]], [("stand-in-investigator", "done")])
+            given = home.client.get(f"/v1/goals/{d['children'][0]['id']}")["goal"]["inputs"]
+            docs = os.path.join(home.state, "packs", "bug", "store", d["files"][0]["namespace"])
+            self.assertEqual({k: given[k] for k in ("ref", "control", "good", "diagnosis", "bug")},
+                             {"ref": "v4.2.0", "control": "v4.1.0", "good": "4.1.0", "diagnosis": os.path.join(docs, "diagnosis.md"), "bug": goal})
+            with open(os.path.join(docs, "result.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {**given["says"], "evidence": []})
+            self.assertEqual(d["goal"]["facts"]["result"], {**given["says"], "evidence": []})
+            self.assertEqual([e for e in home.events(goal=goal) if e["body"].get("_rejected")], [])
+        self.assertEqual(home.git("status", "--porcelain"), "")
 
 
 class BugListTest(RehearsalCase):

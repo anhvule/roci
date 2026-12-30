@@ -1,0 +1,6 @@
+# A stand-in for what a home names as the investigator and the fixer of the bug pack: two goal kinds of one workflow
+# with one job. It builds nothing and runs nothing: its job reports what its goal's input `says` holds, as the data of
+# the job, or as the document `result.json` when the input `as` is "document". Used by the tests of `packs/bug`.
+name = "stand-in"
+version = "0.1.0"
+space = "shared"

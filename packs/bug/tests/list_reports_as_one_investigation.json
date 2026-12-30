@@ -1,0 +1,738 @@
+{
+ "workflow": "bug-list",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug",
+   "team": "Shop",
+   "labels": [
+    "crash",
+    "from-roci"
+   ],
+   "priorities": {
+    "P1": "Highest",
+    "P2": "High",
+    "P3": "Medium",
+    "P4": "Low"
+   }
+  }
+ },
+ "goal": {
+  "title": "Round 12",
+  "inputs": {
+   "repo": "shop",
+   "build": "4.2.0",
+   "file": "/lists/round-12.md",
+   "channel": "",
+   "since": ""
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "list": {
+        "title": "The test round of 4.2.0",
+        "read_to": ""
+       },
+       "entries": [
+        {
+         "id": "1",
+         "title": "Checkout closes the app",
+         "source": "https://chat.example/c/1/p/101",
+         "build": "4.2.0",
+         "severity": "P1",
+         "issue": "",
+         "mark": "",
+         "of": "",
+         "what": "The app closes when I pay with an empty basket.",
+         "steps": "1. Open an empty basket.\n2. Tap Pay.",
+         "attachments": []
+        },
+        {
+         "id": "2",
+         "title": "The total is wrong after a refund",
+         "source": "https://chat.example/c/1/p/102",
+         "build": "4.2.0",
+         "severity": "",
+         "issue": "https://t.example/browse/ABC-7",
+         "mark": "",
+         "of": "",
+         "what": "The total stays as it was after a refund.",
+         "steps": "1. Open an empty basket.\n2. Tap Pay.",
+         "attachments": []
+        },
+        {
+         "id": "3",
+         "title": "The map stays white",
+         "source": "https://chat.example/c/1/p/103",
+         "build": "4.2.0",
+         "severity": "",
+         "issue": "",
+         "mark": "",
+         "of": "",
+         "what": "The map shows nothing.",
+         "steps": "1. Open an empty basket.\n2. Tap Pay.",
+         "attachments": []
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "yes"
+     },
+     "b2": {
+      "option": "yes"
+     },
+     "b3": {
+      "option": "yes"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-9",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-9",
+   "body": {
+    "session": "S-9"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": false,
+        "confidence": "high",
+        "what": "It is wrong.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "It can be seen.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g2/evidence/description.md",
+         "/work/shot.png"
+        ],
+        "unchecked": [
+         "/work/shot.png"
+        ],
+        "held": [
+         {
+          "file": "evidence/chat.md",
+          "why": "it holds what looks like an identifier of a user"
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-10",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-10",
+   "body": {
+    "session": "S-10"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-10",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "The total is wrong after a refund",
+        "verdict": "fix",
+        "crash": false,
+        "confidence": "high",
+        "what": "It is wrong.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "It can be seen.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "The total is wrong after a refund",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g3/evidence/description.md"
+        ],
+        "unchecked": [],
+        "held": []
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-11",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-11",
+   "body": {
+    "session": "S-11"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-11",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "The map stays white",
+        "verdict": "fix",
+        "crash": false,
+        "confidence": "high",
+        "what": "It is wrong.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "It can be seen.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": "",
+        "covered": "ABC-3"
+       },
+       "report": {
+        "title": "The map stays white",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g4/evidence/description.md"
+        ],
+        "unchecked": [],
+        "held": []
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "agree",
+    "answer": "agree"
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "agree",
+    "answer": "agree"
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-4",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "create"
+     },
+     "b2": {
+      "option": "create"
+     },
+     "b3": {
+      "option": "skip"
+     }
+    }
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-1",
+    "result": {
+     "created": [
+      {
+       "ref": "b1",
+       "ticket": "ABC-9",
+       "url": "https://t.example/browse/ABC-9"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-2",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-2",
+    "result": {
+     "comment": "https://t.example/browse/ABC-7?focusedCommentId=5"
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-12",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-12",
+   "body": {
+    "session": "S-12"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-12",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "summary.md"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:reports:ask:1",
+   "question": {
+    "questions": [
+     {
+      "id": "b1",
+      "text": "1. Checkout closes the app (G-2)\nVerdict: fix. Confidence: high.\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]\n\nAttached: description.md, shot.png.\nNot checked for identifiers of users, because it is no text: shot.png.\nNot attached: evidence/chat.md (it holds what looks like an identifier of a user).",
+      "options": [
+       {
+        "id": "create",
+        "label": "Create",
+        "recommended": true
+       },
+       {
+        "id": "skip",
+        "label": "Leave out"
+       }
+      ]
+     },
+     {
+      "id": "b2",
+      "text": "2. The total is wrong after a refund (G-3)\nVerdict: fix. Confidence: high.\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]\n\nAttached: description.md.",
+      "options": [
+       {
+        "id": "create",
+        "label": "Comment on ABC-7",
+        "recommended": true
+       },
+       {
+        "id": "skip",
+        "label": "Leave out"
+       }
+      ]
+     },
+     {
+      "id": "b3",
+      "text": "3. The map stays white (G-4)\nVerdict: fix. Confidence: high.\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]\n\nAttached: description.md.\n\nNot ticked: ABC-3, an open bug report, covers this bug.",
+      "options": [
+       {
+        "id": "create",
+        "label": "Create"
+       },
+       {
+        "id": "skip",
+        "label": "Leave out",
+        "recommended": true
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "key": "G-1:publish:jira:1",
+   "kind": "jira.create",
+   "payload": {
+    "tickets": [
+     {
+      "ref": "b1",
+      "project": "ABC",
+      "type": "Bug",
+      "team": "Shop",
+      "labels": [
+       "crash",
+       "from-roci"
+      ],
+      "title": "Checkout closes the app",
+      "description": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+      "format": "markdown",
+      "attachments": [
+       "/state/packs/bug/store/bug-g2/evidence/description.md",
+       "/work/shot.png"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "key": "G-1:publish:comment:2:1",
+   "kind": "jira.comment",
+   "payload": {
+    "ticket": "ABC-7",
+    "text": "The total is wrong after a refund\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+    "attachments": [
+     "/state/packs/bug/store/bug-g3/evidence/description.md"
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:summary:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "summary",
+    "text": "Round 12: 3 bugs in the list, 3 investigated.\n\n1. Checkout closes the app: fix. ABC-9 https://t.example/browse/ABC-9\n2. The total is wrong after a refund: fix. A comment on ABC-7: https://t.example/browse/ABC-7?focusedCommentId=5\n3. The map stays white: fix. No bug report: you left it out."
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:summary:goto:1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ },
+ "expect_goals": {
+  "G-2": {
+   "state": "done"
+  },
+  "G-3": {
+   "state": "done"
+  },
+  "G-4": {
+   "state": "done"
+  }
+ }
+}

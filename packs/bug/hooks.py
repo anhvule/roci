@@ -21,14 +21,17 @@ What outlives a job is in the goal's facts:
     made          {kind, result}: what a failed request to the tracker had made already; the next request of that kind carries it
     comment       the address of the comment that was posted
     progress      the last message of a goal that is done
+
+The investigator and the fixer of a home have their own part, "The investigator and the fixer of a home", with their facts.
 """
 
 import re
 import shlex
+from dataclasses import replace
 from fnmatch import fnmatchcase
 
 from roci.ids import parse_duration, seconds_between
-from roci.model import GOAL_FINAL, Advance, Ask, CreateGoal, RequestEffect, SetFact, SetLink, WithdrawQuestion, goal_docs_namespace
+from roci.model import GOAL_FINAL, Advance, Ask, CreateGoal, RequestEffect, SetFact, SetGoalState, SetLink, WithdrawQuestion, goal_docs_namespace
 
 CREATE, COMMENT = "jira.create", "jira.comment"     # the only place that names the tracker: the pack loads without it
 ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-[1-9]\d*")     # the key of an issue there
@@ -115,7 +118,7 @@ def check_config(config) -> list:
         if r.get("name") in seen:
             out.append(f"repos[{i}].name: {r['name']!r} is there twice")
         seen.add(r.get("name"))
-    return out + _check_review(config) + _export_check(config)
+    return out + _check_review(config) + inv_check(config) + _export_check(config)
 
 
 def _check_tracker(tracker) -> list:
@@ -183,10 +186,10 @@ def analyst_inputs(view) -> dict:
     rows = [f"- {label}: {_text(view, k)}" for k, label in
             (*SOURCES, ("good_release", "The last release without it, as the owner believes"), ("attachments", "Attachments")) if _text(view, k)]
     said = _said(view, "agree") if step == "diagnose" else _said(view, "card")[-1:]
-    return {"role": "analyst", "task": step, "task_text": TASKS[step], "title": view.goal.get("title") or "", "docs": goal_docs_namespace(view.goal),
+    return {"role": "analyst", "task": step, "task_text": inv_task(view, TASKS[step]), "title": view.goal.get("title") or "", "docs": goal_docs_namespace(view.goal),
             "repo": repo["name"], "repo_path": repo["path"], "commit": f["code"]["commit"], "build": _build(view),
             "repo_note": f["code"].get("note") or "", "sources": "\n".join(rows), "said": "\n".join(f"- {x}" for x in said),
-            "problem": f.get("problem") or "", "shape": SHAPE.format(build=_build(view)) if step == "diagnose" else "",
+            "problem": f.get("problem") or "", "shape": inv_shape(view, SHAPE.format(build=_build(view))) if step == "diagnose" else "",
             "attachments": _text(view, "attachments"), "source_tools": _pack(view).config["source_tools"] if step == "diagnose" else []}
 
 
@@ -196,10 +199,10 @@ def files_inputs(view) -> dict:
         return {"task": "locate", "repo": repo["name"], "repo_path": repo["path"], "tag": repo.get("tag") or "{release}",
                 "build_ref": repo.get("build_ref") or "", "release": _text(view, "release"), "answer": (_said(view, "which-build") or [""])[-1]}
     if step == "check-report":
-        return {"task": "report", "attachments": _text(view, "attachments")}
+        return {"task": "report", "attachments": _text(view, "attachments"), **inv_report_inputs(view)}
     source = [f"- {label}: {_text(view, k)}" for k, label in SOURCES[:2] if _text(view, k)] or ["- A description, with no crash link and no issue"]
     return {"task": "check", "repo_path": repo["path"], "commit": view.facts["code"]["commit"], "build": _build(view), "source": "\n".join(source),
-            "report_template": _pack(view).files["report_template"], "attachments": _text(view, "attachments")}
+            "report_template": _pack(view).files["report_template"], "attachments": _text(view, "attachments"), **inv_check_inputs(view)}
 
 
 # --- what follows a job -----------------------------------------------------------------------
@@ -273,16 +276,17 @@ def after_check(view, job, now):
         return _failed(view, "check", _why(view, job))
     if data.get("problems"):
         return _refused(view, "diagnose", data)
-    d, facts = data["diagnosis"], {"diagnosis": data["diagnosis"], "report": data["report"], "evidence": _evidence(data), "problem": None, "tries": None}
+    d, facts = data["diagnosis"], {"diagnosis": data["diagnosis"], "report": data["report"], "evidence": _evidence(data), "problem": None, "tries": None,
+                                   **inv_facts(view, data)}
     if d["verdict"] in ENDS:
         return _go(view, "end.done", f"the verdict is {d['verdict']}", progress=_end_text(d), **facts)
     if view.goal.get("parent") and _covered(view, d):       # another goal started it, as a release review does: nobody is asked
         return _go(view, "end.done", "an open bug report covers it", progress=_covered_end(view, d), **facts)
     facts["card"] = _card(view, d, data["report"], evidence=facts["evidence"])
     if not d["crash"] or not d["steps"]:
-        return _go(view, "agree", "you agree what counts as reproduced", agree=_agree(d), **facts)
+        return _go(view, "agree", "you agree what counts as reproduced", agree=_agree(d) + inv_next(view, data.get("good")), **facts)
     stop = Ask(goal=view.id, key=f"{view.id}:stop:{view.step}:{view.visit}", question={
-        "text": f"{_summary(d)}\n\nThe investigation goes on without an answer to this.",
+        "text": f"{_summary(d)}\n\nThe investigation goes on without an answer to this." + inv_next(view, data.get("good")),
         "options": [{"id": "stop", "label": "Stop"}], "allow_text": False, "holds_goal": False})
     return [stop, *_go(view, "card", "a crash with its steps", **facts)]
 
@@ -313,7 +317,7 @@ def _agree(d) -> str:
 
 def _card(view, d, report, note="", evidence=None) -> str:
     head = f"The bug report for {view.goal.get('title')} is drafted (report.md). Verdict: {d['verdict']}."
-    return "\n\n".join([*([note] if note else []), *_covered_note(view, d), head, report["title"],
+    return "\n\n".join([*([note] if note else []), *_covered_note(view, d), head, *inv_lines(view, d), report["title"],
                         _words(view, report, _target(view, d)[1] == "issue"), *_along(view, d, evidence), "Reply with words to change it."])
 
 
@@ -326,9 +330,9 @@ def _end_text(d) -> str:
 def card_options(view) -> list:
     """Create, unless the form named an issue: then the result is a comment there. A comment also on a report that covers the bug."""
     if not view.registry.effect_def(CREATE):
-        return ["keep", "drop"]
+        return ["keep", *inv_options(view), "drop"]
     key, why = _target(view, view.facts.get("diagnosis") or {})
-    return [*([] if why == "issue" else ["create"]), *(["comment"] if key else []), "drop"]
+    return [*([] if why == "issue" else ["create"]), *(["comment"] if key else []), *inv_options(view), "drop"]
 
 
 # --- the bug report in the tracker ---------------------------------------------------------------
@@ -342,7 +346,7 @@ def _evidence(data) -> dict:
 
 def _band(view) -> str:
     """The band a release review gave the bug, handed down as the input `band`. Any other investigation has none."""
-    band = view.inputs.get("band")
+    band = inv_band(view) or view.inputs.get("band")
     band = band.strip().upper() if isinstance(band, str) else ""
     return band if band in BANDS else ""
 
@@ -400,7 +404,7 @@ def _along(view, d, evidence=None) -> list:
     if why == "issue":
         rows.append(f"It becomes a comment on {key}: no issue is created, and nothing else of {key} is changed.")
     elif _priority(view):
-        rows.append(f"Priority: {_priority(view)} (band {_band(view)}).")
+        rows.append(f"Priority: {_priority(view)} (band {_band(view)})." + inv_lowered(view))
     for head, files in (("Attached", found.get("files")), ("Not checked for identifiers of users, because it is no text", found.get("unchecked"))):
         if files:
             rows.append(f"{head}: {', '.join(p.rpartition('/')[2] for p in files)}.")
@@ -492,7 +496,7 @@ def publish(view, event, now):
 
 def look_after(view, now):
     """Before the step is looked at: a start that names no bug, the Stop button, the spend limit, the reminders."""
-    return _no_start(view) or _stopped(view) or _to_its_list(view) or _over_limit(view) or _remind(view, now)
+    return _no_start(view) or inv_stopped(view) or _stopped(view) or inv_first(view) or _to_its_list(view) or _over_limit(view) or _remind(view, now)
 
 
 def _no_start(view) -> list:
@@ -527,7 +531,7 @@ def _stopped(view) -> list:
 def _over_limit(view) -> list:
     """Before an agent starts: at the spend limit the owner is asked. A job that runs is never cut."""
     step = _pack(view).config["spend_limit"]
-    if not step or view.step not in AGENT or view.job_by_key(view.key("job")):
+    if not step or not (view.step in AGENT or inv_starts(view)) or view.job_by_key(view.key("job")):
         return []
     limit, spent = max(step, view.facts.get("limit") or 0), sum(view.spent.values())
     if spent < limit:
@@ -558,6 +562,338 @@ def _remind(view, now) -> list:
                 "kind": "result", "status": "progress", "title": "Reminder", "goal": view.id,
                 "text": f"{view.goal.get('title')} still waits for you:\n{text}"}))
     return out
+
+
+# --- the investigator and the fixer of a home -------------------------------------------------------------------
+#
+# The pack reproduces nothing (docs/adr/0002). With `[pack.bug.investigator]` a goal of the kind the home names does, as a child
+# of the investigation: the wait step `reproduce` creates it and follows it to its end (`inv_follow`), then the script reads what
+# it gave, in a fixed shape, and makes the report again (`result`, `inv_after_result`). Without an investigator none of this
+# happens: `inv_first` is the one place that leads there, from the step `card`. `[pack.bug.fixer]` puts "Fix it" on the card,
+# which hands the diagnosis on to a goal of the fixer's kind (`hand-on`, `inv_hand_on`). Their facts:
+#
+#     good      {release, tag, how, missing?}: the release of the control run, as the script chose it (adapters/files.py)
+#     paths     {diagnosis, result}: where the two documents lie, for the inputs of the investigator and the fixer
+#     repro     {n, read, asked, unfit}: the investigator's goals so far; the one whose result was read; the one whose end the
+#               owner was asked about; why the last result was refused
+#     result    {verdict, reproduction, control, suspect, tried, evidence, notes}: what the investigator found. Its verdict
+#               becomes that of `diagnosis`, which keeps the analyst's as `read_as` when the two differ
+#
+# The link `investigator` is held while an investigation waits for an investigator or has one: so they are peers, and at most
+# `investigators` of them have a goal at work. An investigation of a release review also waits for the review's fact `diagnosed`.
+
+INV_FIELDS = ("repo", "repo_path", "release", "tag", "good_release", "good_tag", "diagnosis", "observation", "goal")
+INV_FIX_FIELDS = ("diagnosis", "result", "repo", "release", "issue")
+INV_LINK = "bug:investigator"
+INV_RUNS = ("fix", "cannot-reproduce")      # the verdicts of a diagnosis that an investigator is asked about
+INV_HOW = {"named": "you named it", "source": "the newest release without it, as the crash source has it", "before": "the tag before"}
+INV_SHAPE = ("**Good release:** <only for a crash: the newest release before this build that has no event of it, among the releases with "
+             "enough users to tell; or: none>")
+INV_RULE = '\n- "Good release" is what the crash source shows, never a guess. Leave the line out when the bug is no crash or the source does not tell.'
+INV_SAYS = ("it still says that the cause is not verified", "it still says how it was reproduced, with the control run and the suspect change")
+DOES.update(result="Reading the result of the investigator")
+
+
+def inv_check(config) -> list:
+    """The keys `investigator`, `fixer` and `investigators`, for `check_config`."""
+    out = []
+    for key, fields in (("investigator", INV_FIELDS), ("fixer", INV_FIX_FIELDS)):
+        table = config.get(key)
+        if not isinstance(table, dict):
+            out.append(f"{key}: must be a table with a kind and its inputs")
+            continue
+        out += [f"{key}.{k}: is no key of it (there is: kind, inputs)" for k in table if k not in ("kind", "inputs")]
+        if table and not _is_text(table.get("kind")):
+            out.append(f"{key}.kind: must be a goal kind")
+        if not isinstance(table.get("inputs", {}), dict):
+            out.append(f"{key}.inputs: must be a table")
+            continue
+        for name, v in table.get("inputs", {}).items():
+            bad = [x for x in re.findall(r"\{(\w+)\}", v) if x not in fields] if isinstance(v, str) else []
+            out += [f"{key}.inputs.{name}: there is no {{{x}}} (there is: {', '.join(fields)})" for x in bad]
+    if type(config.get("investigators")) is not int or config["investigators"] < 1:
+        out.append("investigators: must be a whole number, 1 or more")
+    return out
+
+
+def inv_on(view) -> dict:
+    """The investigator of the home, `{kind, inputs}`; empty when it names none."""
+    return _pack(view).config.get("investigator") or {}
+
+
+def inv_filled(table, known) -> dict:
+    """The inputs of a goal of the home: each `{name}` in a text is filled in, any other value is passed on as it is."""
+    return {k: re.sub(r"\{(\w+)\}", lambda m: str(known[m[1]]), v) if isinstance(v, str) else v for k, v in (table.get("inputs") or {}).items()}
+
+
+# What the jobs are given.
+
+def inv_shape(view, shape) -> str:
+    """With an investigator, and no good release from the owner, the analyst is asked which release the crash source shows."""
+    if not inv_on(view) or _text(view, "good_release"):
+        return shape
+    return shape.replace("\n\n## What happens", f"\n{INV_SHAPE}\n\n## What happens", 1) + INV_RULE
+
+
+def inv_task(view, text) -> str:
+    """A report whose reproduction is proven is not told to say "not verified" when the owner's words change it."""
+    return text.replace(*INV_SAYS) if (view.facts.get("result") or {}).get("reproduction") == "proven" else text
+
+
+def inv_check_inputs(view) -> dict:
+    """For the script: at `check` which good release the owner named, at `result` whose result to read."""
+    repo = _repo(view)
+    if view.step == "result":
+        return {"task": "result", "repo": repo["name"], "investigator": inv_child(view)["id"], "good": view.facts.get("good") or {}}
+    if not inv_on(view):
+        return {}
+    return {"repo": repo["name"], "good": {"named": _text(view, "good_release"), "tag": repo.get("tag") or "{release}", "build_ref": repo.get("build_ref") or ""}}
+
+
+def inv_report_inputs(view) -> dict:
+    """For the check of a changed report: the investigator's evidence goes along too, and a proven one needs no "not verified"."""
+    result = view.facts.get("result")
+    if not result:
+        return {}
+    return {"attachments": "\n".join(filter(None, [_text(view, "attachments"), *result["evidence"]])),
+            **({"verified": True} if result["reproduction"] == "proven" else {})}
+
+
+def inv_facts(view, data) -> dict:
+    """What the script said besides the diagnosis: the good release, and where the documents lie."""
+    paths = {**(view.facts.get("paths") or {}), **(data.get("paths") if isinstance(data.get("paths"), dict) else {})}
+    c = _pack(view).config
+    return {**({"good": data["good"]} if inv_on(view) and isinstance(data.get("good"), dict) else {}),
+            **({"paths": paths} if paths and (inv_on(view) or c.get("fixer")) else {})}
+
+
+# What the owner reads.
+
+def inv_next(view, good) -> str:
+    """Under the diagnosis: what the investigator does next, and on which release its control run is."""
+    if not inv_on(view):
+        return ""
+    good = good if isinstance(good, dict) else {}
+    if good.get("tag"):
+        how = f"with a control run on {good.get('release')} ({INV_HOW.get(good.get('how'), 'the good release')})"
+    else:
+        how = "with no control run: " + str(good.get("missing") or "there is no release before it").rstrip(".")
+    return f"\n\nAn investigator then reproduces it on {_build(view)}, {how}."
+
+
+def inv_lines(view, d) -> list:
+    """What the investigator found, for the card and the last message: the reproduction, the control run, the suspect change,
+    what was tried and its notes. Nothing without a result."""
+    r, good = view.facts.get("result"), view.facts.get("good") or {}
+    if not r:
+        return []
+    where = f"{good['release']} ({INV_HOW.get(good.get('how'), 'the good release')})" if good.get("release") else "the good release"
+    rows = [f"The analyst read it as {d['read_as']}; the investigator's verdict is {d['verdict']}."] if d.get("read_as") else []
+    rows.append(f"Reproduction: proven on {_build(view)}." if r["reproduction"] == "proven"
+                else f"Reproduction: not verified. The investigator could not make it fail on {_build(view)}.")
+    rows.append({"passed": f"Control run: passed on {where}.", "not-run": "Control run: not run.",
+                 "failed": f"Control run: failed on {where}: the bug is also present on {good.get('release') or 'it'}."}[r["control"]])
+    rows += [f"Suspect change: {r['suspect'].rstrip('.')}."] if r["suspect"] else []
+    rows += ["What was tried:\n" + "\n".join(f"- {t}" for t in r["tried"])] if r["tried"] else []
+    rows += [f"The investigator's notes:\n{r['notes']}"] if r["notes"] else []
+    return ["\n".join(rows)]
+
+
+def inv_end_text(view, d) -> str:
+    """The last message when the investigator found that there is nothing to fix here."""
+    return "\n\n".join([f"{d['title']}\n{ENDS[d['verdict']]}", *inv_lines(view, d), *(f"{head}:\n{d[k]}" for k, head in (
+        ("cause", "Cause, as the analyst read it"), ("do", "What you can do")) if d.get(k)),
+        "The whole diagnosis is diagnosis.md, and what the investigator found is result.json."])
+
+
+def inv_options(view) -> list:
+    """The two options of the card that need a goal kind of the home: Fix it, and Ask the investigator again."""
+    d, fixer = view.facts.get("diagnosis") or {}, _pack(view).config.get("fixer") or {}
+    return [*(["fix"] if fixer and fixer["kind"] in view.registry.kinds and d.get("verdict") == "fix" else []),
+            *(["again"] if inv_on(view) and view.facts.get("result") and d.get("verdict") == "cannot-reproduce" else [])]
+
+
+# The band of a release review, when the control run failed: the bug is not new in the release.
+
+def inv_review_inputs(b) -> dict:
+    """What a release review hands down besides the band: the band the bug has without the lift for "new"."""
+    return {"band_not_new": f"P{max(1, b['base'] - len([k for k in b['lifts'] if k != 'new']))}"}
+
+
+def inv_band(view) -> str:
+    """The band without its lift for "new", once a control run failed: the bug is also present on the good release."""
+    failed = (view.facts.get("result") or {}).get("control") == "failed"
+    return str(view.inputs.get("band_not_new") or "") if failed else ""
+
+
+def inv_lowered(view) -> str:
+    was = str(view.inputs.get("band") or "").strip().upper()
+    if not inv_band(view) or _band(view) == was or was not in BANDS:
+        return ""
+    return f" It was {was} as new in this release, and it is also present on {(view.facts.get('good') or {}).get('release') or 'the good release'}."
+
+
+# The step `reproduce`: a goal of the investigator's kind, followed to its end.
+
+def inv_key(view, n) -> str:
+    return f"{view.id}:investigator:{n}"
+
+
+def inv_child(view):
+    """The newest goal of the investigator, or None."""
+    n = (view.facts.get("repro") or {}).get("n", 0)
+    return view.child_by_key(inv_key(view, n)) if n else None
+
+
+def inv_state(view) -> str:
+    """Where the reproduction stands: `works`; `read` (its goal is done and the result is not read yet); `ended` (its goal is
+    parked or dropped and the owner was not asked yet); or `start`: a new goal is to be created."""
+    r, child = view.facts.get("repro") or {}, inv_child(view)
+    if not child:
+        return "start"
+    if child["state"] not in (*GOAL_FINAL, "parked"):
+        return "works"
+    if child["state"] == "done":
+        return "start" if r.get("read") == r["n"] else "read"
+    return "start" if r.get("asked") == r["n"] else "ended"
+
+
+def inv_starts(view) -> bool:
+    """A goal of the investigator is about to start: the spend limit is looked at first, as before an agent's job."""
+    return view.step == "reproduce" and bool(inv_on(view)) and inv_state(view) == "start"
+
+
+def inv_first(view) -> list:
+    """Before the card of a bug that an investigator can look at: its reproduction. The one way into the step `reproduce`,
+    besides "Ask the investigator again" on the card. Only where the card was never shown: an investigation from before the
+    home named an investigator keeps its card, also after the owner's words changed its report."""
+    d = view.facts.get("diagnosis") or {}
+    if view.step != "card" or not inv_on(view) or view.facts.get("result") or d.get("verdict") not in INV_RUNS:
+        return []
+    if view.visit != 1 or any(q.get("key") == view.key("ask") for q in view.questions):
+        return []
+    return _go(view, "reproduce", "its investigator reproduces it first")
+
+
+def inv_stopped(view) -> list:
+    """The Stop button while the investigator works: its goal is dropped with the investigation."""
+    child = inv_child(view)
+    if not child or child["state"] in GOAL_FINAL or not any(q["state"] == "answered" and q.get("option") == "stop" for q in _stops(view)):
+        return []
+    return [SetGoalState(goal=child["id"], state="dropped", reason="you stopped its investigation", key=f"{view.id}:stop:{child['id']}"),
+            *_stopped(view)]
+
+
+def inv_peers(view) -> list:
+    """`peers`, while the investigation is at `reproduce`: the others that wait for an investigator or have one, and the
+    release review it belongs to."""
+    if view.step != "reproduce" or not inv_on(view):
+        return []
+    return [INV_LINK, *([_review_link(view)] if view.inputs.get("review") else [])]
+
+
+def inv_waits(view) -> tuple:
+    """`(why no investigator starts yet, whether it stands in the queue)`: the review has bugs without a diagnosis, or as many
+    work as may at once. Of those in the queue, the one with the lowest number is next."""
+    review = next((g for g in view.peers if g["id"] == view.inputs.get("review")), None)
+    if review and review["state"] not in GOAL_FINAL and not (review.get("facts") or {}).get("diagnosed"):
+        return f"It waits until every bug you kept in the review {review['id']} has its diagnosis.", False
+
+    def number(g):
+        return int(g["id"].rpartition("-")[2])
+
+    def holds(g):
+        r = (g.get("facts") or {}).get("repro") or {}
+        return bool(r.get("n")) and r.get("read") != r["n"] and r.get("asked") != r["n"]
+    others = [g for g in view.peers if g["id"] != view.id and g.get("kind") == view.kind and g.get("step") == "reproduce"
+              and g["state"] not in GOAL_FINAL and INV_LINK in (g.get("links") or {}).values()]
+    ahead = [g for g in others if holds(g) or (g["state"] == "open" and number(g) < number(view.goal))]
+    cap = _pack(view).config["investigators"]
+    return (f"It waits for an investigator: {cap} work{'s' if cap == 1 else ''} at once." if len(ahead) >= cap else ""), True
+
+
+def inv_set(view, event, **facts) -> list:
+    """Record facts and stay at the step."""
+    return [SetFact(goal=view.id, name=k, value=v, key=view.key(f"fact:{k}:{event.seq}")) for k, v in facts.items() if view.facts.get(k) != v]
+
+
+def inv_link(view, on) -> list:
+    """The link that makes the investigations at `reproduce` peers of each other: set there, and taken away on leaving."""
+    if (view.links.get("investigator") == INV_LINK) == on:
+        return []
+    return [SetLink(goal=view.id, name="investigator", value=INV_LINK if on else None, key=view.key("link" if on else "unlink"))]
+
+
+def inv_follow(view, event, now):
+    """Creates the goal of the investigator and follows it: done, and the script reads its result; parked or dropped, and the
+    owner is asked. A new goal starts on the first visit, after "Ask the investigator again", after the owner's "Try again", and
+    when the owner resumes an investigation that a result which did not fit had parked."""
+    c, d = inv_on(view), view.facts["diagnosis"]
+    r, child, state = dict(view.facts.get("repro") or {}), inv_child(view), inv_state(view)
+    if state == "works":
+        said = f"{d['title']}\nIts investigator {child['id']} reproduces it."
+        return inv_set(view, event, progress=said)
+    if state == "read":
+        return inv_link(view, False) + _go(view, "result", f"its investigator {child['id']} is done", event)
+    if state == "ended":
+        said = event.body.get("reason") if event.type == "goal.state" and event.goal == child["id"] else ""
+        return inv_link(view, False) + _stuck(view, "reproduce", f"Its investigator {child['id']} is {child['state']}", said or "Its own page says why.",
+                                              event, repro={**r, "asked": r["n"]})
+    if c["kind"] not in view.registry.kinds:
+        return _stuck(view, "reproduce", "No investigator can start",
+                      f"[pack.bug.investigator] names the goal kind {c['kind']!r}, and no loaded pack has it.", event)
+    wait, queued = inv_waits(view)
+    if wait:
+        return [*inv_link(view, queued), *inv_set(view, event, progress=f"{d['title']}\n{wait}")]
+    repo, code, good, n = _repo(view), view.facts["code"], view.facts.get("good") or {}, r.get("n", 0) + 1
+    kind, _, ref = code["ref"].partition(" ")
+    known = {"repo": repo["name"], "repo_path": repo["path"], "release": _release(view), "tag": ref if kind == "tag" else code["commit"],
+             "good_release": good.get("release") or "", "good_tag": good.get("tag") or "", "diagnosis": (view.facts.get("paths") or {}).get("diagnosis") or "",
+             "observation": d["observation"], "goal": view.id}
+    drop = [SetGoalState(goal=child["id"], state="dropped", reason="its investigation asks the investigator again", key=view.key("drop"))] \
+        if child and child["state"] == "parked" else []
+    return [*drop, *inv_link(view, True), CreateGoal(kind=c["kind"], title=d["title"][:200], parent=view.id, inputs=inv_filled(c, known), key=inv_key(view, n)),
+            *inv_set(view, event, repro={"n": n, **{k: r[k] for k in ("read", "asked") if k in r}})]
+
+
+def inv_after_result(view, job, now):
+    """The script read what the investigator's goal gave. A result that does not fit parks the investigation with the reason;
+    one that fits goes where its verdict says, and that verdict is the investigation's from then on."""
+    data, r, child = _data(job), dict(view.facts.get("repro") or {}), inv_child(view)
+    if not _reported(job) or not (data.get("problems") or data.get("result")):
+        return _failed(view, "result", _why(view, job))
+    read = {k: v for k, v in {**r, "read": r["n"]}.items() if k != "unfit"}
+    if data.get("problems"):
+        why = f"The result of the investigator {child['id']} does not fit: " + " ".join(str(x) for x in data["problems"])
+        said = f"{view.facts['diagnosis']['title']}\n{why}\nResume it when the investigator is mended: it is asked again."
+        return [*_go(view, "reproduce", why, repro={**read, "unfit": why[:600]}, tries=None, progress=said),
+                SetGoalState(goal=view.id, state="parked", reason=why[:500], key=view.key("park"))]
+    result, old = data["result"], view.facts["diagnosis"]
+    was = old.get("read_as") or old["verdict"]
+    d = {**{k: v for k, v in old.items() if k != "read_as"}, "verdict": result["verdict"], **({"read_as": was} if was != result["verdict"] else {})}
+    facts = {"diagnosis": d, "result": result, "report": data["report"], "evidence": _evidence(data), "repro": read, "tries": None, "problem": None,
+             **inv_facts(view, data)}
+    seen = replace(view, goal={**view.goal, "facts": {**view.facts, **facts}})       # the card and the last message read the new facts
+    if d["verdict"] in ENDS:
+        return _go(view, "end.done", f"the verdict of its investigator is {d['verdict']}", progress=inv_end_text(seen, d), **facts)
+    return _go(view, "card", "its investigator is done", card=_card(seen, d, data["report"], evidence=facts["evidence"]), **facts)
+
+
+# "Fix it" on the card: the diagnosis goes to a goal of the fixer's kind, and the investigation is over.
+
+def inv_hand_on(view, event, now):
+    c, d, report = _pack(view).config["fixer"], view.facts["diagnosis"], view.facts["report"]
+    key = f"{view.id}:fixer"
+    child, paths = view.child_by_key(key), view.facts.get("paths") or {}
+    if child:
+        with_result = " and what the investigator found" if view.facts.get("result") else ""
+        return _go(view, "end.done", f"{child['id']} fixes it", event, progress=(
+            f"{report['title']}\nIt is handed on to {child['id']} to be fixed, with the diagnosis{with_result}. Nothing was created in a tracker here."))
+    known = {"diagnosis": paths.get("diagnosis") or "", "result": paths.get("result") or "", "repo": _repo(view)["name"], "release": _release(view),
+             "issue": _key(_text(view, "issue")) or _key(_covered(view, d))}
+    return [*(WithdrawQuestion(question=q["id"], reason="you handed it on to be fixed", key=f"{view.id}:unstop:{q['id']}")
+              for q in _stops(view) if q["state"] == "open"),
+            CreateGoal(kind=c["kind"], title=report["title"][:200], parent=view.id, inputs=inv_filled(c, known), key=key)]
 
 
 # --- a bug list (the workflow `bug-list`) ---------------------------------------------------------------
@@ -831,9 +1167,10 @@ def reports_card(view) -> list:
     out = []
     for e, c in _drafted(view):
         r, d = c["facts"]["report"], c["facts"]["diagnosis"]
-        out.append({"id": f"b{e['id']}", "text": f"{e['id']}. {r['title']} ({c['id']})\nVerdict: {d['verdict']}. Confidence: {d['confidence']}.\n\n{r['text']}",
-                    "options": [{"id": "create", "label": f"Comment on {_issue(e)}" if _issue(e) else "Create", "recommended": True},
-                                {"id": "skip", "label": "Leave out"}]})
+        text, covers = f"{e['id']}. {r['title']} ({c['id']})\nVerdict: {d['verdict']}. Confidence: {d['confidence']}.\n\n{r['text']}", _between_covers(e, d)
+        out.append({"id": f"b{e['id']}", "text": "\n\n".join([text, *_between_along(view, d, c), *([f"Not ticked: {covers}"] if covers else [])]),
+                    "options": [{"id": "create", "label": f"Comment on {_issue(e)}" if _issue(e) else "Create", **({} if covers else {"recommended": True})},
+                                {"id": "skip", "label": "Leave out", **({"recommended": True} if covers else {})}]})
     return out
 
 
@@ -848,11 +1185,10 @@ def publish_list(view, event, now):
     new, notes = [(e, r) for e, r in rows if not _issue(e)], [(e, r) for e, r in rows if _issue(e)]
     asked = {**({"": view.effect_by_key(view.key("jira"))} if new else {}), **{e["id"]: view.effect_by_key(view.key(f"comment:{e['id']}")) for e, _ in notes}}
     if any(x is None for x in asked.values()):
-        tickets = [{"ref": f"b{e['id']}", **{k: tracker[k] for k in ("project", "type") if k in tracker}, "title": r["title"],
-                    "description": r["text"], "format": "markdown"} for e, r in new]
+        kids = {e["id"]: c for e, c in _drafted(view)}
+        tickets = [_between_ticket(tracker, e, kids[e["id"]]) for e, _ in new]
         return [*([RequestEffect(goal=view.id, kind=CREATE, key=view.key("jira"), payload={"tickets": tickets})] if new else []),
-                *(RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"comment:{e['id']}"),
-                                payload={"ticket": _issue(e), "text": f"{r['title']}\n\n{r['text']}"}) for e, r in notes)]
+                *(RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"comment:{e['id']}"), payload=_between_note(e, kids[e["id"]])) for e, _ in notes)]
     if any(x["state"] not in ("sent", "declined", "failed") for x in asked.values()):
         return []
     refused = {}
@@ -868,6 +1204,7 @@ def publish_list(view, event, now):
         if i and done.get("comment"):
             made[i] = {"key": x["payload"]["ticket"], "comment": done["comment"]}
         made.update({str(t.get("ref"))[1:]: {"key": t.get("ticket"), "url": t.get("url")} for t in done.get("created") or [] if not i})
+        _between_left(made, ids, done)
         why = str(result.get("error") or "the tracker gave no reason")[:400] if x["state"] == "failed" else "the tracker did not say that it is there"
         refused.update({n: why for n in ids if n not in made})
     facts = {"made": made or None, "unmade": unmade or None, "refused": refused or None}
@@ -900,6 +1237,7 @@ def _summary_text(view) -> str:
         elif n in made:
             m = made[n]
             end = f"{d['verdict']}. " + (f"A comment on {m['key']}: {m['comment']}" if m.get("comment") else " ".join(filter(None, (m["key"], m.get("url")))))
+            end += f" Not attached: {', '.join(m['left'])}." if m.get("left") else ""
         elif not view.registry.effect_def(CREATE):
             end = f"{d['verdict']}. The bug report is report.md of {c['id']}: no tracker is connected."
         else:
@@ -1182,10 +1520,7 @@ def review_rank(numbers, marks, config, earlier=None) -> dict:
         (before if known and b["band"] >= known["band"] else ranked).append(b)
     ranked.sort(key=lambda b: (b["band"], *_order(b)))
     before.sort(key=lambda b: (b["band"], *_order(b)))
-    free = numbers.get("crash_free")
-    above = free is not None and free > config["crash_free_target"]
-    for n, b in enumerate(ranked):
-        b["tick"] = n < config["review_cap"] and (b["band"] == 1 or not above)
+    _between_tick(ranked, numbers, config)
     return {"ranked": ranked, "dropped": dropped, "before": before}
 
 
@@ -1209,11 +1544,12 @@ def _review_line(b) -> str:
     return " ".join([f"P{b['band']} {b['title']}: {_met(b)}.", *(x.rstrip(".") + "." for x in (how, *more) if x), *b["links"]])
 
 
-def review_text(repo, release, numbers, result, config) -> str:
-    """The whole list: every crash with its numbers, and its band or the rule that dropped it. The card, and review.md."""
-    ranked, dropped, before = result["ranked"], result["dropped"], result["before"]
+def review_text(repo, release, numbers, result, config, tracker=True) -> str:
+    """The whole list: every crash with its numbers, and its band or the rule that dropped it. The card, and review.md.
+    `tracker`: whether a comment can be posted, for the bugs that got worse (`_between_text`)."""
+    ranked, dropped, before, worse = result["ranked"], result["dropped"], result["before"], result.get("worse") or []
     free, target, cap = numbers.get("crash_free"), config["crash_free_target"], config["review_cap"]
-    read = sum(len(b["ids"]) for b in (*ranked, *dropped, *before))
+    read = sum(len(b["ids"]) for b in (*ranked, *worse, *dropped, *before))
     if free is None:
         health, ticked = "the crash source does not say how many of them met no crash", f"The top {cap} are ticked."
     elif free > target:
@@ -1231,6 +1567,8 @@ def review_text(repo, release, numbers, result, config) -> str:
     if ranked:
         out.append("\n".join([f"Ranked ({len(ranked)}). {ticked}", *(f"{n}. [{'x' if b['tick'] else ' '}] {_review_line(b)}"
                                                                     for n, b in enumerate(ranked, 1))]))
+    if worse:
+        out.append(_between_text(worse, tracker))
     if before:
         out.append("\n".join([f"As in an earlier review, and not raised again ({len(before)}):", *(f"- {_review_line(b)}" for b in before)]))
     if dropped:
@@ -1357,15 +1695,17 @@ def review_after_judge(view, job, now):
 
 def _review_ranked(view, numbers, marks) -> list:
     config, own = _pack(view).config, {b["id"]: b["users"] for b in numbers["bugs"]}
-    result = review_rank(numbers, marks, config, _review_earlier(view))
-    seen = {i: {"band": b["band"], "users": own[i]} for b in (*result["ranked"], *result["before"]) for i in b["ids"]}
+    result = _between_rank(view, numbers, marks, config)
+    seen = {i: {"band": b["band"], "users": own[i]} for b in (*result["ranked"], *result["worse"], *result["before"]) for i in b["ids"]}
     return _go(view, "write", "it is ranked", numbers=numbers, review=result, seen=seen, problem=None, tries=None,
-               card=review_text(_text(view, "repo"), _release(view), numbers, result, config))
+               card=review_text(_text(view, "repo"), _release(view), numbers, result, config, bool(view.registry.effect_def(COMMENT))))
 
 
 def review_after_write(view, job, now):
     if not _reported(job):
         return _review_failed(view, "write", _why(view, job))
+    if _between_waits(view):
+        return _go(view, "comment", "a bug that has its bug report got worse", tries=None)
     if view.facts["review"]["ranked"]:
         return _go(view, "card", "there are bugs to tick", tries=None)
     return _go(view, "end.done", "there is none to investigate", tries=None, progress=f"{view.facts['card']}\n\nThere is none to investigate.")
@@ -1382,8 +1722,9 @@ def _review_child(view, name, b) -> CreateGoal:
     code = view.facts["code"]
     inputs = {"repo": _text(view, "repo"), "release": _text(view, "release"), "issue": "", "good_release": "", "attachments": "",
               "crash": ", ".join(b["links"]) or f"the crash {', '.join(b['ids'])} in the crash source",
-              "description": f"From the release review {view.id}, {view.goal.get('title')}: {_review_line(b)}", "band": f"P{b['band']}", "review": view.id}
-    return CreateGoal(kind="bug-investigation", title=b["title"][:200], parent=view.id, inputs=inputs, step="diagnose",
+              "description": f"From the release review {view.id}, {view.goal.get('title')}: {_review_line(b)}", "band": f"P{b['band']}", "review": view.id,
+              "crashes": list(b["ids"]), **inv_review_inputs(b)}
+    return CreateGoal(kind="bug-investigation", title=b["title"][:200], parent=view.id, inputs=inputs, step="diagnose", links={"review": _review_link(view)},
                       facts={"code": {k: code[k] for k in ("commit", "ref", "note") if code.get(k)}}, key=f"{view.id}:investigate:{name}")
 
 
@@ -1527,3 +1868,133 @@ def export_after_count(view, job, now):
     if bad:
         return _review_refused(view, "count", bad)
     return _review_ranked(view, view.facts["numbers"], marks)
+
+
+# --- between a release review, a bug list and the tracker -------------------------------------------------------------
+#
+# What the three were built without: a bug that a later review finds worse and that has its bug report already gets one
+# comment there, and the bug reports of a bug list are made as those of one investigation. Every name here starts with
+# `between`. What it adds to the facts and the inputs:
+#
+#     review.worse   of a review: the bugs with a better band than in an earlier review whose investigation ended in a bug
+#                    report, each as in `ranked` with `report` {key, url, goal}. They are not in `ranked`: nobody is asked
+#     commented      of a review: {first crash id: {key, comment}} of the comments that were posted
+#     made[n].left   of a bug list: the files of a bug report or a comment that the tracker did not take
+#
+# An investigation of a review has the input `crashes` (the crash source's ids of its bug) and the link `review`, the one
+# the reviews of its release share: so a later review has it among its peers and reads its fact `bug`.
+
+def _between_tick(ranked, numbers, config) -> None:
+    """The ticks of the ranked bugs: the top `review_cap`, and above the crash-free target only those of the first band."""
+    free = numbers.get("crash_free")
+    above = free is not None and free > config["crash_free_target"]
+    for n, b in enumerate(ranked):
+        b["tick"] = n < config["review_cap"] and (b["band"] == 1 or not above)
+
+
+def _between_reports(view) -> dict:
+    """`{crash id: {key, url, goal}}`: the bug report that an investigation of a review of this release ended in, for each
+    crash the newest. An investigation that an older core started names no crash, and is not found."""
+    out = {}
+    for g in sorted(view.peers, key=lambda g: int(g["id"].rpartition("-")[2])):
+        bug, ids = (g.get("facts") or {}).get("bug") or {}, (g.get("inputs") or {}).get("crashes")
+        if bug.get("key") and isinstance(ids, list):
+            out.update({i: {"key": bug["key"], "url": bug.get("url") or "", "goal": g["id"]} for i in ids if isinstance(i, str)})
+    return out
+
+
+def _between_rank(view, numbers, marks, config) -> dict:
+    """The rank of a review, with `worse`: the bugs whose band is better than in an earlier review and that have their bug
+    report. They leave `ranked`, so no second investigation starts, and the ticks count without them. The analyst's mark
+    "covered" on such a crash is that same bug report: it does not drop the crash, or nobody would hear that it got worse."""
+    reports = _between_reports(view)
+    marks = {**marks, "marks": [m for m in marks["marks"] if not (m["mark"] == "covered" and m["id"] in reports)]}
+    result = review_rank(numbers, marks, config, _review_earlier(view))
+    worse = [{**b, "tick": False, "report": next(reports[i] for i in b["ids"] if i in reports)}
+             for b in result["ranked"] if b["was"] and any(i in reports for i in b["ids"])]
+    ranked = [b for b in result["ranked"] if all(b["ids"] != w["ids"] for w in worse)]
+    _between_tick(ranked, numbers, config)
+    return {**result, "ranked": ranked, "worse": worse}
+
+
+def _between_text(worse, tracker) -> str:
+    """The part of a review's card for the bugs that got worse."""
+    how = "A comment with the new numbers goes there, after your tap." if tracker else "No tracker is connected, so no comment is posted."
+    return "\n".join([f"Worse than in an earlier review, with a bug report already ({len(worse)}). {how} No second investigation starts.",
+                      *(f"- {_review_line(b)} Its bug report is {b['report']['key']}, of {b['report']['goal']}." for b in worse)])
+
+
+def _between_waits(view) -> bool:
+    """A bug of this review got worse, and the tracker takes a comment."""
+    return bool(view.facts["review"].get("worse")) and bool(view.registry.effect_def(COMMENT))
+
+
+def between_comment(view, event, now):
+    """The step `comment` of a review: one request per bug that got worse, a comment on its bug report with the new numbers.
+    Each waits for the owner's tap. When all are settled the card says what became of each, and the review goes on: to the
+    card when there are bugs to tick, else it is over. A comment that was declined or refused is not asked for again."""
+    rows = view.facts["review"].get("worse") or []
+    asked = [view.effect_by_key(view.key(f"worse:{n}")) for n in range(1, len(rows) + 1)]
+    if any(x is None for x in asked):
+        head = f"This bug got worse in the release {_release(view)} of {_text(view, 'repo')}, by the release review {view.id} ({view.goal.get('title')})."
+        return [RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"worse:{n}"),
+                              payload={"ticket": b["report"]["key"], "text": f"{head}\n\n{_review_line(b)}"})
+                for n, b in enumerate(rows, 1) if asked[n - 1] is None]
+    if any(x["state"] not in ("sent", "declined", "failed") for x in asked):
+        return []
+    said, done = [], {}
+    for b, x in zip(rows, asked):
+        key, result = b["report"]["key"], x.get("result") or {}
+        if x["state"] == "declined":
+            said.append(f"You declined the comment on {key}.")
+        elif x["state"] == "failed":
+            said.append(f"The tracker refused the comment on {key}: {str(result.get('error') or 'it gave no reason')[:400]}")
+        elif result.get("dry_run"):
+            said.append(f"Nothing was posted on {key}: {COMMENT} is not in [effects] live.")
+        else:
+            done[b["ids"][0]] = {"key": key, "comment": (result.get("result") or {}).get("comment")}
+            said.append(f"The comment is on {key}: {done[b['ids'][0]]['comment']}")
+    card = "\n\n".join([view.facts["card"], "\n".join(said)])
+    if view.facts["review"]["ranked"]:
+        return _go(view, "card", "the comments are settled, and there are bugs to tick", event, card=card, commented=done or None)
+    return _go(view, "end.done", "the comments are settled, and there is none to investigate", event, card=card, commented=done or None,
+               progress=f"{card}\n\nThere is none to investigate.")
+
+
+def _between_files(c) -> list:
+    """The evidence of an investigation that passed the check: what goes along with its bug report or its comment."""
+    return list(((c.get("facts") or {}).get("evidence") or {}).get("files") or [])
+
+
+def _between_ticket(tracker, e, c) -> dict:
+    """The bug report of one entry of a bug list, as `_request` makes that of one investigation: unassigned, with the project,
+    the type, the team and the labels of the config and the evidence attached. A list gives no band, so no priority."""
+    r, files = c["facts"]["report"], _between_files(c)
+    return {"ref": f"b{e['id']}", **{k: tracker[k] for k in ("project", "type", "team", "labels") if tracker.get(k)}, "title": r["title"],
+            "description": r["text"], "format": "markdown", **({"attachments": files} if files else {})}
+
+
+def _between_note(e, c) -> dict:
+    """The comment on the issue an entry links: the text and the evidence of the comment of one investigation."""
+    r, files = c["facts"]["report"], _between_files(c)
+    return {"ticket": _issue(e), "text": f"{r['title']}\n\n{r['text']}", **({"attachments": files} if files else {})}
+
+
+def _between_along(view, d, c) -> list:
+    """The lines of the second card of a bug list about the files of one bug report, as the card of one investigation has them."""
+    return _along(view, d, (c.get("facts") or {}).get("evidence") or {})
+
+
+def _between_covers(e, d) -> str:
+    """Why the bug report of an entry is not ticked: an open bug report covers its bug, as its diagnosis says. One investigation
+    with a parent creates nothing for such a bug, so a list creates nothing by itself. Never the issue its message links."""
+    said, own = str(d.get("covered") or "").strip(), _issue(e)
+    return "" if not said or (own and _key(said) == own) else f"{_key(said) or said}, an open bug report, covers this bug."
+
+
+def _between_left(made, ids, done) -> None:
+    """Notes on what a failed request made which of its files the tracker did not take (`not_attached` of its result)."""
+    for row in (r for r in done.get("not_attached") or [] if isinstance(r, dict) and r.get("file")):
+        for n in ids:
+            if n in made and made[n]["key"] == row.get("ticket"):
+                made[n] = {**made[n], "left": [*made[n].get("left", []), str(row["file"]).rpartition("/")[2]]}

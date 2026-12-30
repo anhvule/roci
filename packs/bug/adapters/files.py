@@ -8,6 +8,8 @@
 - `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
 - `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
 - `numbers`, `count`: what a release review reads from the export of the crash source, by the script beside this one (`export.py`).
+- `result`: reads what the goal of a home's investigator gave, checks it against its fixed shape (`result_shape`), keeps it
+  as `result.json`, and makes `report.md` again with it. With the input `good`, `check` also chooses the good release.
 
 `check` and `report` also say which documents and files of the evidence may go along with the bug report (`evidence`).
 
@@ -23,6 +25,7 @@ import re
 import shlex
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 VERDICTS = ("fix", "not-code", "cannot-reproduce", "elsewhere", "as-designed")
@@ -224,6 +227,10 @@ def check(text, build, lines_of, names):
     d["covered"] = "" if not covered or not covered[0] or NONE.fullmatch(covered[0]) else covered[0]
     if len(covered) > 1:
         bad.append("There may be only one line `**Covered by:**`.")
+    good = [v.strip("` ") for v in _field(top, "Good release")]         # only asked for when a home has an investigator
+    d["good"] = "" if not good or not good[0] or NONE.fullmatch(good[0]) else good[0]
+    if len(good) > 1:
+        bad.append("There may be only one line `**Good release:**`.")
     heads = {key: "## " + head.capitalize() for head, key in HEADS.items()}
     needed = ["what", "observation", *(["cause"] if d["verdict"] != "cannot-reproduce" else []), *NEEDS.get(d["verdict"], ())]
     bad += ["The part `{}` is missing or empty.".format(heads[k]) for k in needed if not d[k]]
@@ -249,8 +256,9 @@ def fill(template, values):
     return "".join(p for p in parts if not p.startswith("## ") or p.partition("\n")[2].strip()).strip()
 
 
-def finish(text, roci):
-    """Check a bug report, add that nothing verified it when it does not say so, and store it."""
+def finish(text, roci, verified=False):
+    """Check a bug report, add that nothing verified it when it does not say so, and store it. `verified`: an investigator
+    proved the reproduction, so nothing is added."""
     title, _, body = text.strip().partition("\n")
     title, body = title[2:].strip() if title.startswith("# ") else "", body.strip()
     bad = [] if title else ["The first line of report.md must be `# <title>`."]
@@ -261,7 +269,7 @@ def finish(text, roci):
     bad += user_ids(text)
     if bad:
         return {"problems": bad}
-    if "not verified" not in body.lower():
+    if not verified and "not verified" not in body.lower():
         body += "\n\nThis is {}.".format(NOT_VERIFIED)
     roci("doc", "put", "report.md", text="# {}\n\n{}\n".format(title, body))
     return {"report": {"title": title, "text": body}}
@@ -317,7 +325,8 @@ def evidence(names, store, attachments=""):
     return out
 
 
-def check_job(inputs, roci, store=""):
+def check_job(inputs, roci, store="", result=None):
+    """Accepts or refuses diagnosis.md and makes report.md from it; with `result`, what an investigator found is in it."""
     names = _names(roci)
     if "diagnosis.md" not in names:
         return {"problems": ["There is no document diagnosis.md."]}
@@ -330,9 +339,137 @@ def check_job(inputs, roci, store=""):
     if bad:
         return {"problems": bad}
     values = {k: v for k, v in found.items() if isinstance(v, str)}
-    text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], "reproduction": NOT_VERIFIED})
-    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found,
-            "evidence": evidence(names, store, inputs.get("attachments") or "")}
+    words = result_words(result, inputs, values["tried"]) if result else {"reproduction": NOT_VERIFIED, "control": "", "suspect": "", "notes": ""}
+    text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], **words})
+    along = "\n".join([inputs.get("attachments") or "", *(result["evidence"] if result else [])])
+    out = {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci, bool(result and result["reproduction"] == "proven")),
+           "diagnosis": found, "evidence": evidence(names, store, along)}
+    if store:
+        out["paths"] = {"diagnosis": os.path.join(store, "diagnosis.md")}
+    if inputs.get("good") and not result:
+        out["good"] = good_release(repo, inputs.get("repo") or "the repo", inputs["commit"], inputs["good"], found)
+    return out
+
+
+# --- the investigator of a home: the good release, and what its goal gave -----------------------------------
+#
+# The pack reproduces nothing. A goal of a kind the home names does, and gives its result in a fixed shape, as the data of
+# its last job or as its document `result.json`. Nothing else of that goal is read.
+
+RESULT_WORDS = {"verdict": VERDICTS[:4], "reproduction": ("proven", "not-verified"), "control": ("passed", "failed", "not-run")}
+
+
+def good_release(repo, name, commit, good, d):
+    """`{release, tag, how}` of the release a control run is made on, believed to be free of the bug. `how` is `named` (the
+    owner named it), `source` (for a crash: the newest release without it, as the analyst read the crash source) or
+    `before` (the newest tag of the repo's pattern in the history of the build, other than its own). `tag` is what to check
+    out: a tag, or a commit for a branch or a commit the owner named. Both are empty when there is none; one the owner named
+    that is not there has `missing` and no tag, because a nearby one is never taken."""
+    pattern, named, how = good["tag"], (good.get("named") or "").strip(), "named"
+    if not named and d.get("crash") and d.get("good"):
+        named, how = d["good"], "source"
+    if named:
+        found = _find(repo, name, {"release": named, "tag": pattern, "build_ref": good.get("build_ref") or "", "answer": ""})
+        if found.get("commit"):
+            kind, _, ref = found["ref"].partition(" ")
+            return {"release": named, "tag": ref if kind == "tag" else found["commit"], "how": how}
+        if how == "named":
+            return {"release": named, "tag": "", "how": how, "missing": found["missing"]}
+    head, _, tail = pattern.partition("{release}")
+    glob = re.sub(r"([*?\[\\])", r"\\\1", head) + "*" + re.sub(r"([*?\[\\])", r"\\\1", tail)
+    own = [a for t in _run(["git", "tag", "--points-at", commit], repo)[1].split() for a in ("--exclude", t)]
+    code, out = _run(["git", "describe", "--tags", "--abbrev=0", "--match", glob, *own, commit], repo)
+    tag = out.strip() if code == 0 else ""
+    return {"release": tag[len(head):len(tag) - len(tail)] if tag else "", "tag": tag, "how": "before"}
+
+
+def result_shape(data):
+    """`(result, problems)` of what an investigator gave: `{verdict, reproduction, control, suspect, tried, evidence, notes}`.
+    The three words are required; what else may be left out is empty. A key it does not know is not read."""
+    if not isinstance(data, dict):
+        return None, ["The result must be an object with a verdict, a reproduction and a control."]
+    out, bad = {}, []
+    for key, words in RESULT_WORDS.items():
+        out[key] = data.get(key)
+        if key not in data:
+            bad.append("{}: is required: one of {}.".format(key, ", ".join(words)))
+        elif not isinstance(data[key], str) or data[key] not in words:
+            bad.append("{}: must be one of {}, and not: {}.".format(key, ", ".join(words), json.dumps(data[key])[:80]))
+    for key in ("suspect", "notes"):
+        v = "" if data.get(key) is None else data[key]
+        out[key] = v.strip() if isinstance(v, str) else ""
+        if not isinstance(v, str):
+            bad.append("{}: must be text.".format(key))
+    for key in ("tried", "evidence"):
+        v = [] if data.get(key) is None else data[key]
+        fits = isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
+        out[key] = [x.strip() for x in v] if fits else []
+        if not fits:
+            bad.append("{}: must be a list of {}.".format(key, "texts" if key == "tried" else "paths of files"))
+    if out["verdict"] == "cannot-reproduce" and out["reproduction"] == "proven":
+        bad.append("verdict: cannot-reproduce does not go with a proven reproduction.")
+    out = {k: out[k] for k in ("verdict", "reproduction", "control", "suspect", "tried", "evidence", "notes")}
+    return out, bad
+
+
+def _where(good):
+    """The good release as the report names it."""
+    release, tag = good.get("release") or "", good.get("tag") or ""
+    if not release:
+        return "the good release"
+    if not tag or tag == release:
+        return release
+    return "{} ({})".format(release, "commit " + tag[:12] if re.fullmatch(r"[0-9a-f]{40}", tag) else "tag " + tag)
+
+
+def result_words(result, inputs, tried=""):
+    """What the template gets of a result: `reproduction`, `control`, `suspect`, `tried` and `notes`. A template from before
+    that has no place for the control run or the suspect change gets them with the reproduction."""
+    good, build = inputs.get("good") or {}, inputs["build"]
+    out = {"reproduction": "proven: a check that captures the bug failed on {}".format(build) if result["reproduction"] == "proven"
+           else "not verified: the investigator could not make it fail on {}".format(build),
+           "control": {"passed": "passed on {0}: the bug is not there", "failed": "failed on {0}: the bug is also present on {1}",
+                       "not-run": "not run"}[result["control"]].format(_where(good), good.get("release") or "it"),
+           "suspect": result["suspect"], "notes": result["notes"],
+           "tried": "\n".join(filter(None, [tried, *("- " + t for t in result["tried"])]))}
+    for key, label in (("control", "Control run"), ("suspect", "Suspect change")):
+        if out[key] and "{" + key + "}" not in inputs["report_template"]:
+            out["reproduction"] += ". {}: {}".format(label, out[key])
+    return out
+
+
+def investigator_result(goal, fetch):
+    """`(what the goal of the investigator gave, why there is nothing)`: its document `result.json` when it has one, else
+    the data of the last of its jobs that reported some. `fetch(path)` asks the core."""
+    d = json.loads(fetch("/v1/goals/" + goal).decode("utf-8"))
+    for f in d.get("files") or []:
+        if f.get("name") == "result.json" and f.get("source") == "store":
+            path = "/v1/packs/{}/store/{}/files/result.json".format(*(urllib.parse.quote(str(x), safe="") for x in (d["goal"].get("pack"), f.get("namespace"))))
+            try:
+                return json.loads(fetch(path).decode("utf-8")), ""
+            except ValueError:
+                return None, "The document result.json of {} is no JSON.".format(goal)
+    for job in sorted(d.get("jobs") or [], key=lambda j: int(str(j.get("id")).rpartition("-")[2] or 0), reverse=True):
+        for o in (job.get("result") or {}).get("outputs") or []:
+            if isinstance(o, dict) and o.get("name") == "data" and "data" in o:
+                return o["data"], ""
+    return None, "{} gave no result: neither a document result.json nor data of its last job.".format(goal)
+
+
+def result_job(inputs, roci, store="", fetch=None):
+    """Reads the investigator's result. One that fits is kept as result.json, and report.md is made again with it."""
+    found, why = investigator_result(inputs["investigator"], fetch)
+    result, bad = (None, [why]) if why else result_shape(found)
+    if not bad:         # also with a template that has no place for them: the card shows these words, and result.json keeps them
+        bad = user_ids("\n".join([result["suspect"], result["notes"], *result["tried"]]))
+    if bad:
+        return {"problems": bad}
+    done = check_job(inputs, roci, store, result)
+    if done.get("problems"):
+        return {"problems": done["problems"]}
+    roci("doc", "put", "result.json", text=json.dumps(result, indent=1) + "\n")
+    return {"result": result, "report": done["report"], "evidence": done["evidence"],
+            "paths": {"result": os.path.join(store, "result.json")} if store else {}}
 
 
 # --- a bug list -----------------------------------------------------------------------------------
@@ -422,9 +559,9 @@ def _export():
     return module
 
 
-def run(inputs, roci, store=""):
+def run(inputs, roci, store="", fetch=None):
     """The data to report. `roci(*args, text="")` runs a command and returns what it printed; `store` is the folder
-    of the goal's documents."""
+    of the goal's documents; `fetch(path)` asks the core, for the goal of an investigator."""
     if inputs["task"] in ("numbers", "count"):
         return _export().run(inputs)
     if inputs["task"] == "locate":
@@ -433,13 +570,15 @@ def run(inputs, roci, store=""):
         return check_job(inputs, roci, store)
     if inputs["task"] == "list":
         return list_job(roci)
+    if inputs["task"] == "result":
+        return result_job(inputs, roci, store, fetch)
     if inputs["task"] == "review":
         roci("doc", "put", inputs["name"], text=inputs["text"].rstrip() + "\n")
         return {"stored": inputs["name"]}
     if inputs["task"] == "summary":
         roci("doc", "put", "summary.md", text=inputs["text"])
         return {"stored": "summary.md"}
-    done = finish(roci("doc", "get", "report.md"), roci)
+    done = finish(roci("doc", "get", "report.md"), roci, bool(inputs.get("verified")))
     return done if done.get("problems") else {**done, "evidence": evidence(_names(roci), store, inputs.get("attachments") or "")}
 
 
@@ -454,6 +593,12 @@ DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has
 DONE.update(list="The list is read.", summary="The summary is stored.")
 DONE.update(review="The review is stored.")
 DONE.update(numbers="The numbers of the release are read from the export.", count="The users of the merged bugs are counted.")
+DONE.update(result="The result of the investigator is read.")
+
+
+def _fetch(path):
+    with urllib.request.urlopen(os.environ["ROCI_URL"] + path, timeout=30) as r:
+        return r.read()
 
 
 def main():
@@ -461,7 +606,7 @@ def main():
     with urllib.request.urlopen("{}/v1/jobs/{}".format(os.environ["ROCI_URL"], os.environ["ROCI_JOB"]), timeout=30) as r:
         inputs = json.load(r)["job"]["inputs"]
     try:
-        data = run(inputs, roci, sys.argv[1] if len(sys.argv) > 1 else "")
+        data = run(inputs, roci, sys.argv[1] if len(sys.argv) > 1 else "", _fetch)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         roci("result", "--failed", "--summary", str(e)[:500])
         return

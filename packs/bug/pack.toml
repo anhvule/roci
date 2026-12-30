@@ -26,6 +26,10 @@ min_os = ""                   # e.g. "16.0": a crash that is only on older versi
 analysts = 3                  # so many investigations of one review are diagnosed at once
 source = "mcp"                # who reads the numbers of a review. "mcp": the analyst, with `source_tools`. "bigquery": a script queries the export of the crash source, the tables `export` of the repo
 schedule = false              # true: a release that is new in the export gets a review on each of its first 7 days. Needs source = "bigquery"
+# The investigator and the fixer of your home. The pack builds and runs nothing itself (BUILD-WORKFLOWS.md, "Your own investigator"):
+investigator = {}             # { kind = "<a goal kind of yours>", inputs = { ... } }: it reproduces a bug on a real build, as a child goal. {}: nothing is reproduced
+fixer = {}                    # the same for "Fix it" on the card: the goal kind that gets the diagnosis. {}: no such button
+investigators = 1             # so many goals of the investigator work at once
 
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
