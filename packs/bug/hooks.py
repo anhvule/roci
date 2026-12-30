@@ -23,8 +23,10 @@ What outlives a job is in the goal's facts:
     progress      the last message of a goal that is done
 
 The investigator and the fixer of a home have their own part, "The investigator and the fixer of a home", with their facts.
+So has the reviewer, "The reviewer of a bug report".
 """
 
+import hashlib
 import re
 import shlex
 from dataclasses import replace
@@ -118,7 +120,7 @@ def check_config(config) -> list:
         if r.get("name") in seen:
             out.append(f"repos[{i}].name: {r['name']!r} is there twice")
         seen.add(r.get("name"))
-    return out + _check_review(config) + inv_check(config) + _export_check(config)
+    return out + _check_review(config) + inv_check(config) + _export_check(config) + reviewer_check(config)
 
 
 def _check_tracker(tracker) -> list:
@@ -178,7 +180,7 @@ def _said(view, step) -> list:
 
 
 def route(view):
-    return export_worker(view) or _pack(view).roles["analyst"]
+    return export_worker(view) or reviewer_route(view) or _pack(view).roles["analyst"]
 
 
 def analyst_inputs(view) -> dict:
@@ -317,7 +319,8 @@ def _agree(d) -> str:
 
 def _card(view, d, report, note="", evidence=None) -> str:
     head = f"The bug report for {view.goal.get('title')} is drafted (report.md). Verdict: {d['verdict']}."
-    return "\n\n".join([*([note] if note else []), *_covered_note(view, d), head, *inv_lines(view, d), report["title"],
+    return "\n\n".join([*([note] if note else []), *_covered_note(view, d), head, *inv_lines(view, d),
+                        *reviewer_lines(view.facts.get("reviewed"), report), report["title"],
                         _words(view, report, _target(view, d)[1] == "issue"), *_along(view, d, evidence), "Reply with words to change it."])
 
 
@@ -496,7 +499,8 @@ def publish(view, event, now):
 
 def look_after(view, now):
     """Before the step is looked at: a start that names no bug, the Stop button, the spend limit, the reminders."""
-    return _no_start(view) or inv_stopped(view) or _stopped(view) or inv_first(view) or _to_its_list(view) or _over_limit(view) or _remind(view, now)
+    return (_no_start(view) or inv_stopped(view) or _stopped(view) or inv_first(view) or reviewer_first(view) or _to_its_list(view)
+            or _over_limit(view) or _remind(view, now))
 
 
 def _no_start(view) -> list:
@@ -896,6 +900,108 @@ def inv_hand_on(view, event, now):
             CreateGoal(kind=c["kind"], title=report["title"][:200], parent=view.id, inputs=inv_filled(c, known), key=key)]
 
 
+# --- the reviewer of a bug report -------------------------------------------------------------------------------
+#
+# With `reviewer = true` in `[pack.bug]` a reviewer reads the drafted bug report against the evidence, once, before the owner
+# sees it: the job step `review`, after whatever came last (the check of the diagnosis, the owner's agreement, the result of
+# the investigator) and before the card. `reviewer_first` is the one way in, from the step `card`, and only where no card was
+# shown yet. The reviewer changes nothing: `reviewer_after` keeps what it found as a fact and goes on to the card, whatever
+# became of its job. Without the key none of this happens. Every name here starts with `reviewer_` or `REVIEWER_`. Its fact:
+#
+#     reviewed  {findings, of, more?}: where the report says more than the evidence shows, each in a sentence or two; `of`
+#               marks the report that was read, so the card of a report that changed since says so; `more`: how many
+#               findings were left out. Or {why}: there was no review, and why.
+#
+# An investigation of a bug list shows no card: the card of its list reads this fact (`reports_card`).
+
+REVIEWER_MOST, REVIEWER_LONG = 10, 600      # so many findings are shown, and each is cut at so many characters
+REVIEWER_AS = '{"findings": ["<what the report says, and what the evidence shows instead, with the document or the line>"]}'
+REVIEWER_RAN = "result.json holds what an investigator found by running the app: read it too."
+REVIEWER_READ = "No investigator ran: nothing was run, so the report has to say that it is not verified."
+
+
+def reviewer_check(config) -> list:
+    """The key `reviewer`, for `check_config`."""
+    return [] if type(config.get("reviewer")) is bool else ["reviewer: must be true or false"]
+
+
+def reviewer_route(view):
+    """The worker of the step `review`: that of the role `reviewer`. None at every other step."""
+    return _pack(view).roles["reviewer"] if view.step == "review" else None
+
+
+def reviewer_inputs(view) -> dict:
+    """What the reviewer gets: whose documents to read and which code. The names are the analyst's, so its adapter makes the
+    copy of the build. The files of the form and those of the investigator are evidence too, and it opens no source."""
+    repo, result = _repo(view), view.facts.get("result")
+    along = [_text(view, "attachments"), *((result or {}).get("evidence") or [])]
+    return {"role": "reviewer", "task": "review", "title": view.goal.get("title") or "", "docs": goal_docs_namespace(view.goal),
+            "repo": repo["name"], "repo_path": repo["path"], "commit": view.facts["code"]["commit"], "build": _build(view),
+            "result": REVIEWER_RAN if result else REVIEWER_READ, "attachments": "\n".join(filter(None, along)), "source_tools": [],
+            "report_as": REVIEWER_AS}
+
+
+def reviewer_mark(report) -> str:
+    """A mark of the report that was read. A card whose report has another one says that it was changed since."""
+    return hashlib.sha256(f"{report['title']}\n{report['text']}".encode()).hexdigest()[:16]
+
+
+def reviewer_limit(view) -> str:
+    """Why no reviewer starts: the investigation is at its spend limit. Empty below it, and without a limit. The owner is not
+    asked to raise the limit for a review: the card comes without one, and says so."""
+    step = _pack(view).config["spend_limit"]
+    limit, spent = max(step, view.facts.get("limit") or 0), sum(view.spent.values())
+    return f"The investigation has used ${spent:.2f} and its spend limit is ${limit:.2f}, so no reviewer started." if step and spent >= limit else ""
+
+
+def reviewer_first(view) -> list:
+    """Before the card is shown for the first time: the review. The one way into the step `review`, and once: not when there
+    is the fact `reviewed`, and not where a card was shown already. So an investigation from before the home switched the
+    reviewer on keeps its card, and the owner's words or a second run of the investigator bring no second review."""
+    if view.step != "card" or not _pack(view).config.get("reviewer") or "reviewed" in view.facts:
+        return []
+    if any((q.get("key") or "").startswith(f"{view.id}:card:ask:") for q in view.questions):
+        return []
+    why = reviewer_limit(view)
+    return reviewer_card(view, {"why": why}, "the spend limit is reached, so there is no review") if why else \
+        _go(view, "review", "a reviewer reads the bug report first")
+
+
+def reviewer_card(view, found, why) -> list:
+    """To the card, with what the reviewer found or why there was no review: as the fact `reviewed`, and in the card's text.
+    No other fact changes: not the diagnosis with its verdict, not the report, not the result of the investigator."""
+    seen = replace(view, goal={**view.goal, "facts": {**view.facts, "reviewed": found}})
+    return _go(view, "card", why, reviewed=found, card=_card(seen, view.facts["diagnosis"], view.facts["report"]))
+
+
+def reviewer_after(view, job, now):
+    """The reviewer is over: what it found goes onto the card. One that failed, was lost or did not say what it found is not
+    tried again and does not hold the card back: the card says that the report was not reviewed, and why."""
+    rows = _data(job).get("findings")
+    if not _reported(job):
+        return reviewer_card(view, {"why": f"The reviewer did not finish: {_why(view, job)[:300]}"}, "the reviewer did not finish")
+    if not isinstance(rows, list) or not all(isinstance(x, str) and x.strip() for x in rows):
+        return reviewer_card(view, {"why": "The reviewer did not say what it found."}, "the reviewer did not say what it found")
+    lines = [" ".join(x.split()) for x in rows[:REVIEWER_MOST]]
+    found = {"findings": [x if len(x) <= REVIEWER_LONG else x[:REVIEWER_LONG].rstrip() + " ..." for x in lines], "of": reviewer_mark(view.facts["report"]),
+             **({"more": len(rows) - REVIEWER_MOST} if len(rows) > REVIEWER_MOST else {})}
+    return reviewer_card(view, found, f"the reviewer found {len(rows)}" if rows else "the reviewer found nothing")
+
+
+def reviewer_lines(found, report) -> list:
+    """What the reviewer found, for a card with `report` on it. Nothing when no review was asked for."""
+    if not found:
+        return []
+    if "findings" not in found:
+        return [f"Not reviewed. {found.get('why') or ''}".strip()]
+    rows, more = found["findings"], found.get("more") or 0
+    head = "A reviewer read the report against the evidence" + ("" if found.get("of") == reviewer_mark(report) else ", before the report was changed")
+    if not rows:
+        return [f"{head}, and found nothing in it that the evidence does not show."]
+    return ["\n".join([f"{head}, and found that it says more than the evidence shows ({len(rows) + more}):", *(f"- {x}" for x in rows),
+                       *([f"- And {more} more, in what its job reported."] if more else []), "The reviewer changed nothing."])]
+
+
 # --- a bug list (the workflow `bug-list`) ---------------------------------------------------------------
 #
 # A tester's list becomes investigations: `split` and `check-list` read it, the card `card` has every bug with a tick, `fanout`
@@ -1168,7 +1274,8 @@ def reports_card(view) -> list:
     for e, c in _drafted(view):
         r, d = c["facts"]["report"], c["facts"]["diagnosis"]
         text, covers = f"{e['id']}. {r['title']} ({c['id']})\nVerdict: {d['verdict']}. Confidence: {d['confidence']}.\n\n{r['text']}", _between_covers(e, d)
-        out.append({"id": f"b{e['id']}", "text": "\n\n".join([text, *_between_along(view, d, c), *([f"Not ticked: {covers}"] if covers else [])]),
+        out.append({"id": f"b{e['id']}", "text": "\n\n".join([text, *reviewer_lines(c["facts"].get("reviewed"), r), *_between_along(view, d, c),
+                                                               *([f"Not ticked: {covers}"] if covers else [])]),
                     "options": [{"id": "create", "label": f"Comment on {_issue(e)}" if _issue(e) else "Create", **({} if covers else {"recommended": True})},
                                 {"id": "skip", "label": "Leave out", **({"recommended": True} if covers else {})}]})
     return out

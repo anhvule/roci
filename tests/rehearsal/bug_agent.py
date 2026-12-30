@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The `claude` of the bug rehearsal: it plays the bug pack's analyst with the pack's own workers, through the real
 `roci doc` and `roci result`. Its first diagnosis has no verdict, so the checker sends it back. Of a bug list it makes
-one entry per line of the file, and the second one a repeat of the first.
+one entry per line of the file, and the second one a repeat of the first. As the reviewer it reports one finding.
 
 The arguments, the prompt and the folder of each job are written to `$HOME/jobs/<job>.json`. Standard library only.
 """
@@ -44,6 +44,14 @@ def split(inp):
     roci("doc", "put", "list.md", text="# The list of the rehearsal\n\n" + "\n".join(entries))
 
 
+def review(inp):
+    """The reviewer: it reads the report it is to judge, and reports one finding that names it."""
+    title = roci("doc", "get", "report.md").splitlines()[0][2:]
+    roci("doc", "get", "diagnosis.md")
+    found = {"findings": [f'The report "{title}" says that the total is wrong after every refund. The evidence has one refund. [evidence/description.md]']}
+    roci("result", "--ok", "--summary", "One finding.", "--data", json.dumps(found))
+
+
 def main(argv):
     if argv[:2] == ["auth", "status"]:
         print(json.dumps({"loggedIn": True}))
@@ -57,6 +65,9 @@ def main(argv):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, job + ".json"), "w", encoding="utf-8") as f:
         json.dump({"args": argv[:-1], "prompt": argv[-1], "cwd": os.getcwd()}, f)
+    if inp["task"] == "review":
+        review(inp)
+        return 0
     {"diagnose": diagnose, "reword": reword, "split": split}[inp["task"]](inp)
     roci("result", "--ok", "--summary", "A rehearsal.")
     return 0

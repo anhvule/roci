@@ -3,6 +3,8 @@
 # Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py). A step that fails is
 # tried once more, then the owner is asked (`stuck`). Before each step `look_after` (`always`) refuses a start without a
 # source, and looks at the Stop button, the spend limit and what waits for the owner too long.
+# With `reviewer = true` in `[pack.bug]` a reviewer reads the drafted bug report against the evidence, once, before the
+# card (`review`). What it finds is on the card; it changes nothing, and one that fails does not hold the card back.
 name = "bug-investigation"
 title = "Investigate a bug"
 description = "Reads the evidence of a bug and the code of the build it was met on, writes a diagnosis with one verdict, and drafts the bug report for you to approve."
@@ -75,6 +77,7 @@ text = "{facts.card}"
 options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "comment", label = "Comment on the issue" }, { id = "fix", label = "Fix it" }, { id = "again", label = "Ask the investigator again" }, { id = "drop", label = "Drop" }]
 offer = "card_options"        # "keep" when no tracker's pack is loaded; "comment" in place of "create" when the form named an issue; "fix" with a fixer and the verdict fix; "again" with an investigator, after cannot-reproduce
 allow_text = true
+moves = { review = "with `reviewer = true`, once, before the card is shown" }
 on.create = "publish"
 on.keep = "publish"
 on.comment = "publish"
@@ -103,6 +106,19 @@ on.ok = "card"
 on.partial = "card"
 on.failed = "stuck"
 on.lost = "stuck"
+
+# Only with `reviewer = true` in `[pack.bug]`: `look_after` leads here from `card`, before the card is shown (hooks.py, `reviewer_first`).
+[step.review]
+type = "job"
+note = "A reviewer reads the drafted bug report against the diagnosis, the evidence and what the investigator found. It changes nothing: what it finds is on the card."
+worker = "@route"
+more_inputs = "reviewer_inputs"
+then = "reviewer_after"
+moves = { card = "it is done, or it failed: the card says which" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "card"
+on.lost = "card"
 
 [step.hand-on]
 type = "wait"

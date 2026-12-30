@@ -952,6 +952,27 @@ facts are listed at its top). Without `[pack.bug.investigator]` and `[pack.bug.f
 - A stand-in kind for tests is the pack `tests/fixtures/pack_investigator`: a script worker that reports what its goal's input
   `says` holds. Scenario tests load it with `"packs": ["../tests/fixtures/pack_investigator"]`.
 
+The reviewer of a bug report (the part of `hooks.py` with that name; every name in it starts with `reviewer_`, and its fact
+`reviewed` is described at its top). Without `reviewer = true` in `[pack.bug]` none of it runs.
+
+- `look_after` has the one way in, as for the investigator: `reviewer_first` moves an investigation from `card` to the job
+  step `review` when the key is set, there is no fact `reviewed` and no card of this goal was ever asked (a question whose
+  key starts `<goal>:card:ask:`). It comes after `inv_first`, so the review follows the investigator's result, and before
+  `_to_its_list`, so an investigation of a bug list is reviewed before it ends. The card's visit number goes up by one for
+  each of the two that ran: with both, the first card is `<goal>:card:ask:3`.
+- The step's worker is `@route`: `route` returns the role `reviewer` at the step `review` (`reviewer_route`), else the
+  analyst. `reviewer_inputs` gives it the names the analyst's adapter reads (`docs`, `repo_path`, `commit`, `attachments`,
+  `source_tools = []`), so `ReviewerJob` in `adapters/jobs.py` is `AnalystJob` with one difference: `Bash(roci doc:*)` becomes
+  `roci doc list` and `roci doc get`, so it can store no document.
+- `reviewer_after` (`then`) reads `findings` from the data of the job, a list of texts, and always goes to `card`
+  (`reviewer_card`): a job that did not report, or data that is not such a list, becomes `reviewed = {why}`. Nothing is
+  tried again, and `_failed` is not used. `reviewer_card` sets only the facts `reviewed` and `card`.
+- `reviewer_lines(found, report)` makes the card's part, called from `_card` and, for a bug list, from `reports_card` with
+  the child's fact. `reviewed.of` is a short hash of the report that was read (`reviewer_mark`); a card whose report has
+  another one says "before the report was changed". At most `REVIEWER_MOST` findings are kept, and `more` counts the rest.
+- The spend limit: `reviewer_limit` uses the arithmetic of `_over_limit` and leads to the card with a reason, not to the
+  ask `spend`. `review` is not in `AGENT`.
+
 A release review (`workflows/release-review.toml`, the hooks `review_*` in `hooks.py`): `locate` → `fetch` → `judge` →
 `write` → `comment` (only for a bug that got worse) → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
 

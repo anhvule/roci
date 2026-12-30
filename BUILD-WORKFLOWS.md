@@ -771,11 +771,13 @@ Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 | `report_template` | the pack's own | A text file the bug report follows (below). A path is relative to the instance's config file. |
 | `spend_limit` | `10` | In US dollars, by the usage ledger, for one bug. When it is reached you are asked before an agent starts. `0`: no limit. |
 | `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
-| `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
+| `models.analyst`, `models.reviewer` | not set | The model of the analyst, and of the reviewer. Not set: the agent's own default. |
 | `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. For a list of bugs its input `task` is `split`, and `shape` holds what `list.md` must look like. |
 | `investigator` | `{}` | `kind` and `inputs` of the goal that reproduces a bug on a real build ("Your own investigator", below). Empty: nothing is reproduced. |
 | `fixer` | `{}` | `kind` and `inputs` of the goal that "Fix it" on the card starts. Empty: no such button. |
 | `investigators` | `1` | So many goals of the investigator work at once. |
+| `reviewer` | `false` | `true`: a reviewer reads each drafted bug report against its evidence, once, before you get the card ("A reviewer reads the report first", below). |
+| `workers.reviewer` | the pack's own | A worker of your own for that. It gets the inputs `packs/bug/workers/bug-reviewer.toml` shows in use, and reports `{"findings": [...]}` as the data of its job. |
 | `min_users` | `5` | A release review (below) drops a crash that fewer users met. |
 | `min_share` | `0.0005` | And one that a smaller share of the release's users met, unless it is new in that release. |
 | `crash_free_target` | `0.995` | While a larger share of the release's users met no crash, only bugs of the band P1 are ticked. |
@@ -844,6 +846,21 @@ then says so, and offers a comment on that report beside creating another one. I
 started, such as a release review, nothing is created and you are not asked: the goal ends with a message that names the
 report.
 
+**A reviewer reads the report first.** With `reviewer = true` under `[pack.bug]` a second agent reads the drafted bug report
+against the diagnosis, the documents under `evidence/` and, when there is one, what your investigator found, before you get
+the card. It looks for what the report says and the evidence does not show: a number that is in no document, a cause called
+certain that the diagnosis only infers, "reproduced" when nothing ran. The card then lists what it found, above the report,
+or says that it found nothing. It reads once: after the investigator when you have one, and not again when your words
+change the report or the investigator is asked again; the card then says that the report was changed since.
+
+It changes nothing. The verdict, the report and the result of the investigator stay as they were, and what it found goes to
+you, not to the tracker: reply with words when the report should say less. It may print the documents of the bug and read
+the copy of the code and the files that go along; it can store no document and opens no source. A reviewer that fails, is
+lost or does not say what it found is not tried again and does not hold the card back: the card says "Not reviewed", with
+the reason. At the spend limit no reviewer starts and you are not asked to raise the limit for it: the card says so. Its
+worker `bug-reviewer` ships with `live = false` like the others, so with `reviewer = true` and that worker not live an
+investigation waits at the step `review`. Without the key nothing of this happens.
+
 A template of your own may use `{title}`, `{build}`, `{reproduction}`, `{confidence}`, `{what}`, `{affected}`, `{steps}`,
 `{observation}`, `{cause}`, `{tried}` and `{source}`, and for what an investigator found `{control}`, `{suspect}` and `{notes}`.
 Its first line, `# ...`, is the title. A line whose names are all empty is left out, and so is a `##` heading with nothing
@@ -851,7 +868,8 @@ under it.
 
 **What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
 writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder; what goes
-to the tracker is the report, and the evidence you saw named on the card.
+to the tracker is the report, and the evidence you saw named on the card. The reviewer reads the same copy and those
+documents, and writes nothing.
 
 **Your own investigator.** The pack builds no app and runs none. Reproducing a bug is the work of a goal kind of your own
 packs, which knows your build, your test runner and your devices. You name it, and what it is given:
@@ -964,7 +982,8 @@ needs the reading tools of your chat and of your tracker.
    with the evidence that passed the check attached. The comment has the text of the comment of one investigation, and its evidence
    too. The card names the files under each report, and those that stay behind. A list gives no band, so no priority is set. A report
    whose bug an open bug report covers is on the card without a tick, with that report named: nothing is created for it unless you
-   tick it.
+   tick it. With `reviewer = true` each report was read by the reviewer in its own investigation, and the card has what it found
+   under that report; a finding takes no tick away.
 5. The last message is the summary, kept as `summary.md`: each bug, its verdict and its issue, or why it was not investigated. When the
    tracker did not take a file, the issue or the comment is there and the summary names the file.
 

@@ -81,8 +81,8 @@ class LoadTest(unittest.TestCase):
 
     def test_the_workers_are_not_live_and_name_no_model(self):
         ws = [w for n, w in load().workers.items() if n.startswith("bug-")]
-        self.assertEqual(sorted((w.name, w.live) for w in ws), [("bug-analyst", False), ("bug-files", False)])
-        self.assertEqual([pinned_model("claude", w.args) for w in ws], [None, None])
+        self.assertEqual(sorted((w.name, w.live) for w in ws), [("bug-analyst", False), ("bug-files", False), ("bug-reviewer", False)])
+        self.assertEqual([pinned_model("claude", w.args) for w in ws], [None, None, None])
 
     def test_the_tracker_is_named_only_in_the_hooks(self):
         for d, _, names in os.walk(PACK):

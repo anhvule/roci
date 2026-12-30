@@ -30,6 +30,7 @@ schedule = false              # true: a release that is new in the export gets a
 investigator = {}             # { kind = "<a goal kind of yours>", inputs = { ... } }: it reproduces a bug on a real build, as a child goal. {}: nothing is reproduced
 fixer = {}                    # the same for "Fix it" on the card: the goal kind that gets the diagnosis. {}: no such button
 investigators = 1             # so many goals of the investigator work at once
+reviewer = false              # true: a reviewer reads each drafted bug report against its evidence, once, before you get the card
 
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
@@ -40,6 +41,7 @@ files = ["report_template"]
 
 [settings.roles]
 analyst = "bug-analyst"
+reviewer = "bug-reviewer"
 
 # Daily reviews of a new release (`schedule = true`): the trigger asks the export of each repo which releases have crashes, on
 # the core's machine, and says `bug.release.day` on each of the first 7 days of one it had not seen. The row starts a review for it.

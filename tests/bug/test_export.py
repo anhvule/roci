@@ -214,7 +214,7 @@ class JobTest(unittest.TestCase):
         self.assertTrue(self.files.DONE["numbers"] and self.files.DONE["count"])
 
     def test_no_worker_is_new(self):
-        self.assertEqual(sorted(n for n in load(BQ).workers if n.startswith("bug-")), ["bug-analyst", "bug-files"])
+        self.assertEqual(sorted(n for n in load(BQ).workers if n.startswith("bug-")), ["bug-analyst", "bug-files", "bug-reviewer"])
 
 
 class RankTest(unittest.TestCase):
