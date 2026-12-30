@@ -63,6 +63,23 @@ class DecideTest(unittest.TestCase):
         r = decide({"text": "x"}, Facts(ref="G-1", goal=final))
         self.assertEqual((r.kind, r.replied_to["goal"]), ("frontdoor", "G-1"))
 
+    def test_a_workflow_that_takes_words_gets_every_reply_about_its_goal(self):
+        """`[said]` of the workflow: no job, no session and no agent takes them, whatever state the goal is in."""
+        job = {"id": "J-1", "state": "running", "goal": "G-1"}
+        fixed = {"id": "Q-1", "state": "open", "asked_of": "you", "allow_text": False}
+        for state in ("open", "parked", "done", "dropped"):
+            goal = {"id": "G-1", "state": state}
+            for ref, q in (("G-1", None), ("J-1", None), ("E-1", None), ("Q-1", fixed)):
+                with self.subTest(state=state, ref=ref):
+                    r = decide({"text": "x"}, Facts(ref=ref, question=q, job=job, goal=goal, goal_hears=True))
+                    self.assertEqual((r.kind, r.goal, r.text), ("goal_message", "G-1", "x"))
+        goal = {"id": "G-1", "state": "open"}
+        self.assertEqual(decide({"text": "x"}, Facts(ref="Q-1", question={**fixed, "allow_text": True}, goal=goal,
+                                                     goal_hears=True)).kind, "answer")
+        self.assertEqual(decide({"text": "x"}, Facts(ref="Q-1", question={**fixed, "state": "answered"}, goal=goal,
+                                                     goal_hears=True)).kind, "refuse")
+        self.assertEqual(decide({"text": "/now"}, Facts(ref="G-1", goal=goal, goal_hears=True)).kind, "command")
+
     def test_ready_job_of_a_non_live_worker_is_no_target(self):
         goal = {"id": "G-1", "state": "open"}
         job = {"id": "J-1", "state": "ready", "worker": "idle", "goal": "G-1"}

@@ -1,0 +1,631 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "goal.said",
+   "goal": "G-1",
+   "actor": "you",
+   "body": {
+    "text": "Names for baskets."
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-9",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-9",
+   "body": {
+    "session": "S-9"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "def456",
+       "changed": [
+        "src/basket.py",
+        "src/limits.py"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-10",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-10",
+   "body": {
+    "session": "S-10"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-10",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "def456",
+       "not_read": [],
+       "differences": [
+        {
+         "what": "A basket can be named already",
+         "where": "src/basket.py:40"
+        },
+        {
+         "what": "The limit is 20, the spec says 50",
+         "where": "src/limits.py:3"
+        },
+        {
+         "what": "There is no mailer any more",
+         "where": "src/mail.py"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-11",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-11",
+   "body": {
+    "session": "S-11"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-11",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "sorted": [
+        {
+         "id": "D1",
+         "kind": "already built",
+         "settled": "The spec names it as there."
+        },
+        {
+         "id": "D2",
+         "kind": "built differently",
+         "documents": "50 items",
+         "code": "20 items"
+        },
+        {
+         "id": "D3",
+         "kind": "no longer possible",
+         "settled": "The mail was removed from the plan."
+        }
+       ],
+       "tickets": [
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "D2": {
+      "option": "code"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-12",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-12",
+   "body": {
+    "session": "S-12"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-12",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        },
+        {
+         "id": "04",
+         "title": "Raise the limit",
+         "minutes": 5,
+         "blocked_by": [],
+         "covers": [
+          "D2"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-13",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-13",
+   "body": {
+    "session": "S-13"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-13",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "step": "rescan"
+  },
+  {
+   "type": "StartJob",
+   "step": "replan",
+   "inputs": {
+    "differences": "D1 (not sorted yet): A basket can be named already [src/basket.py:40]\nD2 (not sorted yet): The limit is 20, the spec says 50 [src/limits.py:3]\nD3 (not sorted yet): There is no mailer any more [src/mail.py]"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:change-round:ask:1",
+   "question": {
+    "questions": [
+     {
+      "id": "D2",
+      "text": "The documents say: 50 items. The code does: 20 items (src/limits.py:3). Which is right?",
+      "options": [
+       {
+        "id": "code",
+        "label": "The code is right",
+        "recommended": true
+       },
+       {
+        "id": "documents",
+        "label": "The documents are right"
+       }
+      ],
+      "allow_text": true
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "replan"
+  },
+  {
+   "type": "StartJob",
+   "step": "replan",
+   "inputs": {
+    "problem": "Ticket 04 does work for D2, and that needs none: built differently."
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-change:ask:1",
+   "question": {
+    "text": "Change request for Shared baskets:\n- Names for baskets.\ndone\nNo ticket changes.\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\n- 02 Show who added what\nDocuments and code:\n- A basket can be named already: already built. The spec names it as there.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "approve-change"
+ }
+}

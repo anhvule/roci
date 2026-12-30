@@ -20,6 +20,7 @@ Keys are `<goal>:<step>:<what>:<visit>` where `visit` counts entries into the st
 | `retry:<job>:<attempt>` | `RetryJob` at the manager step for a lost job still within its step's `retries` |
 | `state` | `SetGoalState` on an `end.*` step |
 | `do:<event seq>:<i>` | a command from a wait step's `do` hook that came without a key |
+| `said:<event seq>:<i>` | a command from the workflow's `said.do` hook that came without a key |
 
 A job's agent (CONTRACTS § 8): with the registry in the view, `StartJob` carries the worker's
 canonical name and `agent` = `registry.pick_agent(worker, goal inputs)` (`@same` keeps the agent
@@ -50,7 +51,7 @@ import logging
 
 from ..model import (END_TARGETS, GOAL_FINAL, JOB_ACTIVE, Advance, AgentTurn, Ask, CancelJob,
                      Command, CreateGoal, GoalView, RequestEffect, RetryJob, SetGoalState,
-                     SetJobWorker, SetTimer, StartJob, Workflow, command_from_dict, validate_question)
+                     SetFact, SetJobWorker, SetTimer, StartJob, Workflow, command_from_dict, validate_question)
 from .. import ids
 from .templates import TemplateError, render
 
@@ -144,6 +145,8 @@ class _Eval:
                 if j["state"] in JOB_ACTIVE:
                     self.out.append(CancelJob(key=f"{self.gid}:cancel:{j['id']}", job=j["id"],
                                               reason=f"goal {v.state}"))
+            if self.wf.said:
+                self._said()
             return self.out
         if v.state == "parked":
             return self.out
@@ -151,6 +154,9 @@ class _Eval:
         if v.step is None:
             self.out.append(Advance(key=f"{self.gid}:start", goal=self.gid, to=self.wf.start,
                                     reason="start"))
+            return self.out
+        if self.wf.said and v.step not in ("end.done", "end.dropped") and self._said():
+            self._check_asks(self.wf.said["do"])
             return self.out
         if v.step in _END_STATE:
             want = _END_STATE[v.step]
@@ -164,13 +170,17 @@ class _Eval:
             if want != "parked" or v.state == "open":
                 self.out.append(SetGoalState(key=self.k("state"), goal=self.gid, state=want,
                                              reason=v.entered_reason or v.step))
+                if want != "parked" and self.wf.said:   # words that were taken just before are for the goal that is over
+                    now_open, v.goal = v.goal, {**v.goal, "state": want}
+                    self._said()
+                    v.goal = now_open
             return self.out
         step = self.wf.step(v.step)
         if step is None:
             raise EngineError(f"{self.wf.name}: goal {self.gid} is at unknown step {v.step!r}")
         self.enter_effects(step)
         getattr(self, "_" + step.type)(step)
-        self._check_asks(step)
+        self._check_asks(step.do or (step.questions if isinstance(step.questions, str) else None), step)
         return self.out
 
     def _goal_machine(self) -> str | None:
@@ -311,25 +321,48 @@ class _Eval:
             return
         if step.then:
             self._run_job_hook(step.then, job)
-            if any(isinstance(c, Advance) and c.key == self.k("goto") for c in self.out):
+            if self._went():
                 return
         self.goto(step.on[outcome], f"job {job['id']} {outcome}")
 
     def _run_job_hook(self, name: str, job) -> None:
-        got = self.hook(name)(self.v, job, self.now) or []
-        for i, c in enumerate(got):
+        self._add(name, self.hook(name)(self.v, job, self.now), f"do:{job['id']}")
+
+    def _add(self, name: str, got, what: str) -> None:
+        """Add the commands a hook returned; one without a key gets `what:<i>`."""
+        for i, c in enumerate(got or []):
             c = command_from_dict(c) if isinstance(c, dict) else c
             if not isinstance(c, Command):
                 raise EngineError(f"hook {name} returned {type(c).__name__}, not a command")
             if not c.key:
-                c.key = self.k(f"do:{job['id']}:{i}")
+                c.key = self.k(f"{what}:{i}")
             if not getattr(self.wf, "manager", True):
                 if isinstance(c, AgentTurn) and c.agent == "manager":
-                    continue
+                    continue        # `manager = false`: no manager turn, from a hook either
                 if isinstance(c, Advance) and c.to == "manager":
                     c.to = "end.dropped"
                     c.reason = f"{c.reason or 'hook'}; this workflow has no manager"
             self.out.append(c)
+
+    def _went(self) -> bool:
+        return any(isinstance(c, Advance) and c.key == self.k("goto") for c in self.out)
+
+    def _said(self) -> bool:
+        """Hand each of the owner's new messages to the workflow's `said.do` hook, before the step looks at
+        anything. True when that moved the goal on. A fact the hook sets is in the view from then on, so the
+        hooks of the step see it also when what they wait for comes in the same batch."""
+        for ev in sorted(self.v.events, key=lambda e: e.seq or 0):
+            if ev.type != "goal.said" or ev.goal != self.gid or ev.body.get("_rejected"):
+                continue
+            first = len(self.out)
+            self._add(self.wf.said["do"], self.hook(self.wf.said["do"])(self.v, ev, self.now), f"said:{ev.seq}")
+            for c in self.out[first:]:
+                if isinstance(c, SetFact) and c.goal == self.gid:
+                    facts = {k: v for k, v in self.v.facts.items() if k != c.name}
+                    self.v.goal = {**self.v.goal, "facts": facts if c.value is None else {**facts, c.name: c.value}}
+            if self._went():
+                return True
+        return False
 
     @staticmethod
     def _outcome(job):
@@ -383,24 +416,11 @@ class _Eval:
                 continue
             is_peer = ev in peer
             if step.do:
-                got = self.hook(step.do)(v, ev, self.now) or []
-                for i, c in enumerate(got):
-                    c = command_from_dict(c) if isinstance(c, dict) else c
-                    if not isinstance(c, Command):
-                        raise EngineError(f"hook {step.do} returned {type(c).__name__}, not a command")
-                    if not c.key:
-                        c.key = self.k(f"do:{ev.seq}:{i}")
-                    if not getattr(self.wf, "manager", True):
-                        if isinstance(c, AgentTurn) and c.agent == "manager":
-                            continue        # `manager = false`: no manager turn, from a hook either
-                        if isinstance(c, Advance) and c.to == "manager":
-                            c.to = "end.dropped"
-                            c.reason = f"{c.reason or 'hook'}; this workflow has no manager"
-                    self.out.append(c)
+                self._add(step.do, self.hook(step.do)(v, ev, self.now), f"do:{ev.seq}")
             if ev.type in step.on and not is_peer:
                 self.goto(step.on[ev.type], f"{ev.type} seen")
                 return
-            if any(isinstance(c, Advance) and c.key == self.k("goto") for c in self.out):
+            if self._went():
                 return          # the hook moved the goal on
         if fired_seq is not None:
             self.goto(step.after[1], f"waited {step.after[2].split('->')[0].strip()}")
@@ -408,8 +428,15 @@ class _Eval:
     def _ask(self, step) -> None:
         q = self.v.question_by_key(self.k("ask"))
         if q is None:
+            options = [dict(o) for o in step.options]
+            if step.offer:
+                ids_ = list(self.hook(step.offer)(self.v) or [])
+                unknown = [x for x in ids_ if x not in [o["id"] for o in options]]
+                if unknown or not ids_:
+                    raise EngineError(f"hook {step.offer} offers {', '.join(map(str, unknown)) or 'nothing'}")
+                options = [o for o in options if o["id"] in ids_]
             question = {"text": self.render(step.text, "text"), "tags": list(step.tags),
-                        "options": [dict(o) for o in step.options], "blocking": True,
+                        "options": options, "blocking": True,
                         "allow_text": step.allow_text}
             if step.questions:
                 question["questions"] = (self.render(step.questions, "questions") if isinstance(step.questions, list)
@@ -429,14 +456,13 @@ class _Eval:
         else:
             self.goto("manager", f"answer {opt!r} has no transition")
 
-    def _check_asks(self, step) -> None:
+    def _check_asks(self, hook, step=None) -> None:
         """An ask with several questions is checked before it is stored: the store refuses a bad list, and the
         goal would then wait for an answer nobody can give."""
         for c in self.out:
             if isinstance(c, Ask) and "questions" in c.question:
                 errs = validate_question({**c.question, "questions": c.question["questions"] or []})
                 if errs:
-                    hook = step.do or (step.questions if isinstance(step.questions, str) else None)
                     raise EngineError(f"{f'hook {hook}' if hook else f'step {step.id}'}: {'; '.join(errs)}")
 
     def _declined_approval(self, reason: str):

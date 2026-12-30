@@ -8,7 +8,7 @@ The dev works in a git worktree of its own, on a branch of its own, made from th
 then. The reviewer gets the change as one file. The owner's checkout is never touched.
 
 Writes: `<state>/packs/feature/repo/<namespace>/` (the copy), `<state>/packs/feature/work/<namespace>/<branch>/`
-(the worktree), `<state>/results/<job>/change.diff`, and in the repo's git folder only what `git fetch`,
+(the worktree), `<state>/results/<job>/change.diff` or `since.diff`, and in the repo's git folder only what `git fetch`,
 `git worktree` and a new branch `feature/...` write there.
 """
 
@@ -51,10 +51,10 @@ def find_commit(repo: str, branch: str) -> tuple[str, str]:
         raise RuntimeError(f"{repo} is not a git repo")
     note = ""
     if "origin" in (_git(repo, "remote") or "").split() and \
-            _git(repo, "fetch", "--quiet", "--no-tags", "origin", branch, timeout=FETCH_TIMEOUT_S) is None:
+            _git(repo, "fetch", "--quiet", "--no-tags", "--end-of-options", "origin", branch, timeout=FETCH_TIMEOUT_S) is None:
         note = f"The branch could not be fetched: this is {branch} as it was at the last fetch. Say so under not_read."
     for ref in (f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"):
-        commit = _git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        commit = _git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
         if commit:
             return commit, note
     raise RuntimeError(f"{repo} has no branch {branch!r}")
@@ -117,7 +117,20 @@ class FeatureJob(NativeAdapter):
         repo = os.path.expanduser(inp["repo_path"])
         commit, note = find_commit(repo, inp["branch"])
         copy_tree(repo, commit, dest)
+        if inp.get("since"):
+            path = self._change(repo, inp["since"], commit, ctx, job)
+            note = f"{note} The change since {inp['since']}: {path or 'it could not be made, so look at the files themselves'}.".strip()
+            self.repos[job["id"]]["diff_file"] = path or "it could not be made"
         self.repos[job["id"]].update(commit=commit, repo_note=note)
+
+    @staticmethod
+    def _change(repo: str, old: str, new: str, ctx, job) -> str:
+        """The change of the repo since the last report, as a file; empty when git cannot make it."""
+        path = os.path.join(os.path.abspath(ctx.state_dir), "results", job["id"], "since.diff")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        done = _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", "--end-of-options", old, new, "--",
+                    timeout=ARCHIVE_TIMEOUT_S)
+        return path if done is not None else ""
 
     @staticmethod
     def _drop_old(root: str, ctx) -> None:
@@ -145,6 +158,7 @@ class FeatureJob(NativeAdapter):
         if inp["role"] == "scout":
             tools += ["Grep", "Glob", "WebFetch"]
             allowed += named_files(inp.get("given") or "") + list(inp.get("source_tools") or [])
+            allowed += [f"Read(/{inp['diff_file']})"] if os.path.isabs(inp.get("diff_file") or "") else []
             hosts = [urlsplit(u).hostname for u in inp.get("links") or [] if isinstance(u, str)]
             allowed += [f"WebFetch(domain:{h})" for h in dict.fromkeys(hosts) if h]
             if inp.get("figma") and inp.get("browser_tool"):
@@ -203,9 +217,9 @@ def make_worktree(repo: str, default: str, branch: str, path: str) -> None:
     if note:
         raise RuntimeError(f"{default} of {repo} could not be fetched, and a ticket starts from it as it is now")
     _git(repo, "worktree", "remove", "--force", path)       # git may still know one whose folder went
-    there = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    there = _git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", f"refs/heads/{branch}")
     p = subprocess.run(["git", "-C", repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet",
-                        *([path, branch] if there else ["--no-track", "-b", branch, path, commit])],
+                        *(["--end-of-options", path, branch] if there else ["--no-track", "-b", branch, "--end-of-options", path, commit])],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=ARCHIVE_TIMEOUT_S)
     if p.returncode != 0:
         raise RuntimeError(f"no worktree could be made: {p.stderr.strip()[-300:]}")
@@ -239,7 +253,8 @@ class ReviewJob(FeatureJob):
         head, _ = find_commit(repo, branch)
         path = os.path.join(os.path.abspath(ctx.state_dir), "results", job["id"], "change.diff")
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        if _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", f"{base}...{head}", timeout=ARCHIVE_TIMEOUT_S) is None:
+        if _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", "--end-of-options", f"{base}...{head}", "--",
+                timeout=ARCHIVE_TIMEOUT_S) is None:
             raise RuntimeError(f"the change on {branch} could not be read")
         if not os.path.getsize(path):
             raise RuntimeError(f"there is no change on {branch}")

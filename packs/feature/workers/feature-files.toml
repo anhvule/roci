@@ -1,5 +1,5 @@
 # A script, no agent: it reads the ticket files for the workflow, writes the Jira keys into them, and marks a
-# pull request ready with `gh`.
+# pull request ready with `gh`. For a change request it asks git what changed, and puts the approved drafts in place.
 # Its adapter adds the path of the script (adapters/files.py).
 name = "feature-files"
 title = "Ticket files"

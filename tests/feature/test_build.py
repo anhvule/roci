@@ -285,19 +285,18 @@ class OwnBuilderTest(BuildCase):
         self.assertEqual(self.tap("retry"), "build")
         self.assertEqual(self.job()["inputs"]["ticket"], "02")
 
-    def test_skip_and_change_park_with_a_note_and_it_can_go_on(self):
-        for option, words in (("skip", "skip"), ("change", "change")):
+    def test_skip_and_change_start_a_change_request(self):
+        for option, step in (("skip", "since"), ("change", "request-words")):
             with self.subTest(option=option):
                 gid = self.approve()
                 self.report("failed", gid=gid)
                 self.report("failed", gid=gid)
-                self.assertEqual(self.tap(option, gid), "end.parked")
-                self.assertEqual(self.goal(gid)["state"], "parked")
-                self.assertIn(words, self.reason(gid))
-                self.assertIn("ticket 01", self.reason(gid))
-                self.sim.feed({"type": "goal.state", "goal": gid, "actor": "you", "body": {"state": "open"}})
+                self.assertEqual(self.tap(option, gid), step)
+                self.assertEqual(self.goal(gid)["state"], "waiting_you" if option == "change" else "open")
+                if option == "skip":
+                    self.assertIn("ticket 01", self.goal(gid)["facts"]["request"]["texts"][0])
                 self.sim.feed({"type": "goal.step", "goal": gid, "body": {"to": "turn", "reason": "again"}})
-                self.assertEqual(self.at(gid), "build")
+                self.assertEqual(self.at(gid), "since" if option == "skip" else "build", "a request that began is not forgotten")
                 self.sim.feed({"type": "goal.state", "goal": gid, "actor": "you", "body": {"state": "dropped"}})
         self.assertIn("turn", self.reg.workflow("feature").manager_may)
 
@@ -340,9 +339,7 @@ class TurnTest(BuildCase):
 
     def test_a_parked_feature_keeps_its_turn(self):
         a, b = self.approve(), self.approve()
-        for _ in range(2):
-            self.report("failed", gid=a)
-        self.tap("skip", a)
+        self.sim.feed({"type": "goal.step", "goal": a, "body": {"to": "end.parked", "reason": "x"}})
         self.sim.feed({"type": "tick"})
         self.assertEqual((self.goal(a)["state"], self.at(b)), ("parked", "turn"))
 

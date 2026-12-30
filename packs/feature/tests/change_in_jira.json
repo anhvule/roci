@@ -1,0 +1,785 @@
+{
+ "workflow": "feature",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": [],
+       "jira": {
+        "type": "Any",
+        "level": 0
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        },
+        {
+         "id": "03",
+         "title": "Leave a basket",
+         "minutes": 15,
+         "blocked_by": []
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "jira",
+    "answer": "jira"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "texts": {
+        "01": "# 01\n\nBlocked by: none\n",
+        "02": "# 02\n\nBlocked by: 01\n",
+        "03": "# 03\n\nBlocked by: none\n"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-1",
+    "result": {
+     "created": [
+      {
+       "ref": "01",
+       "ticket": "ABC-8",
+       "url": "u"
+      },
+      {
+       "ref": "02",
+       "ticket": "ABC-9",
+       "url": "u"
+      },
+      {
+       "ref": "03",
+       "ticket": "ABC-10",
+       "url": "u"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-9",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-9",
+   "body": {
+    "session": "S-9"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-10",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-10",
+   "body": {
+    "session": "S-10"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-10",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "goal.said",
+   "goal": "G-1",
+   "actor": "you",
+   "body": {
+    "text": "Mail it, and nobody leaves."
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-11",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-11",
+   "body": {
+    "session": "S-11"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-11",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "changed": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-12",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-12",
+   "body": {
+    "session": "S-12"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-12",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "02",
+         "title": "Show who and when",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        },
+        {
+         "id": "04",
+         "title": "Mail the link",
+         "minutes": 15,
+         "blocked_by": []
+        }
+       ],
+       "changed": [
+        {
+         "id": "02",
+         "what": "It shows when"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "jira",
+    "answer": "jira"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-13",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-13",
+   "body": {
+    "session": "S-13"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-13",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "texts": {
+        "02": "# 02: Show who and when\n\nBlocked by: 01\n",
+        "04": "# 04: Mail the link\n"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-3",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-3",
+    "result": {
+     "created": [
+      {
+       "ref": "04",
+       "ticket": "ABC-12",
+       "url": "u"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-4",
+    "result": {
+     "updated": "u"
+    }
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-5",
+    "result": {
+     "updated": "u"
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-14",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-14",
+   "body": {
+    "session": "S-14"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-14",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:approve-change:ask:1",
+   "question": {
+    "text": "Change request for Shared baskets:\n- Mail it, and nobody leaves.\ndone\nAdded:\n- 04 Mail the link\nChanged:\n- 02 Show who and when (after 01): It shows when\nDropped:\n- 03 Leave a basket\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\nWhen you tap \u201cApprove and update Jira\u201d: 1 new issue is created. ABC-9 gets a new title and a new text, in place of what is there. A comment is posted on ABC-10: \u201cThis ticket is not needed any more: the plan of the feature changed.\u201d\nDocuments and code: no differences found.\nNot read: nothing was left out.",
+    "options": [
+     {
+      "id": "approve",
+      "label": "Approve"
+     },
+     {
+      "id": "jira",
+      "label": "Approve and update Jira"
+     },
+     {
+      "id": "redo",
+      "label": "Redo the open ticket"
+     },
+     {
+      "id": "change",
+      "label": "Change"
+     },
+     {
+      "id": "drop",
+      "label": "Drop the request"
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "texts",
+   "inputs": {
+    "drafts": "change-1",
+    "tickets": [
+     {
+      "id": "02",
+      "title": "Show who and when",
+      "jira": "ABC-9"
+     },
+     {
+      "id": "04",
+      "title": "Mail the link"
+     }
+    ]
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.create",
+   "payload": {
+    "tickets": [
+     {
+      "ref": "04",
+      "project": "ABC",
+      "parent": "ABC-7",
+      "title": "04: Mail the link",
+      "description": "# 04: Mail the link\n",
+      "format": "markdown",
+      "type": "Sub-task"
+     }
+    ]
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.update",
+   "policy": "auto",
+   "payload": {
+    "ticket": "ABC-9",
+    "title": "02: Show who and when",
+    "description": "# 02: Show who and when\n\nBlocked by: 01\n",
+    "format": "markdown"
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.update",
+   "policy": "auto",
+   "payload": {
+    "ticket": "ABC-10",
+    "comment": "This ticket is not needed any more: the plan of the feature changed."
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:jira:goto:2",
+   "to": "adopt"
+  },
+  {
+   "type": "StartJob",
+   "step": "adopt",
+   "inputs": {
+    "write": [
+     "02",
+     "04"
+    ],
+    "drop": [
+     "03"
+    ]
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:turn:goto:2",
+   "to": "merge"
+  }
+ ],
+ "expect_goal": {
+  "state": "open",
+  "step": "merge",
+  "facts": {
+   "tickets": [
+    {
+     "id": "01",
+     "title": "Share a basket by link",
+     "minutes": 25,
+     "blocked_by": [],
+     "jira": "ABC-8",
+     "state": "open",
+     "pr": "https://git.example/o/shop/pull/1"
+    },
+    {
+     "id": "02",
+     "title": "Show who and when",
+     "minutes": 20,
+     "blocked_by": [
+      "01"
+     ],
+     "jira": "ABC-9"
+    },
+    {
+     "id": "04",
+     "title": "Mail the link",
+     "minutes": 15,
+     "blocked_by": [],
+     "jira": "ABC-12"
+    }
+   ]
+  }
+ }
+}

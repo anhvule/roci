@@ -1,0 +1,294 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket.",
+   "plan": "/work/plan.md",
+   "spec": "/work/spec.md"
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": [
+        {
+         "what": "A basket can be named already",
+         "where": "src/basket.py:40"
+        },
+        {
+         "what": "The limit is 20, the spec says 50",
+         "where": "src/limits.py:3"
+        },
+        {
+         "what": "There is no mailer any more",
+         "where": "src/mail.py"
+        }
+       ],
+       "documents": {
+        "plan": {
+         "complete": true
+        },
+        "spec": {
+         "complete": true
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": [],
+       "sorted": [
+        {
+         "id": "D1",
+         "kind": "already built",
+         "settled": "The spec names it as there."
+        },
+        {
+         "id": "D2",
+         "kind": "built differently",
+         "documents": "50 items",
+         "code": "20 items"
+        },
+        {
+         "id": "D3",
+         "kind": "no longer possible",
+         "settled": "The mail was removed from the plan."
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "D2": {
+      "option": "code"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Advance",
+   "key": "G-1:scout:goto:1",
+   "to": "grill"
+  },
+  {
+   "type": "StartJob",
+   "step": "grill"
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:round:ask:1",
+   "question": {
+    "questions": [
+     {
+      "id": "D2",
+      "text": "The documents say: 50 items. The code does: 20 items (src/limits.py:3). Which is right?",
+      "options": [
+       {
+        "id": "code",
+        "label": "The code is right",
+        "recommended": true
+       },
+       {
+        "id": "documents",
+        "label": "The documents are right"
+       }
+      ],
+      "allow_text": true
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "grill"
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:grill:goto:2",
+   "to": "write"
+  },
+  {
+   "type": "StartJob",
+   "step": "write"
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-tickets:ask:1",
+   "question": {
+    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nDocuments and code:\n- A basket can be named already: already built. The spec names it as there.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "approve-tickets"
+ }
+}

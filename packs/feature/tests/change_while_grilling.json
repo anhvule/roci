@@ -1,0 +1,208 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": [
+        {
+         "id": "limit",
+         "text": "How many people share a basket?",
+         "options": [
+          {
+           "id": "two",
+           "label": "Two",
+           "recommended": true
+          },
+          {
+           "id": "any",
+           "label": "Any number"
+          }
+         ]
+        },
+        {
+         "id": "name",
+         "text": "What is it called?",
+         "allow_text": true
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "limit": {
+      "option": "two"
+     },
+     "name": {
+      "text": "Our basket"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": [
+        {
+         "id": "name",
+         "text": "What is it called?",
+         "allow_text": true
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "goal.said",
+   "goal": "G-1",
+   "actor": "you",
+   "body": {
+    "text": "Mail it too."
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:round:ask:1"
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:round:ask:2"
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "telegram.send",
+   "payload": {
+    "kind": "problem",
+    "text": "Nothing was changed. The plan of Shared baskets is not approved yet. Say it in the round of questions, or with Change when the plan waits for your approval."
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "round"
+ }
+}

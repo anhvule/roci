@@ -125,7 +125,7 @@ def pick_agent(registry=None, *, session: dict | None = None, goal: dict | None 
 
 @dataclass
 class Plan:
-    how: str                        # refuse | live | busy | recover | resume | fresh
+    how: str                        # refuse | live | busy | recover | resume | fresh | flow (the workflow took them)
     text: str
     goal: str
     reason: str = "message"

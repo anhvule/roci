@@ -187,7 +187,7 @@ def _goal_created(conn, ev):
         " facts, space, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (ev.goal, b.get("kind"), b.get("pack"), b.get("workflow"), b.get("title", ""),
          b.get("words", ""), "open", b.get("step"), b.get("parent"), _j(b.get("inputs") or {}),
-         _j(b.get("links") or {}), _j({}), b.get("space"), ev.ts, ev.ts))
+         _j(b.get("links") or {}), _j(b.get("facts") or {}), b.get("space"), ev.ts, ev.ts))
     return {b["parent"]} if b.get("parent") else set()
 
 
@@ -467,6 +467,13 @@ def _goal_link(conn, ev):
     else:
         links[name] = value
     _update(conn, "goals", ev.goal, links=_j(links), updated=ev.ts)
+
+
+def _goal_said(conn, ev):
+    """`goal.said{text, via?}`: the owner's words to a goal whose workflow takes them. Only the workflow acts on it."""
+    _need(_row(conn, "goals", ev.goal), "goal", ev.goal)
+    if not isinstance(ev.body.get("text"), str) or not ev.body["text"].strip():
+        raise Rejected("goal.said needs text")
 
 
 def _goal_inputs(conn, ev, owner_actor="owner"):
@@ -967,7 +974,7 @@ HANDLERS = {
     "session.woke": _session_woke,
     "session.input.queued": _input_queued,
     "session.input.sent": _input_sent, "session.input.withdrawn": _input_withdrawn,
-    "goal.fact": _goal_fact, "goal.link": _goal_link,
+    "goal.fact": _goal_fact, "goal.link": _goal_link, "goal.said": _goal_said,
     "goal.inputs": _goal_inputs, "goal.words": _goal_words, "job.worker": _job_worker,
     "job.machine": _job_machine, "goal.machine": _goal_machine,
     "question.asked": _question_asked, "question.routed": _question_routed,

@@ -27,6 +27,9 @@ Where the documents and the code differ:
 What the scout did not read:
 {unread}
 
+Documents the owner brought (none: there are none):
+{own_documents}
+
 What was wrong with your last report (empty: nothing): {problem}
 
 {skills_text}
@@ -40,6 +43,7 @@ Rules:
 - Rounds left: {rounds_left}. Ask in one round everything that can be asked now, the questions that decide most first. Leave out what the report already answers and what the next round can only ask after this one. With no rounds left, ask nothing.
 - Each question stands alone: the owner has not read the report. Two to four options where there are real choices, each a full answer, with the one you would take as `recommended`. Set `allow_text` when another answer is possible. No question about how the code is written, unless the owner would notice.
 - When the owner asked for a change, ask only what the change leaves open. Often that is nothing.
+- When the owner brought documents, they are the plan so far: ask only about what is missing in them, about what another source says otherwise, and about what those answers leave open.
 - Sort each difference that is not sorted yet, under `sorted`. "already built": the code does it, so the plan says so and nobody builds it. "no longer possible": the plan is brought up to date, with the reason. "built differently": it may be a decision or a mistake, so you do not settle it. Say in a few words what the documents say and what the code does, and the owner is asked which is right. The code wins over an old document: never plan work that only brings the code back to it.
 - When nothing important is open, report no questions. What small things you took as given go under `assumptions`.
 

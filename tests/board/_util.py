@@ -46,10 +46,12 @@ class CoreServer(ApiServer):
 
 
 class BoardCase(unittest.TestCase):
+    packs = (SAMPLE,)
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="roci-board-test-")
         self.store = Store.open(os.path.join(self.tmp, "roci.db"), OWNER)
-        self.reg = load_packs([SAMPLE])
+        self.reg = load_packs(list(self.packs))
         self.core = Core(self.store, self.reg, strict=True)
         self.step_lock = threading.Lock()
         self.step_errors = []

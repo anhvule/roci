@@ -6,6 +6,8 @@
 - `message(store, registry, gid, text, …)`: plan and carry out in one transaction: queue the owner's
   words on the job the plan names, or start a talk job (`resume` / `fresh`) and queue them there.
   `text=None` (open) starts a talk job only when no live session exists.
+- `hears(store, registry, gid)`: the goal's workflow takes the owner's words itself (`[said]`). `message` then
+  hands them to it instead of a session: event `goal.said`, or the answer to the question that is open.
 - `rehome(store, registry, now)`: retries owner input on closed or gone finished sessions and
   saved goal messages stranded behind a sleeping session. Each move withdraws and requeues the
   input once. A cutover skips input from before the first run. When a move fails, the owner is told.
@@ -134,6 +136,59 @@ def _job_created(p: talk.Plan, goal: dict, registry, key: str, now: str, actor: 
     return Event("job.created", body, source=source, actor=actor, goal=goal["id"], key=key, ts=now)
 
 
+def hears(store, registry, gid: str):
+    """The workflow of the goal when it takes the owner's words itself, else None."""
+    g = store.get_goal(gid)
+    wf = registry.workflow(g["workflow"]) if g and registry is not None else None
+    return wf if wf is not None and wf.said else None
+
+
+def would_take(store, registry, wf, gid: str, text: str = "") -> tuple:
+    """`(how, reply)` of the workflow's `said.take` hook now: how is take, answer or refuse. Changes nothing.
+    A hook that fails refuses: the goal's page and the owner's other messages do not depend on it."""
+    try:
+        view = store.goal_view(gid)
+        view.registry = registry
+        how, reply = getattr(registry.hooks_for(wf.name), wf.said["take"])(view, text)
+        if how not in ("take", "answer", "refuse"):
+            raise ValueError(f"it returned {how!r}, not take, answer or refuse")
+    except Exception:  # noqa: BLE001 — a pack's own code
+        _log.exception("%s: the hook %s of the workflow %s failed", gid, wf.said["take"], wf.name)
+        return "refuse", f"{gid} cannot take words now: its workflow failed on them. The core's log says why."
+    if how == "answer" and _takes_words(store, gid) is None:
+        return "refuse", f"The question of {gid} is answered already. Write again in a moment."
+    return how, reply
+
+
+def _takes_words(store, gid: str):
+    """The goal's newest open question that takes the owner's words."""
+    return next((q for q in reversed(store.list_questions(goal=gid, state="open")) if q.get("allow_text")), None)
+
+
+def _to_workflow(store, registry, wf, gid: str, text: str, *, key: str, now: str, actor: str, source: str) -> tuple:
+    """The owner's words go to the goal's workflow. A parked goal opens again for them."""
+    text = text.partition(" (via Roci): ")[2] or text
+    with store.tx():
+        first = store.event_by_key(f"{key}:said")
+        if first is not None and not first.rejected:
+            return talk.Plan("flow", f"{gid} has these words already.", gid), None, first
+        how, reply = would_take(store, registry, wf, gid, text)
+        if how == "refuse":
+            return talk.Plan("refuse", reply, gid), None, None
+        goal, refs = store.get_goal(gid), {"goal": gid}
+        body, type_ = {"text": text, "via": source}, "goal.said"
+        if how == "answer":
+            refs = {"question": _takes_words(store, gid)["id"]}
+            body, type_ = {"answer": text, "by": "you", "source": source}, "question.answered"
+        ev = store.record(Event(type_, body, source=source, actor=actor, key=f"{key}:said", ts=now, **refs))
+        if ev.rejected:
+            return talk.Plan("refuse", f"{gid}: {ev.rejected}; nothing was sent.", gid), None, None
+        if goal["state"] == "parked":
+            store.record(Event("goal.state", {"state": "open", "reason": "the owner wrote to it"}, source=source, actor=actor,
+                               goal=gid, key=f"{key}:open", ts=now))
+        return talk.Plan("flow", reply, gid), None, ev
+
+
 def message(store, registry, gid: str, text: str | None, *, sender: str, key: str, now: str,
             reason: str = "message", actor: str | None = None, source: str = "core",
             extra: dict | None = None) -> tuple:
@@ -142,6 +197,9 @@ def message(store, registry, gid: str, text: str | None, *, sender: str, key: st
     queued body. A refusal changes nothing. The same `key` twice writes nothing the second time and
     returns the talk job and queued event the first call made."""
     actor = actor or sender
+    wf = hears(store, registry, gid) if text is not None and reason == "message" else None
+    if wf is not None:
+        return _to_workflow(store, registry, wf, gid, text, key=key, now=now, actor=sender, source=source)
     with store.tx():
         first_job = store.event_by_key(f"{key}:job")
         first_q = store.event_by_key(f"{key}:queued")

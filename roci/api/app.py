@@ -808,6 +808,10 @@ class Api:
         worker = self.goal_worker(id)
         if worker:
             out["worker"] = worker
+        wf = talk_apply.hears(self.store, self.registry, id)
+        if wf:          # the workflow takes messages itself: what the box is called, or why it takes none now
+            how, why = talk_apply.would_take(self.store, self.registry, wf, id)
+            out["said"] = {"label": wf.said.get("label") or "Message", "refused": why if how == "refuse" else None}
         pg = self.store.get_goal(g["parent"]) if g.get("parent") else None
         if pg:
             out["parent_goal"] = {
@@ -1466,6 +1470,7 @@ class Api:
                         "manager_may": wf.manager_may, "announce": wf.announce, "manager": wf.manager,
                         "allow_auto_merge": bool(getattr(wf, "allow_auto_merge", False)),
                         "allow_edit_words": bool(getattr(wf, "allow_edit_words", False)),
+                        **({"said": wf.said} if wf.said else {}),
                         "title": wf.title, "description": wf.description, "starts": wf.starts,
                         "steps": [_step_dict(s) for s in wf.steps.values()]})
         return Response(200, {"workflows": out, "packs": self._packs(), "effects": self._effects()})
