@@ -17,7 +17,7 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Scenario tests cover: through to approved; a source that fails; the round cap; Change at each approval; Drop; a ticket list over the cap sent back to the writer
 - [ ] No plan, spec or ticket file is written inside any repo
