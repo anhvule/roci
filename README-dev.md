@@ -752,8 +752,8 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   done issue whose status or resolution is in `canceled` is `canceled`, not `completed`.
 - An issue the account cannot see is left out by Jira without an error, so it gives no event. An
   issue moved to another project is asked for alone and keeps the key the goal links.
-- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?}]}` (or
-  one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text}`
+- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?}]}` (or
+  one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text, attachments?}`
   -> `{comment: url}`; `jira.update {ticket, title?, description?, assignee?, comment?, format?}` -> `{updated: url}`, where
   `assignee` is an account id or `me` (the token's account). Text is sent as plain paragraphs, markdown
   unconverted; `format = "markdown"` turns headings, lists, code, bold and links into Jira's own
@@ -765,6 +765,15 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   `find_existing: true`: an issue of the same title under the same `parent` is then taken instead of
   created. The fields of `jira.update` can be written twice without harm, so they are retried on
   every passing error; its `comment` comes last and is retried like `jira.comment`.
+- `attachments` is a list of full file paths, per ticket or for the comment. The card names each file and its
+  size. A path with no file, a relative one or a symbolic link is refused before anything is sent. The files are
+  uploaded to the issue when all issues of the effect, or the comment, are there (`attach`); a comment does not
+  show them in its text. A file that fails undoes nothing and holds no other file back: the effect fails with
+  `result.result` = `{created | comment, not_attached: [{ticket, file}]}`. After a 429, a 5xx or a network error
+  the effect tries again by itself, creates nothing twice, and first looks which files the issue has (same name
+  and size). After any other refusal, put that result into the payload of a new request
+  (`{**payload, **result["result"]}`): only the missing files go up. `created` and `comment` in a payload are
+  read only when it has attachments.
 - `jira.update` has `may_skip_tap`: a workflow's hook may request it with `policy = "auto"`, its comment included. The other
   two always wait for a tap. No effect moves a status or deletes an issue.
 - `JiraMentions` (120 s, does nothing until `[pack.jira] mentions = true`): Jira documents no way to

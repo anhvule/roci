@@ -5,16 +5,21 @@
 `JiraMentions` (off until `mentions = true`) sends `jira.mention` for each comment that mentions you.
 `jira.create` and `jira.comment` send again only after an error known to come before Jira did
 anything: a repeat after a timeout could create the same issue twice. `jira.update` says what an issue
-should be, so a repeat does no harm. Nothing here moves a status or deletes an issue.
+should be, so a repeat does no harm. A file is uploaded again only after a look at what the issue has. Nothing
+here moves a status or deletes an issue.
 """
 
 import base64
 import hashlib
 import json
 import math
+import mimetypes
+import os
 import re
+import secrets
 import socket
 import urllib.error
+from collections import Counter
 from datetime import datetime
 
 from roci.runtime.effects import EffectError
@@ -24,6 +29,7 @@ PROJECT = re.compile(r"[A-Z][A-Z0-9_]+")
 FIELDS = ["summary", "status", "resolution", "assignee", "project", "issuelinks", "updated"]
 STATE_TYPES = {"new": "unstarted", "indeterminate": "started", "done": "completed"}
 PER_CALL = 100              # the bulkfetch limit
+UPLOAD_S = 120              # a recording takes longer than a call
 
 
 class JiraError(Exception):
@@ -54,8 +60,17 @@ def _why(resp) -> str:
     return "; ".join(parts)[:500] or hint or "no details"
 
 
-def call(ctx, path, body=None, method=None):
-    """One call to the REST API: a POST with a body, else a GET, unless `method` says otherwise. Returns the decoded reply; JiraError for an error status."""
+def _form(name, data) -> tuple:
+    """`(body, content type)` of a form with one file, as Jira takes an upload."""
+    mark = secrets.token_hex(16)
+    head = (f'--{mark}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            f"Content-Type: {mimetypes.guess_type(name)[0] or 'application/octet-stream'}\r\n\r\n")
+    return head.encode() + data + f"\r\n--{mark}--\r\n".encode(), f"multipart/form-data; boundary={mark}"
+
+
+def call(ctx, path, body=None, method=None, file=None):
+    """One call to the REST API: a POST with a body or a `file` (its name and bytes), else a GET, unless `method`
+    says otherwise. Returns the decoded reply; JiraError for an error status."""
     cfg = ctx.pack_config
     base = str(cfg.get("api") or "").rstrip("/") or site_of(cfg)
     if not base.startswith("https://"):
@@ -67,8 +82,13 @@ def call(ctx, path, body=None, method=None):
     if not token:
         raise JiraError(f"no API token: add Keychain item {name!r}")
     auth = base64.b64encode(f"{email}:{token}".encode()).decode()
-    resp = ctx.http(method or ("GET" if body is None else "POST"), f"{base}/rest/api/3/{path}", json=body,
-                    headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
+    url, headers = f"{base}/rest/api/3/{path}", {"Authorization": f"Basic {auth}", "Accept": "application/json"}
+    if file:
+        data, kind = _form(*file)
+        resp = ctx.http("POST", url, data=data, timeout=UPLOAD_S,
+                        headers={**headers, "Content-Type": kind, "X-Atlassian-Token": "no-check"})
+    else:
+        resp = ctx.http(method or ("GET" if body is None else "POST"), url, json=body, headers=headers)
     if not resp.ok:
         raise JiraError(f"Jira answered {resp.status}: {_why(resp)}", resp.status)
     return resp.json()
@@ -390,11 +410,40 @@ def _text(row, field, what):
     return v.strip()
 
 
+def _files(row, what) -> list:
+    """The paths in `attachments`, each one a file that is there. A link is refused: it could lead to a file that
+    nobody named."""
+    paths = row.get("attachments") or []
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        raise ValueError(f"{what}: attachments must be a list of file paths")
+    for p in paths:
+        if not os.path.isabs(p):
+            raise ValueError(f"{what}: attachments need full paths, not {p}")
+        if os.path.islink(p) or not os.path.isfile(p):
+            raise ValueError(f"{what}: no file at {p}")
+        if not os.access(p, os.R_OK):
+            raise ValueError(f"{what}: may not read {p}")
+        if re.search(r'["\\\x00-\x1f]', os.path.basename(p)):
+            raise ValueError(f"{what}: a quote, a backslash or a line break in the file name of {p!r}")
+    return list(dict.fromkeys(paths))
+
+
+def _size(n) -> str:
+    return f"{n} B" if n < 1024 else f"{n / 1024:.1f} KB" if n < 1024 ** 2 else f"{n / 1024 ** 2:.1f} MB"
+
+
+def _attached(paths) -> str:
+    """The card's line about the files."""
+    return "Attached: " + ", ".join(f"{os.path.basename(p)} ({_size(os.path.getsize(p))})" for p in paths) if paths else ""
+
+
 def tickets_of(payload, cfg) -> list:
-    """The payload's tickets, checked and with the config's defaults. ValueError says what is wrong. Pure."""
+    """The payload's tickets, checked and with the config's defaults. ValueError says what is wrong."""
     rows = payload.get("tickets") if "tickets" in payload else [payload]
     if not isinstance(rows, list) or not rows:
         raise ValueError("tickets must be a list with at least one ticket")
+    if "tickets" in payload and payload.get("attachments"):
+        raise ValueError("attachments belong in a ticket of tickets")
     out = []
     for i, r in enumerate(rows, 1):
         what = f"ticket {i}"
@@ -413,14 +462,14 @@ def tickets_of(payload, cfg) -> list:
             raise ValueError(f"{what}: parent must be an issue key")
         out.append({"ref": str(r.get("ref") or r.get("id") or i), "project": project, "title": title,
                     "description": str(r.get("description") or ""), "format": _format(r, what), "labels": labels, "parent": parent,
-                    "type": str(r.get("type") or cfg.get("issue_type") or "Task")})
+                    "type": str(r.get("type") or cfg.get("issue_type") or "Task"), "files": _files(r, what)})
     return out
 
 
-def repeat(ctx, path, body=None, method=None):
+def repeat(ctx, path, body=None, method=None, file=None):
     """A call that may be made again whatever became of it: one that reads, or one that sets a value."""
     try:
-        return call(ctx, path, body, method) or {}
+        return call(ctx, path, body, method, file) or {}
     except JiraError as e:
         raise EffectError(str(e), retryable=e.status == 429 or (e.status or 0) >= 500) from None
     except Exception as e:
@@ -436,77 +485,160 @@ def children(ctx, parent) -> dict:
     return {str((i.get("fields") or {}).get("summary") or "").strip(): i["key"] for i in [*found, *subtasks]}
 
 
+def attach(ctx, uploads, made, told):
+    """Uploads the files of `uploads`, `[(issue key, paths, look)]`, after everything else was written. With `look`
+    (the issue is not new) a file it has already, by name and size, is left out. A file that fails holds no other
+    back; then the error's result is `made` and `not_attached`. `told` says in words what was made."""
+    left, why, passing = [], [], False
+    for key, paths, look in uploads:
+        there, todo = Counter(), list(paths)
+        try:
+            if look and todo:
+                fields = repeat(ctx, f"issue/{key}?fields=attachment").get("fields") or {}
+                there.update((a.get("filename"), a.get("size")) for a in fields.get("attachment") or [])
+        except EffectError as e:
+            left += [{"ticket": key, "file": p} for p in todo]
+            why.append(f"{', '.join(todo)} to {key} ({e})")
+            passing, todo = passing or e.retryable, []
+        for p in todo:
+            try:
+                with open(p, "rb") as f:
+                    data = f.read()
+                name = os.path.basename(p)
+                if there[name, len(data)]:
+                    there[name, len(data)] -= 1
+                    continue
+                repeat(ctx, f"issue/{key}/attachments", file=(name, data))
+            except (EffectError, OSError) as e:
+                left.append({"ticket": key, "file": p})
+                why.append(f"{p} to {key} ({e})")
+                passing = passing or getattr(e, "retryable", False)
+    if left:
+        raise EffectError(f"{told}; not attached: {'; '.join(why)}", retryable=passing, result={**made, "not_attached": left})
+
+
+def _own(ctx):
+    """What this effect's last try made, if anything. `send` reads it as if a workflow had put it into the
+    payload, and a try that stops early hands it on."""
+    own = ((ctx.effect or {}).get("result") or {}).get("result")
+    return own if isinstance(own, dict) else None
+
+
+def _created(payload, tickets) -> dict:
+    """`{place in tickets: issue key}` of the tickets that an earlier try created. Read only when files go along."""
+    rows = payload.get("created") if any(t["files"] for t in tickets) else None
+    if not rows:
+        return {}
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and KEY.fullmatch(str(r.get("ticket"))) for r in rows):
+        raise ValueError("created must be the created of an earlier result")
+    keys, out = {}, {}
+    for r in rows:
+        keys.setdefault(str(r.get("ref")), []).append(r["ticket"])
+    for i, t in enumerate(tickets):
+        if keys.get(t["ref"]):
+            out[i] = keys[t["ref"]].pop(0)
+    return out
+
+
 class JiraCreate:
-    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?}]}`, or one
-    ticket's fields at the top -> `{created: [{ref, ticket, url}]}`. With `find_existing: true` (for a
+    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?}]}`, or
+    one ticket's fields at the top -> `{created: [{ref, ticket, url}]}`. With `find_existing: true` (for a
     second try) an issue of the same title under the same parent is taken instead of creating one. A
-    failure half way has what was created in its result."""
+    failure half way has what was created in its result. `attachments` are file paths, uploaded when all issues
+    are there; with the `created` of a failed try in the payload, only the files that are missing go up."""
 
     kind = "jira.create"
 
     def describe(self, payload, ctx):
         ts = tickets_of(payload, ctx.pack_config)
-        head = [f"{t['project']} {t['type']}: {t['title']}" for t in ts]
-        return {"target": f"Jira: {len(ts)} ticket{'' if len(ts) == 1 else 's'}", "preview": "\n".join(head),
-                "draft": "\n\n".join(h + (f"\n{t['description']}" if t["description"] else "")
-                                     for h, t in zip(head, ts))}
+        there = _created(payload, ts)
+        head = [(f"{there[i]}, created already: {t['title']}" if i in there else f"{t['project']} {t['type']}: {t['title']}")
+                for i, t in enumerate(ts)]
+        files = ["\n" + _attached(t["files"]) if t["files"] else "" for t in ts]
+        return {"target": f"Jira: {len(ts)} ticket{'' if len(ts) == 1 else 's'}", "preview": "\n".join(h + a for h, a in zip(head, files)),
+                "draft": "\n\n".join(h + (f"\n{t['description']}" if t["description"] else "") + a
+                                     for h, t, a in zip(head, ts, files))}
 
     def send(self, payload, ctx):
-        cfg = ctx.pack_config
+        cfg, payload = ctx.pack_config, {**payload, **(_own(ctx) or {})}
         try:
             site, tickets = site_of(cfg), tickets_of(payload, cfg)
+            made = _created(payload, tickets)
         except (JiraError, ValueError) as e:
-            raise EffectError(str(e)) from None
-        there = {p: children(ctx, p) for p in dict.fromkeys(t["parent"] for t in tickets) if p} \
-            if payload.get("find_existing") is True else {}
-        created = []
-        for t in tickets:
-            key = there.get(t["parent"], {}).get(t["title"])
-            if key:
-                created.append({"ref": t["ref"], "ticket": key, "url": f"{site}/browse/{key}"})
-                continue
-            fields = {"project": {"key": t["project"]}, "issuetype": {"name": t["type"]}, "summary": t["title"]}
-            if t["description"].strip():
-                fields["description"] = _doc(t["description"], t["format"])
-            if t["labels"]:
-                fields["labels"] = t["labels"]
-            if t["parent"]:
-                fields["parent"] = {"key": t["parent"]}
-            done = "; already created: " + ", ".join(f"{c['ref']} = {c['ticket']}" for c in created) if created else ""
-            try:
+            raise EffectError(str(e), result=_own(ctx)) from None
+        looks = set(made)                   # these issues may have some of their files
+
+        def result():
+            return {"created": [{"ref": tickets[i]["ref"], "ticket": k, "url": f"{site}/browse/{k}"} for i, k in sorted(made.items())]}
+
+        def told():
+            return "already created: " + ", ".join(f"{c['ref']} = {c['ticket']}" for c in result()["created"]) if made else ""
+
+        try:
+            parents = dict.fromkeys(t["parent"] for i, t in enumerate(tickets) if t["parent"] and i not in made)
+            there = {p: children(ctx, p) for p in parents} if payload.get("find_existing") is True else {}
+            for i, t in enumerate(tickets):
+                if i in made:
+                    continue
+                key = there.get(t["parent"], {}).get(t["title"])
+                if key:
+                    made[i] = key
+                    looks.add(i)
+                    continue
+                fields = {"project": {"key": t["project"]}, "issuetype": {"name": t["type"]}, "summary": t["title"]}
+                if t["description"].strip():
+                    fields["description"] = _doc(t["description"], t["format"])
+                if t["labels"]:
+                    fields["labels"] = t["labels"]
+                if t["parent"]:
+                    fields["parent"] = {"key": t["parent"]}
+                done = f"; {told()}" if made else ""
                 key = send(ctx, "issue", {"fields": fields}, done).get("key")
                 if not key:
                     raise EffectError(f"Jira returned no key for {t['ref']} (check Jira){done}")
-            except EffectError as e:
-                e.result = {"created": created} if created else None
-                raise
-            created.append({"ref": t["ref"], "ticket": key, "url": f"{site}/browse/{key}"})
-        return {"created": created}
+                made[i] = key
+        except EffectError as e:
+            e.result = result() if made else None
+            raise
+        attach(ctx, [(made[i], t["files"], i in looks) for i, t in enumerate(tickets)], result(), told())
+        return result()
 
 
 class JiraComment:
-    """`{ticket, text}` -> `{comment: <url>}`."""
+    """`{ticket, text, attachments?}` -> `{comment: <url>}`. The files of `attachments` are uploaded to the issue
+    after the comment; with the `comment` of a failed try in the payload, only those that are missing."""
 
     kind = "jira.comment"
 
     @staticmethod
-    def _read(payload):
-        ticket = str(payload.get("ticket") or "")
+    def _read(payload, ctx):
+        """`(ticket, text, files, url of the comment when an earlier try made it)`."""
+        ticket, site = str(payload.get("ticket") or ""), str(ctx.pack_config.get("site") or "").rstrip("/")
         if not KEY.fullmatch(ticket):
             raise ValueError("the comment needs ticket (an issue key such as ABC-12)")
-        return ticket, _text(payload, "text", "the comment")
+        text, files = _text(payload, "text", "the comment"), _files(payload, "the comment")
+        made = payload.get("comment") if files else None
+        if made and str(made).partition("?")[0] != f"{site}/browse/{ticket}":
+            raise ValueError("comment must be the comment of an earlier result")
+        return ticket, text, files, made
 
     def describe(self, payload, ctx):
-        ticket, text = self._read(payload)
-        return {"target": f"Jira {ticket}", "draft": text}
+        ticket, text, files, made = self._read(payload, ctx)
+        return {"target": f"Jira {ticket}", "draft": "\n\n".join(filter(None, (
+            made and "This comment is there already; only files that are missing are added.", text, _attached(files))))}
 
     def send(self, payload, ctx):
+        payload = {**payload, **(_own(ctx) or {})}
         try:
-            site, (ticket, text) = site_of(ctx.pack_config), self._read(payload)
+            site, (ticket, text, files, url) = site_of(ctx.pack_config), self._read(payload, ctx)
         except (JiraError, ValueError) as e:
-            raise EffectError(str(e)) from None
-        cid = send(ctx, f"issue/{ticket}/comment", {"body": adf(text)}).get("id")
-        return {"comment": f"{site}/browse/{ticket}" + (f"?focusedCommentId={cid}" if cid else "")}
+            raise EffectError(str(e), result=_own(ctx)) from None
+        look = bool(url)                    # a new comment's files are all missing
+        if not url:
+            cid = send(ctx, f"issue/{ticket}/comment", {"body": adf(text)}).get("id")
+            url = f"{site}/browse/{ticket}" + (f"?focusedCommentId={cid}" if cid else "")
+        attach(ctx, [(ticket, files, look)], {"comment": url}, f"the comment is there: {url}")
+        return {"comment": url}
 
 
 class JiraUpdate:
