@@ -1,4 +1,5 @@
-"""`{…}` templates (CONTRACTS § 7): `{goal.inputs.ticket}`, `{result.build.summary}`, `{facts.pr.state}`.
+"""`{…}` templates (CONTRACTS § 7): `{goal.inputs.ticket}`, `{result.build.summary}`, `{facts.pr.state}`,
+`{answers.round.api.text}` (step, question id: an ask with several questions, `GoalView.answers`).
 
 A string that is exactly one `{path}` renders to the value itself (any type); a string with
 text around `{path}` parts renders each part with `str()`. `{{` and `}}` are literal braces.
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-ROOTS = ("goal", "result", "facts")
+ROOTS = ("goal", "result", "facts", "answers")
 _PATH = r"[A-Za-z_][A-Za-z0-9_.\-]*"
 _FULL = re.compile(r"^\{(" + _PATH + r")\}$")
 _PART = re.compile(r"\{(" + _PATH + r")\}")

@@ -581,7 +581,8 @@
     const optionLabel = (id) => ((step.options || []).find((o) => o.id === id) || {}).label;
     for (const [label, to] of Object.entries(step.on || {})) {
       let text = (OUTCOME_WORDS[step.type] || {})[label];
-      if (step.type === "ask") text = label === "text" ? "you type an answer" : "you choose “" + (optionLabel(label) || label) + "”";
+      if (step.type === "ask" && step.questions) text = "you answer every question";
+      else if (step.type === "ask") text = label === "text" ? "you type an answer" : "you choose “" + (optionLabel(label) || label) + "”";
       if (step.type === "wait") text = eventWords(label);
       out.push({ from: step.id, to, label, text: text || label, kind: "on" });
     }
@@ -985,7 +986,7 @@
   function saveKeep() {
     const out = { focus: null, caret: null, vals: {}, scroll: {} };
     for (const el of VIEW.querySelectorAll("[data-keep]")) {
-      out.vals[el.dataset.keep] = el.tagName === "DETAILS" ? el.open : el.value;
+      out.vals[el.dataset.keep] = el.tagName === "DETAILS" ? el.open : el.type === "radio" ? el.checked : el.value;
       if (el === document.activeElement) {
         out.focus = el.dataset.keep;
         try { out.caret = [el.selectionStart, el.selectionEnd]; } catch (_) { out.caret = null; }
@@ -1001,6 +1002,7 @@
     for (const el of VIEW.querySelectorAll("[data-keep]")) {
       if (!soft || !(el.dataset.keep in k.vals)) continue;
       if (el.tagName === "DETAILS") el.open = k.vals[el.dataset.keep];
+      else if (el.type === "radio") el.checked = k.vals[el.dataset.keep];
       else if (el.value !== k.vals[el.dataset.keep]) el.value = k.vals[el.dataset.keep];
       if (k.focus === el.dataset.keep && document.activeElement !== el) {
         el.focus({ preventScroll: true });
@@ -1321,7 +1323,47 @@
 
   // --- answering and approving --------------------------------------------------------------
 
+  // One form for an ask with several questions: the recommended options are chosen, and one Submit
+  // sends an answer for each question (`answers`: question id -> an option or words).
+  function answersForm(q) {
+    const part = (p) => {
+      const opts = p.options || [];
+      const keep = "answer-" + q.id + "-" + p.id;
+      const pick = (value, label, note, checked) => h("label", { class: "pick" },
+        h("input", { type: "radio", name: keep, value, checked, required: true, dataset: { keep: keep + "=" + value } }),
+        h("span", {}, label, note ? h("small", { class: "muted" }, note) : null));
+      const words = p.allow_text ? h("input", {
+        type: "text", placeholder: "Type your answer", "aria-label": p.text, required: !opts.length, dataset: { keep },
+        oninput: (e) => {
+          const other = e.currentTarget.closest("fieldset").querySelector('input[type=radio][value=""]');
+          if (other) other.checked = true;
+        },
+      }) : null;
+      return h("fieldset", { dataset: { part: p.id } }, h("legend", {}, p.text),
+        opts.map((o) => pick(o.id, o.label || o.id, [o.recommended ? "Recommended" : "", o.effect || ""].filter(Boolean).join(". "),
+                             !!o.recommended)),
+        words && opts.length ? pick("", "Other", "", false) : null, words);
+    };
+    const chosen = (box) => (box.querySelector("input[type=radio]:checked") || { value: "" }).value;
+    return h("form", { class: "ask-form", dataset: { answerForm: q.id }, onsubmit: (e) => {
+      e.preventDefault();
+      const answers = {};
+      for (const box of e.currentTarget.querySelectorAll("[data-part]")) {
+        const option = chosen(box);
+        answers[box.dataset.part] = option ? { option } : { text: box.querySelector("input[type=text]").value.trim() };
+      }
+      act(e.submitter, () => post("v1/questions/" + enc(q.id) + "/answer", { answers }), "Answers sent");
+    } }, q.questions.map(part), h("button", { type: "submit", class: "primary", onclick: (e) => {
+      // before the browser checks the form: words are needed where "Other" is chosen
+      for (const box of e.currentTarget.closest("form").querySelectorAll("[data-part]")) {
+        const words = box.querySelector("input[type=text]");
+        if (words) words.required = !chosen(box);
+      }
+    } }, "Submit"));
+  }
+
   function answerControls(q) {
+    if (q.questions) return answersForm(q);
     const opts = (q.options || []).map((o) => h("button", {
       class: "opt" + (o.recommended ? " primary" : ""), title: o.effect || null,
       dataset: { answer: q.id, option: o.id },
@@ -3099,9 +3141,11 @@
         h("li", { dataset: { hop: e.body.to } }, h("b", {}, "Went to " + who(e.body.to)),
           e.body.note ? " — " + e.body.note : "", h("span", { class: "age" }, when(e.ts))))) : null,
       q.state === "answered"
-        ? h("p", { class: "answer" }, h("b", {}, "Answer: "), clip(q.answer || q.option || "", 400),
+        ? h("p", { class: "answer" }, h("b", {}, "Answer: "), q.answers ? null : clip(q.answer || q.option || "", 400),
             h("span", { class: "muted" }, " By " + who(q.answered_by) + (q.source ? ". Source: " + q.source : "") + "."))
         : null,
+      q.answers ? h("ol", { class: "plain", dataset: { answers: q.id } }, q.questions.map((p) =>
+        h("li", {}, h("b", {}, p.text), h("div", {}, (q.answers[p.id] || {}).text)))) : null,
       open && !mine && q.asked_of ? h("p", { class: "muted" }, "Now with " + who(q.asked_of) + ".") : null,
       blockedQuestionControls(q, "qb"),
       mine ? answerControls(q) : null);

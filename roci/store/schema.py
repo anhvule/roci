@@ -69,7 +69,8 @@ CREATE INDEX IF NOT EXISTS routing_audit_ts ON routing_audit(ts);
 MIGRATIONS = (("jobs", "agent", "TEXT"),
               ("jobs", "parent_job", "TEXT"),
               # sticky: 1 once the session showed a turn past 0 (a gone reading never clears it)
-              ("sessions", "used", "INTEGER"))
+              ("sessions", "used", "INTEGER"),
+              ("questions", "questions", "TEXT"))
 
 # Rebuilt from events by `Store.rebuild()`. kv keys starting with `fold:` are rebuilt too.
 PROJECTIONS = ("goals", "jobs", "questions", "effects", "timers", "sessions", "inbox")
@@ -78,7 +79,7 @@ PROJECTIONS = ("goals", "jobs", "questions", "effects", "timers", "sessions", "i
 JSON_COLUMNS = {
     "goals": ("inputs", "links", "facts"),
     "jobs": ("inputs", "result", "waiting_on"),
-    "questions": ("options", "tags", "answer"),
+    "questions": ("options", "tags", "answer", "questions"),
     "effects": ("payload", "describe", "result"),
     "sessions": ("labels",),
     "commands": ("body",),

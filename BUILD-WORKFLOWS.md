@@ -325,6 +325,7 @@ Step types (`[step.<id>]`):
 3. `type = "ask"`
    - Required: `text`, `options = [{ id = "...", label = "..." }]` (1 to 6 options), `on.<option_id> = "<target>"`.
    - Optional: `tags = [...]`, `allow_text = true|false`, `on.text = "<target>"`.
+   - Several questions in one ask: `questions` instead of `options`; see "An ask with several questions" below.
 4. `type = "effect"`
    - Required: `effect = "<kind>"`, `on = { sent, declined, failed }`.
    - Optional: `payload = {}`, `resume_on_decline = true|false` (requires `on.declined = "end.parked"`).
@@ -338,11 +339,48 @@ Common step keys: `note`, `enter = ["<effect_kind>:<arg>"]`, `fires`, `moves`.
 
 End targets: `end.done`, `end.parked`, `end.dropped`, or `manager` (when `manager = true`).
 
-Templates in workflow fields (`inputs`, `payload`, `text`, `machine`) support three roots:
+Templates in workflow fields (`inputs`, `payload`, `text`, `machine`, `questions`) support four roots:
 - `{goal.id}`, `{goal.title}`, `{goal.inputs.<key>}`, `{goal.links.<key>}`
 - `{result.<step_id>.summary}`, `{result.<step_id>.verdict}`, `{result.<step_id>.outputs.<key>}`
 - `{facts.<key>}`
+- `{answers.<step_id>.<question_id>.text}`, `{answers.<step_id>.<question_id>.option}`, or `{answers.<step_id>}` for all of them: the newest answered ask with several questions of that step
 Use `{{` and `}}` for literal braces.
+
+#### An ask with several questions
+The owner gets one form on the board and answers all questions with one Submit:
+
+```toml
+[step.round]
+type = "ask"
+text = "Before the plan for {goal.title} is written, please settle these."
+on.answered = "plan"
+
+[[step.round.questions]]
+id = "api"
+text = "Which API?"
+options = [{ id = "A", label = "v1" }, { id = "B", label = "v2", recommended = true }]
+
+[[step.round.questions]]
+id = "name"
+text = "What is it called?"
+allow_text = true
+
+[step.plan]
+type = "job"
+worker = "planner"
+inputs = { api = "{answers.round.api.option}", name = "{answers.round.name.text}" }
+on = { ok = "end.done", partial = "end.parked", failed = "end.parked", lost = "manager" }
+```
+
+- Each question has an `id` (letters, digits, `-`, `_`; at most 40) and a `text`, and `options` (at most 6, at most one with `recommended = true`), `allow_text = true`, or both. With both, the form has an "Other" box.
+- The step has no `options` and no `allow_text` of its own, and one outcome: `on.answered`.
+- `questions = "<hook>"` calls `hook(view) -> list` in `hooks.py` instead, for questions a job wrote: return `view.result("<step>")["outputs"][0]["questions"]`, for example. A list that is not right parks the goal with the reason. The texts are taken as they are, without templates. A `wait` or `job` step's `do` hook can also return `Ask(question={"text": ..., "questions": [...]})`.
+- In a hook, `view.answers()["round"]["api"]` is `{"option": "B", "text": "v2"}`. `text` is the option's label, or the owner's words when `option` is `None`.
+- Every question needs an answer: one that misses a question or names an unknown option is refused, with the reason.
+- Only the owner answers such an ask: no lookup, answerer or manager gets it first.
+- Telegram sends one message with the number of questions and a link to the form. When every question has a recommended option, it has the button "Accept all recommended".
+- On the command line, `roci goal G-1` lists the questions, and `roci answer Q-3 api=B --text name="Basket"` answers them.
+- In a simulator test the owner's answer is `{"type": "question.answered", "question": "Q-1", "actor": "you", "body": {"by": "you", "answers": {"api": {"option": "B"}, "name": {"text": "Basket"}}}}`.
 
 ---
 

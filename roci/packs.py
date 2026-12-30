@@ -41,7 +41,8 @@ from dataclasses import replace
 
 from . import ids
 from .engine.templates import ROOTS, paths as template_paths
-from .model import (END_TARGETS, JOB_OUTCOMES, STEP_TYPES, AgentDef, Pack, Step, WorkerDef, Workflow)
+from .model import (END_TARGETS, JOB_OUTCOMES, STEP_TYPES, AgentDef, Pack, Step, WorkerDef, Workflow,
+                    validate_question)
 
 
 class LoadError(Exception):
@@ -58,7 +59,7 @@ _COMMON_KEYS = {"type", "enter", "on", "note", "fires", "moves"}
 _STEP_KEYS = {
     "job": {"worker", "mode", "inputs", "retries", "kind", "machine", "auto_merge", "more_inputs", "do"},
     "wait": {"for", "do", "after"},
-    "ask": {"text", "tags", "options", "allow_text"},
+    "ask": {"text", "tags", "options", "allow_text", "questions"},
     "effect": {"effect", "payload", "resume_on_decline"},
     "fanout": {"items", "start_all"},
     "manager": {"for", "do"},
@@ -188,6 +189,9 @@ def _parse_step(sid: str, d, path: str) -> Step:
         s.text = _str(d, "text", path, f"{f}.text")
         s.tags = _str_list(d.get("tags", []), path, f"{f}.tags")
         s.allow_text = bool(d.get("allow_text", False))
+        if "questions" in d:
+            _parse_questions(s, d, path, f)
+            return s
         opts = d.get("options")
         if not isinstance(opts, list) or not 1 <= len(opts) <= 6:
             raise _err(path, f"{f}.options", "must be a list of 1 to 6 {id, label}")
@@ -230,6 +234,36 @@ def _parse_step(sid: str, d, path: str) -> Step:
             if k not in _REQUIRED_ON[t]:
                 raise _err(path, f"{f}.on.{k}", f"{k!r} is not an outcome of a {t} step")
     return s
+
+
+_QUESTION_KEYS = {"id", "text", "options", "allow_text"}
+
+
+def _parse_questions(s: Step, d: dict, path: str, f: str) -> None:
+    """An ask step with several questions: a list in the file, or the hook that makes it."""
+    if "options" in d:
+        raise _err(path, f"{f}.options", "an ask has options or questions, not both")
+    if "allow_text" in d:
+        raise _err(path, f"{f}.allow_text", "belongs to each of questions: say it of each question")
+    s.questions = qs = d["questions"]
+    if not isinstance(qs, str) or not qs:
+        for i, q in enumerate(qs if isinstance(qs, list) else []):
+            unknown = set(q) - _QUESTION_KEYS if isinstance(q, dict) else ()
+            if unknown:
+                raise _err(path, f"{f}.questions[{i}].{sorted(unknown)[0]}", "unknown field")
+            opts = q.get("options") if isinstance(q, dict) else None
+            for n, o in enumerate(opts if isinstance(opts, list) else []):
+                for key in ("id", "label"):
+                    if not isinstance(o, dict) or not isinstance(o.get(key), str) or not o[key]:
+                        raise _err(path, f"{f}.questions[{i}].options[{n}].{key}", "is required")
+        errs = validate_question({"text": s.text, "questions": qs if isinstance(qs, list) else []})
+        if errs:
+            raise _err(path, f"{f}.questions", "; ".join(errs))
+    if "answered" not in s.on:
+        raise _err(path, f"{f}.on.answered", "outcome has no transition")
+    for k in s.on:
+        if k != "answered":
+            raise _err(path, f"{f}.on.{k}", "the only outcome of an ask with questions is 'answered'")
 
 
 def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
@@ -292,13 +326,14 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
             if not target_ok(tgt):
                 raise _err(path, f"step.{s.id}.moves.{tgt}", f"move to missing step {tgt!r}")
         for field_name, value in (("inputs", s.inputs), ("payload", s.payload), ("text", s.text),
-                                  ("machine", s.machine), ("auto_merge", s.auto_merge)):
+                                  ("machine", s.machine), ("auto_merge", s.auto_merge),
+                                  ("questions", s.questions)):
             for p in template_paths(value):
                 parts = p.split(".")
                 if parts[0] not in ROOTS:
                     raise _err(path, f"step.{s.id}.{field_name}",
                                f"template {{{p}}} must start with {', '.join(ROOTS)}")
-                if parts[0] == "result" and (len(parts) < 2 or parts[1] not in steps):
+                if parts[0] in ("result", "answers") and (len(parts) < 2 or parts[1] not in steps):
                     raise _err(path, f"step.{s.id}.{field_name}", f"template {{{p}}} names no step")
         if check_hooks:
             needed = []
@@ -310,6 +345,8 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
                 needed.append(("items", s.items))
             if s.more_inputs:
                 needed.append(("more_inputs", s.more_inputs))
+            if isinstance(s.questions, str):
+                needed.append(("questions", s.questions))
             for field_name, hook in needed:
                 if hooks is None:
                     raise _err(path, f"step.{s.id}.{field_name}", f"hook {hook!r} needs a hooks.py")

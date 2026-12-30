@@ -19,7 +19,7 @@ import json
 import os
 import sys
 
-from .. import ids
+from .. import asks, ids
 from .client import DEFAULT_URL, Client, ClientError
 from . import text
 
@@ -144,10 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c = cmd("why", "the events that led to the current state of a goal or job")
     c.add_argument("id")
-    c = cmd("answer", "answer a question with an option id or --text")
+    c = cmd("answer", "answer a question with an option id or --text; an ask with several questions with "
+                      "<question>=<option> or --text <question>=\"words\" for each")
     c.add_argument("question")
-    c.add_argument("option", nargs="?")
-    c.add_argument("--text")
+    c.add_argument("option", nargs="*")
+    c.add_argument("--text", action="append")
     c = cmd("pause", "pause everything, a pack, a worker, a goal, or turn a machine off for new jobs")
     c.add_argument("scope", nargs="?")
     c.add_argument("--until-back", action="store_true",
@@ -786,10 +787,36 @@ def c_why(a, env, out, err):
     return 0
 
 
+def _several_answers(q: dict, options: list, texts: list) -> dict:
+    """`api=B` and `--text name=Basket` as the `answers` of an ask with several questions."""
+    answers = {}
+    for kind, words in (("option", options), ("text", texts)):
+        for w in words:
+            qid, eq, value = w.partition("=")
+            if not eq:
+                break
+            if qid in answers:
+                raise Usage(f"{qid} is answered twice")
+            answers[qid] = {kind: value}
+    if len(answers) != len(options) + len(texts) or not answers:
+        raise Usage(f"{q['id']} has {asks.count(q['questions'])}: answer each with <question>=<option> or "
+                    f"--text <question>=\"words\" ({', '.join(p['id'] for p in q['questions'])})")
+    return answers
+
+
 def c_answer(a, env, out, err):
-    if bool(a.option) == bool(a.text):
+    options, texts = a.option, a.text or []
+    one = len(options) < 2 and bool(options) != bool(texts and texts[-1])
+    q = None
+    if not one or any("=" in w for w in [*options, *texts]):
+        q = next((q for q in _client(env).get("/v1/questions", state="open")["questions"]
+                  if q["id"] == a.question and q.get("questions")), None)
+    if q:
+        body = {"via": "cli", "answers": _several_answers(q, options, texts)}
+    elif not one:
         raise Usage("give an option id or --text, not both")
-    body = {"via": "cli", **({"option": a.option} if a.option else {"text": a.text})}
+    else:
+        body = {"via": "cli", **({"option": options[0]} if options else {"text": texts[-1]})}
     r = _client(env).post(f"/v1/questions/{a.question}/answer", body)
     out.write(f"answered {a.question} (event #{r['seq']})\n")
     return 0

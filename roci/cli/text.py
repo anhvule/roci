@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+from .. import asks
+
 TITLE_W = 60
 
 
@@ -19,6 +21,24 @@ def _time(ts) -> str:
 def _opts(q) -> str:
     opts = q.get("options") or []
     return ", ".join(f"{o.get('id')}={o.get('label', o.get('id'))}" for o in opts)
+
+
+def _parts(q) -> list:
+    """The questions of an ask that carries several, one line each, with the answer or the ways to give one."""
+    rows, open_, answers = [], q.get("state") == "open", q.get("answers") or {}
+    for p in q.get("questions") or []:
+        ways = [f"{o['id']}={o.get('label', o['id'])}" + (" (recommended)" if o.get("recommended") else "")
+                for o in p.get("options") or []]
+        if p.get("allow_text"):
+            ways.append("or words" if ways else "words")
+        got = (answers.get(p["id"]) or {}).get("text")
+        end = f"  [{', '.join(ways)}]" if open_ else f"  -> {_short(got)}" if got else ""
+        rows.append([p["id"], _short(p.get("text")) + end])
+    out = ["  " + line for line in _table(rows)]
+    if rows and open_ and q.get("asked_of") == "you":
+        how = " ".join(f"{p['id']}=…" if p.get("options") else f"--text {p['id']}=\"…\"" for p in q["questions"])
+        out.append(f"    answer: roci answer {q['id']} {how}")
+    return out
 
 
 def _table(rows, header=None) -> list:
@@ -221,6 +241,8 @@ def format_now(now: dict) -> str:
             line = f"  {q['id']}  {q.get('goal') or ''}  {_short(q.get('text'))}"
             if q.get("options"):
                 line += f"  [{_opts(q)}]"
+            if q.get("questions"):
+                line += f"  [{asks.count(q['questions'])}]"
             lines.append(line)
         for e in effs:
             d = e.get("describe") or {}
@@ -275,13 +297,16 @@ def format_goal(d: dict) -> str:
         lines.append("Questions")
         for q in qs:
             state = q.get("state")
-            if state == "answered":
+            if state == "answered" and q.get("answers"):
+                ans = f" ({q.get('answered_by')})"
+            elif state == "answered":
                 ans = f" -> {q.get('option') or _short(q.get('answer'), 40)} ({q.get('answered_by')})"
             elif state == "open":
                 ans = f" (asked of {q.get('asked_of') or 'nobody yet'})"
             else:
                 ans = ""
             lines.append(f"  {q['id']}  {q.get('state')}  {_short(q.get('text'))}{ans}")
+            lines += _parts(q)
     effs = d.get("effects") or []
     if effs:
         lines.append("Effects")

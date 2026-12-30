@@ -235,6 +235,7 @@ class Store:
             a = row["answer"] or {}
             row["answer"] = a.get("text")
             row["option"] = a.get("option")
+            row["answers"] = a.get("answers")
         return row
 
     def _rows(self, table: str, sql: str, args=()) -> list:

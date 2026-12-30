@@ -13,6 +13,7 @@ inside an instance home.
 roci/                 the package; the repo root must be on sys.path to import it
   roci/agents/        agent turns (front door, manager, triage, brief), their action checker, routing of the owner's words
   roci/api/           the HTTP API: routes, the server, the lease rules, job tokens, result files, the pack document store
+  roci/asks.py        an ask with several questions: checks its answers, their text form, the recommended ones (pure)
   roci/backends/      session backends that start, read, type into and stop terminals: hc, tmux, headless, fake
   roci/board/         the web board: serves the static page, script, icons and service worker
   roci/cli/           the `roci` command line: commands, the API client, text views, `roci doctor`
@@ -204,6 +205,12 @@ transition is missing or is `manager`, emits another `AgentTurn` keyed
 
 - `question.withdrawn{reason}`: `open → withdrawn`; not an answer (later taps/answers are
   rejected); the goal's `waiting_you` is re-derived. `QUESTION_STATES` gains `withdrawn`.
+- `question.asked` with `questions: [{id, text, options?, allow_text?}]` is one ask with several questions
+  (`roci/asks.py`), answered by one `question.answered` with `answers: {<id>: {option} | {text}}`. The fold
+  checks the answers and stores them in the row's `answer` JSON (read as `answers`: `{<id>: {option, text}}`);
+  the list is in the column `questions` (added by `MIGRATIONS`, null for every other ask). `answer`, the same as one
+  text, is for readers that know no `answers`. `you.tapped`, a plain `answer`, `question.reframed` and words sent
+  as a reply are refused for such an ask, and it is routed straight to the owner.
 - `question.asked` with `holds_goal: false` does not count toward `waiting_you`. There is no
   column for it: the fold writes kv `fold:free:<Q>` (rebuilt with the projections).
 - `github.pr.ready` follows the `github.pr.merge` auto rule (`AUTO_MERGE_KINDS` in `engine/core.py`).
@@ -369,7 +376,8 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
   {scope: G-n}` (resume also reopens a parked goal); `clean` cancels the goal's own active jobs
   (not its child goals' jobs; § 15 is silent, the lead decides); job `message` →
   `session.input.queued` with the text already prefixed `<owner_name> (via Roci): ` (`[owner]
-  name`, default `Owner`; the runner types it as is); question `option` → `you.tapped`, `text` → `question.answered`.
+  name`, default `Owner`; the runner types it as is); question `option` → `you.tapped`, `text` → `question.answered`,
+  `answers` (an ask with several questions; 400 with every fault) → `question.answered`.
 - The board: `GET` of any non-`/v1/` path goes to `roci.board.handle(api, request)` when that
   exists (it returns a `Response`, or None for 404); until then `/` is a placeholder page.
 - CLI: `roci.cli.main(argv, env=…, out=…, err=…) -> exit code` (0 done, 1 failed, 2 refused or
