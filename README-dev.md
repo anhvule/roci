@@ -921,6 +921,30 @@ investigation per bug → one card with every bug report. Switching it on and it
 - Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent, once for one bug and once for a
   list), and `roci test packs/bug --with packs/core`.
 
+The investigator and the fixer of a home (the part of `hooks.py` with that name; every name in it starts with `inv_`, and its
+facts are listed at its top). Without `[pack.bug.investigator]` and `[pack.bug.fixer]` none of it runs.
+
+- `look_after` has the one way in: `inv_first` moves an investigation from `card` to `reproduce` when there is an investigator,
+  the verdict is `fix` or `cannot-reproduce` and no fact `result` is there yet. So the steps before it need no second path.
+- `reproduce` is a wait step (`inv_follow`): it creates the goal of the home's kind with `CreateGoal` (key
+  `<goal>:investigator:<n>`) and follows it by its state. `inv_state` says where that stands, from the fact `repro` and the child.
+- A hook reads no document and no job of another goal, so the step `result` is a job of `bug-files` (task `result`): it asks the
+  API for the child (`GET /v1/goals/<id>`), takes its document `result.json` or the data of its last job, checks it
+  (`result_shape`), stores it as the investigation's own `result.json` and makes `report.md` again (`result_words`).
+  `result_shape` and `good_release` are plain functions with unit tests.
+- A result that does not fit: `inv_after_result` goes back to `reproduce` and parks the goal there (`SetGoalState`). `end.parked`
+  would not do: with `manager = false` a resumed goal leaves it for `end.dropped`.
+- The good release is chosen by the script in the task `check`, which has the repo: the input `good` (what the owner named, the
+  tag pattern) is there only with an investigator, and so is the line `**Good release:**` in what the analyst is told.
+- At most `investigators` at once: an investigation at `reproduce` holds the link `investigator`, `peers = "inv_peers"` makes
+  them peers, and `inv_waits` counts those whose goal is at work and those with a lower number that wait. It also reads the fact
+  `diagnosed` of the release review.
+- The band without "new": a release review hands down `band_not_new` beside `band`, and `_band` takes it once the control run
+  failed.
+- "Fix it" is the wait step `hand-on` (`inv_hand_on`): one `CreateGoal` of the fixer's kind, then `end.done`.
+- A stand-in kind for tests is the pack `tests/fixtures/pack_investigator`: a script worker that reports what its goal's input
+  `says` holds. Scenario tests load it with `"packs": ["../tests/fixtures/pack_investigator"]`.
+
 A release review (`workflows/release-review.toml`, the hooks `review_*` at the end of `hooks.py`): `locate` → `fetch` → `judge` →
 `write` → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
 
@@ -942,8 +966,8 @@ A release review (`workflows/release-review.toml`, the hooks `review_*` at the e
   state changes, so a new diagnosis is seen at the next tick, within a minute.
 - A child is a goal of the kind `bug-investigation` that starts at `diagnose` with the fact `code`, so no child looks the build
   up or asks for it. Besides the inputs of the form it has `band` ("P2") and `review` (the review's goal).
-- The fact `diagnosed` of the review is true once every kept bug has its diagnosis or is over. Nothing reads it yet: it is there
-  for the step that starts an investigator, which must not run before.
+- The fact `diagnosed` of the review is true once every kept bug has its diagnosis or is over. The step that starts an
+  investigator reads it (`inv_waits`): none runs before.
 - The analyst's worker is the same one. Its prompt is about one bug, so the two tasks of a review bring their own as the input
   `kickoff` (`REVIEW_KICKOFF`), which `adapters/jobs.py` renders in its place. With `branch_commit` in its inputs a job gets two
   copies, `<state>/packs/bug/repo/<namespace>/release` (where it starts) and `.../branch`.
