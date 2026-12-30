@@ -1,0 +1,47 @@
+{
+ "workflow": "bug-list",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Round 12",
+  "inputs": {
+   "repo": "shop",
+   "build": "4.2.0",
+   "file": "",
+   "channel": "",
+   "since": ""
+  },
+  "links": {}
+ },
+ "events": [],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "RequestEffect",
+   "kind": "telegram.send",
+   "key": "G-1:no-start"
+  },
+  {
+   "type": "Advance",
+   "to": "end.dropped"
+  }
+ ],
+ "expect_goal": {
+  "state": "dropped",
+  "step": "end.dropped"
+ }
+}

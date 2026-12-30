@@ -1,9 +1,11 @@
-"""The worker `bug-files`: a script, no agent. As a job it runs this file, with one of three tasks:
+"""The worker `bug-files`: a script, no agent. As a job it runs this file, with one of these tasks:
 
 - `locate`: the commit of a release, a build number, a branch or a commit. It runs `git fetch` in the owner's repo and
   changes nothing else there. What it does not find it says; it never takes a tag that is only close.
 - `check`: accepts or refuses `diagnosis.md` (`check`), and makes `report.md` from an accepted one.
 - `report`: the same for a `report.md` that the analyst changed on the owner's words.
+- `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
+- `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
 
 It reads and writes documents through `roci doc` only. Python 3.9 can run it: it starts with the `python3` of the
 session's PATH.
@@ -258,12 +260,96 @@ def check_job(inputs, roci):
     return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found}
 
 
+# --- a bug list -----------------------------------------------------------------------------------
+
+LIST_FIELDS = {"from": "source", "build": "build", "severity": "severity", "issue": "issue"}
+MARK = re.compile(r"(?:(none)|(fixed)|(not a bug report)|repeat of #?(\d+)|covered by (\S.*?))\W*", re.I)
+MARKS = "none, repeat of <number>, covered by <issue>, fixed, not a bug report"
+
+
+def _value(v):
+    return "" if NONE.fullmatch(v) else v
+
+
+def _entry(n, title, lines):
+    """One bug of a list, and what is wrong with how it is written."""
+    top, parts, now = [], {}, None
+    for line in lines:
+        if line.startswith("### "):
+            now = line[4:].strip().lower()
+            parts.setdefault(now, [])
+        elif now is None:
+            top.append(line)
+        else:
+            parts[now].append(line)
+    parts = {k: "\n".join(v).strip() for k, v in parts.items()}
+    e = {"id": str(n), "title": re.sub(r"^\d+[.):]\s+", "", title)}
+    e.update({key: _value((_field(top, name.capitalize()) or [""])[0]) for name, key in LIST_FIELDS.items()})
+    said = _value((_field(top, "Mark") or [""])[0].strip("` "))
+    m = MARK.fullmatch(said) if said else None
+    e.update(mark="repeat" if m and m[4] else "covered" if m and m[5] else "fixed" if m and m[2] else "nothing" if m and m[3] else "",
+             of=(m[4] or (m[5] or "").strip()) if m else "", what=parts.get("what happens", ""), steps=_value(parts.get("steps", "")))
+    files = [re.sub(r"^[-*+]\s+", "", x.strip()) for x in parts.get("attachments", "").split("\n")]
+    e["attachments"] = [x for x in files if x and not NONE.fullmatch(x)]
+    name = "Bug {} ({})".format(n, e["title"][:80]) if e["title"] else "Bug {}".format(n)
+    bad = [] if e["title"] else ["Bug {} has no title: its heading must be `## <the bug in one line>`.".format(n)]
+    if not e["source"]:
+        bad.append("{} has no line `**From:** <the link of its message, or where it is in the file>`.".format(name))
+    if not e["what"]:
+        bad.append("{}: the part `### What happens` is missing or empty.".format(name))
+    if said and not m:
+        bad.append("{}: `**Mark:** {}` is none of: {}.".format(name, said[:80], MARKS))
+    return e, name, bad
+
+
+def parse_list(text):
+    """`({list: {title, read_to}, entries}, problems)` of a list.md in its fixed shape. The entries count from 1 in the order
+    they are written, whatever number their heading has. What an entry does not give is empty, never guessed."""
+    title, top, rows = "", [], []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## "):
+            rows.append((line[3:].strip(), []))
+        elif rows:
+            rows[-1][1].append(line)
+        elif line.startswith("# ") and not title and not any(x.strip() for x in top):
+            title = line[2:].strip()
+        else:
+            top.append(line)
+    bad, entries, names = [] if title else ["The first line must be `# <what the list is, in one line>`."], [], {}
+    for n, (head, lines) in enumerate(rows, 1):
+        e, names[str(n)], wrong = _entry(n, head, lines)
+        entries.append(e)
+        bad += wrong
+    marks = {e["id"]: e["mark"] for e in entries}
+    for e in (e for e in entries if e["mark"] == "repeat"):
+        if e["of"] == e["id"]:
+            bad.append("{} cannot be a repeat of itself.".format(names[e["id"]]))
+        elif e["of"] not in marks:
+            bad.append("{} is a repeat of {}, and there is no bug {}.".format(names[e["id"]], e["of"], e["of"]))
+        elif marks[e["of"]] == "repeat":
+            bad.append("{}: bug {} is a repeat itself: name the first one.".format(names[e["id"]], e["of"]))
+    return {"list": {"title": title, "read_to": (_field(top, "Read to") or [""])[0]}, "entries": entries}, bad
+
+
+def list_job(roci):
+    names = [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+    if "list.md" not in names:
+        return {"problems": ["There is no document list.md."]}
+    found, bad = parse_list(roci("doc", "get", "list.md"))
+    return {"problems": bad} if bad else found
+
+
 def run(inputs, roci):
     """The data to report. `roci(*args, text="")` runs a command and returns what it printed."""
     if inputs["task"] == "locate":
         return locate(inputs)
     if inputs["task"] == "check":
         return check_job(inputs, roci)
+    if inputs["task"] == "list":
+        return list_job(roci)
+    if inputs["task"] == "summary":
+        roci("doc", "put", "summary.md", text=inputs["text"])
+        return {"stored": "summary.md"}
     return finish(roci("doc", "get", "report.md"), roci)
 
 
@@ -275,6 +361,7 @@ def _call(name, *args, text=""):
 
 
 DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
+DONE.update(list="The list is read.", summary="The summary is stored.")
 
 
 def main():

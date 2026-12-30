@@ -1,0 +1,193 @@
+{
+ "workflow": "bug-list",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Round 12",
+  "inputs": {
+   "repo": "shop",
+   "build": "4.2.0",
+   "file": "",
+   "channel": "https://chat.example/c/1",
+   "since": "2026-12-20"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "list": {
+        "title": "The test round of 4.2.0",
+        "read_to": "2026-12-29 14:02, https://chat.example/c/1/p/102"
+       },
+       "entries": [
+        {
+         "id": "1",
+         "title": "Checkout closes the app",
+         "source": "https://chat.example/c/1/p/101",
+         "build": "4.2.0",
+         "severity": "major",
+         "issue": "",
+         "mark": "",
+         "of": "",
+         "what": "The app closes when I pay with an empty basket.",
+         "steps": "1. Open an empty basket.\n2. Tap Pay.",
+         "attachments": []
+        },
+        {
+         "id": "2",
+         "title": "The total is wrong after a refund",
+         "source": "https://chat.example/c/1/p/102",
+         "build": "4.2.0",
+         "severity": "",
+         "issue": "",
+         "mark": "",
+         "of": "",
+         "what": "The total stays as it was after a refund.",
+         "steps": "1. Open an empty basket.\n2. Tap Pay.",
+         "attachments": []
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "SetLink",
+   "name": "channel",
+   "value": "https://chat.example/c/1"
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:split:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "role": "analyst",
+    "task": "split"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:check-list:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "list"
+   }
+  },
+  {
+   "type": "SetFact",
+   "name": "read",
+   "value": {
+    "channel": "https://chat.example/c/1",
+    "to": "2026-12-29 14:02, https://chat.example/c/1/p/102"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:1",
+   "question": {
+    "questions": [
+     {
+      "id": "b1",
+      "text": "1. Checkout closes the app\nThe app closes when I pay with an empty basket.\nBuild: 4.2.0. Severity: major.\nFrom: https://chat.example/c/1/p/101",
+      "options": [
+       {
+        "id": "yes",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "no",
+        "label": "Leave out"
+       }
+      ]
+     },
+     {
+      "id": "b2",
+      "text": "2. The total is wrong after a refund\nThe total stays as it was after a refund.\nBuild: 4.2.0.\nFrom: https://chat.example/c/1/p/102",
+      "options": [
+       {
+        "id": "yes",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "no",
+        "label": "Leave out"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "card"
+ }
+}
