@@ -1,10 +1,11 @@
-"""Jira Cloud over its REST API v3: two triggers, two effects. Config keys: `pack.toml`.
+"""Jira Cloud over its REST API v3: two triggers, three effects. Config keys: `pack.toml`.
 
 `JiraTrigger` asks for the issues that active goals link to (by key or browse URL) and sends
 `jira.issue.changed` when what a goal can see of one changed, or when a goal newly links it.
 `JiraMentions` (off until `mentions = true`) sends `jira.mention` for each comment that mentions you.
 `jira.create` and `jira.comment` send again only after an error known to come before Jira did
-anything: a repeat after a timeout could create the same issue twice.
+anything: a repeat after a timeout could create the same issue twice. `jira.update` says what an issue
+should be, so a repeat does no harm. Nothing here moves a status or deletes an issue.
 """
 
 import base64
@@ -53,8 +54,8 @@ def _why(resp) -> str:
     return "; ".join(parts)[:500] or hint or "no details"
 
 
-def call(ctx, path, body=None):
-    """One call to the REST API: a POST with a body, else a GET. Returns the decoded reply; JiraError for an error status."""
+def call(ctx, path, body=None, method=None):
+    """One call to the REST API: a POST with a body, else a GET, unless `method` says otherwise. Returns the decoded reply; JiraError for an error status."""
     cfg = ctx.pack_config
     base = str(cfg.get("api") or "").rstrip("/") or site_of(cfg)
     if not base.startswith("https://"):
@@ -66,7 +67,7 @@ def call(ctx, path, body=None):
     if not token:
         raise JiraError(f"no API token: add Keychain item {name!r}")
     auth = base64.b64encode(f"{email}:{token}".encode()).decode()
-    resp = ctx.http("GET" if body is None else "POST", f"{base}/rest/api/3/{path}", json=body,
+    resp = ctx.http(method or ("GET" if body is None else "POST"), f"{base}/rest/api/3/{path}", json=body,
                     headers={"Authorization": f"Basic {auth}", "Accept": "application/json"})
     if not resp.ok:
         raise JiraError(f"Jira answered {resp.status}: {_why(resp)}", resp.status)
@@ -263,6 +264,105 @@ def adf(text) -> dict:
     return {"type": "doc", "version": 1, "content": paras}
 
 
+FORMATS = ("markdown",)
+_INLINE = re.compile(r"\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
+_HEADING = re.compile(r"(#{1,6})\s+(\S.*)")
+_ITEM = re.compile(r"(\s*)(?:[-*+]|(\d+)[.)])\s+(\S.*)")
+_FENCE = re.compile(r"\s*```\s*([\w+-]*)\s*")
+_RULE = re.compile(r"\s*(?:-{3,}|\*{3,}|_{3,})\s*")
+
+
+def _inline(line) -> list:
+    out, at = [], 0
+    def add(text, *marks):
+        if text:                            # Jira refuses an empty text node
+            out.append({"type": "text", "text": text, **({"marks": list(marks)} if marks else {})})
+    for m in _INLINE.finditer(line):
+        add(line[at:m.start()])
+        bold, code, label, url = m.groups()
+        add(bold or code or label, {"type": "strong"} if bold else {"type": "code"} if code
+            else {"type": "link", "attrs": {"href": url}})
+        at = m.end()
+    add(line[at:])
+    return out
+
+
+def _list(lines, i) -> tuple:
+    """`(the list that starts at line i, the line after it)`. A deeper item is a list inside the one above it."""
+    indent, number, _ = _ITEM.fullmatch(lines[i]).groups()
+    node = {"type": "orderedList" if number else "bulletList", "content": []}
+    if number and int(number) != 1:
+        node["attrs"] = {"order": int(number)}
+    while i < len(lines) and lines[i].strip():
+        m = _ITEM.fullmatch(lines[i])
+        if m and len(m[1]) > len(indent):
+            inner, i = _list(lines, i)
+            node["content"][-1]["content"].append(inner)
+        elif m and len(m[1]) == len(indent) and bool(m[2]) == bool(number):
+            node["content"].append({"type": "listItem", "content": [{"type": "paragraph", "content": _inline(m[3])}]})
+            i += 1
+        elif not m and lines[i][:1].isspace():      # the item goes on
+            node["content"][-1]["content"].append({"type": "paragraph", "content": _inline(lines[i].strip())})
+            i += 1
+        else:
+            break
+    return node, i
+
+
+def adf_markdown(text) -> dict:
+    """Markdown as an Atlassian Document: headings, lists, code blocks, rules, bold, `code` and links. Anything
+    else stays the text it is. A line break in a paragraph is kept."""
+    lines, out, para, i = str(text).replace("\r\n", "\n").split("\n"), [], [], 0
+
+    def close():
+        if para:
+            nodes = []
+            for n, line in enumerate(para):
+                nodes += ([{"type": "hardBreak"}] if n else []) + _inline(line)
+            out.append({"type": "paragraph", "content": nodes})
+            para.clear()
+
+    while i < len(lines):
+        line = lines[i]
+        fence, head = _FENCE.fullmatch(line), _HEADING.fullmatch(line)
+        if fence:
+            close()
+            end = next((n for n in range(i + 1, len(lines)) if lines[n].strip() == "```"), len(lines))
+            code = "\n".join(lines[i + 1:end])
+            out.append({"type": "codeBlock", **({"attrs": {"language": fence[1]}} if fence[1] else {}),
+                        "content": [{"type": "text", "text": code}] if code else []})
+            i = end
+        elif head:
+            close()
+            out.append({"type": "heading", "attrs": {"level": len(head[1])}, "content": _inline(head[2].rstrip())})
+        elif _RULE.fullmatch(line):
+            close()
+            out.append({"type": "rule"})
+        elif _ITEM.fullmatch(line):
+            close()
+            node, i = _list(lines, i)
+            out.append(node)
+            continue
+        elif line.strip():
+            para.append(line.rstrip())
+        else:
+            close()
+        i += 1
+    close()
+    return {"type": "doc", "version": 1, "content": out}
+
+
+def _format(row, what):
+    f = row.get("format")
+    if f is not None and f not in FORMATS:
+        raise ValueError(f"{what}: format must be {' or '.join(FORMATS)}, or not there")
+    return f
+
+
+def _doc(text, fmt) -> dict:
+    return adf_markdown(text) if fmt == "markdown" else adf(text)
+
+
 def _before_jira(e) -> bool:
     """True when the request cannot have reached Jira, so sending it again is safe."""
     reason = getattr(e, "reason", None) if isinstance(e, urllib.error.URLError) else e
@@ -312,14 +412,35 @@ def tickets_of(payload, cfg) -> list:
         if parent and not KEY.fullmatch(str(parent)):
             raise ValueError(f"{what}: parent must be an issue key")
         out.append({"ref": str(r.get("ref") or r.get("id") or i), "project": project, "title": title,
-                    "description": str(r.get("description") or ""), "labels": labels, "parent": parent,
+                    "description": str(r.get("description") or ""), "format": _format(r, what), "labels": labels, "parent": parent,
                     "type": str(r.get("type") or cfg.get("issue_type") or "Task")})
     return out
 
 
+def repeat(ctx, path, body=None, method=None):
+    """A call that may be made again whatever became of it: one that reads, or one that sets a value."""
+    try:
+        return call(ctx, path, body, method) or {}
+    except JiraError as e:
+        raise EffectError(str(e), retryable=e.status == 429 or (e.status or 0) >= 500) from None
+    except Exception as e:
+        raise EffectError(f"{type(e).__name__}: {e}", retryable=True) from None
+
+
+def children(ctx, parent) -> dict:
+    """`{title: key}` of the issues under `parent`. Its subtasks come from the issue itself, because the
+    search index is behind by some seconds; the children of an epic only from the search, newest first."""
+    subtasks = (repeat(ctx, f"issue/{parent}?fields=subtasks").get("fields") or {}).get("subtasks") or []
+    found = repeat(ctx, "search/jql", {"jql": f'parent = "{parent}" ORDER BY created DESC', "fields": ["summary"],
+                                       "maxResults": 100}).get("issues") or []
+    return {str((i.get("fields") or {}).get("summary") or "").strip(): i["key"] for i in [*found, *subtasks]}
+
+
 class JiraCreate:
-    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?}]}`, or one
-    ticket's fields at the top -> `{created: [{ref, ticket, url}]}`."""
+    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?}]}`, or one
+    ticket's fields at the top -> `{created: [{ref, ticket, url}]}`. With `find_existing: true` (for a
+    second try) an issue of the same title under the same parent is taken instead of creating one. A
+    failure half way has what was created in its result."""
 
     kind = "jira.create"
 
@@ -336,19 +457,29 @@ class JiraCreate:
             site, tickets = site_of(cfg), tickets_of(payload, cfg)
         except (JiraError, ValueError) as e:
             raise EffectError(str(e)) from None
+        there = {p: children(ctx, p) for p in dict.fromkeys(t["parent"] for t in tickets) if p} \
+            if payload.get("find_existing") is True else {}
         created = []
         for t in tickets:
+            key = there.get(t["parent"], {}).get(t["title"])
+            if key:
+                created.append({"ref": t["ref"], "ticket": key, "url": f"{site}/browse/{key}"})
+                continue
             fields = {"project": {"key": t["project"]}, "issuetype": {"name": t["type"]}, "summary": t["title"]}
             if t["description"].strip():
-                fields["description"] = adf(t["description"])
+                fields["description"] = _doc(t["description"], t["format"])
             if t["labels"]:
                 fields["labels"] = t["labels"]
             if t["parent"]:
                 fields["parent"] = {"key": t["parent"]}
             done = "; already created: " + ", ".join(f"{c['ref']} = {c['ticket']}" for c in created) if created else ""
-            key = send(ctx, "issue", {"fields": fields}, done).get("key")
-            if not key:
-                raise EffectError(f"Jira returned no key for {t['ref']} (check Jira){done}")
+            try:
+                key = send(ctx, "issue", {"fields": fields}, done).get("key")
+                if not key:
+                    raise EffectError(f"Jira returned no key for {t['ref']} (check Jira){done}")
+            except EffectError as e:
+                e.result = {"created": created} if created else None
+                raise
             created.append({"ref": t["ref"], "ticket": key, "url": f"{site}/browse/{key}"})
         return {"created": created}
 
@@ -376,3 +507,43 @@ class JiraComment:
             raise EffectError(str(e)) from None
         cid = send(ctx, f"issue/{ticket}/comment", {"body": adf(text)}).get("id")
         return {"comment": f"{site}/browse/{ticket}" + (f"?focusedCommentId={cid}" if cid else "")}
+
+
+class JiraUpdate:
+    """`{ticket, description?, assignee?, format?}` -> `{updated: <url>}`. Changes only what is given. A
+    description replaces the old one. `assignee` is an account id, or `me`: the account of the API token."""
+
+    kind = "jira.update"
+
+    @staticmethod
+    def _read(payload):
+        ticket = str(payload.get("ticket") or "")
+        if not KEY.fullmatch(ticket):
+            raise ValueError("the change needs ticket (an issue key such as ABC-12)")
+        fmt, who, text = _format(payload, "the change"), payload.get("assignee"), None
+        if payload.get("description") is not None:
+            text = _text(payload, "description", "the change")
+        if who is not None and not re.fullmatch(r"[\w:.-]+", str(who)):
+            raise ValueError("assignee must be an account id, or me")
+        if text is None and who is None:
+            raise ValueError("the change needs description or assignee")
+        return ticket, text, who, fmt
+
+    def describe(self, payload, ctx):
+        ticket, text, who, _ = self._read(payload)
+        return {"target": f"Jira {ticket}", "draft": "\n\n".join([*([f"Assignee: {who}"] if who else []), *([text] if text else [])])}
+
+    def send(self, payload, ctx):
+        try:
+            site, (ticket, text, who, fmt) = site_of(ctx.pack_config), self._read(payload)
+        except (JiraError, ValueError) as e:
+            raise EffectError(str(e)) from None
+        fields = {"description": _doc(text, fmt)} if text else {}
+        if who == "me":
+            who = repeat(ctx, "myself").get("accountId")
+            if not who:
+                raise EffectError("Jira did not say which account the token belongs to")
+        if who:
+            fields["assignee"] = {"accountId": who}
+        repeat(ctx, f"issue/{ticket}", {"fields": fields}, "PUT")
+        return {"updated": f"{site}/browse/{ticket}"}

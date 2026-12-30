@@ -1,0 +1,367 @@
+{
+ "workflow": "feature",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": [],
+       "jira": {
+        "type": "Any",
+        "level": -1
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answer": "ABC-3"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "jira": {
+        "type": "Story",
+        "level": 0
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "jira",
+    "answer": "jira"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "texts": {
+        "01": "# 01: Share a basket by link\n\n**Blocked by:** None\n",
+        "02": "# 02: Show who added what\n\n**Blocked by:** 01\n"
+       }
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:parent:ask:1",
+   "question": {
+    "text": "ABC-7 is itself a subtask, so nothing can be created under it.\nWhich Jira ticket should the tickets for Shared baskets go under? Reply with its key or link."
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "parent-read",
+   "worker": "feature-scout",
+   "inputs": {
+    "question": "ABC-3"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-jira:ask:1"
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.create",
+   "payload": {
+    "tickets": [
+     {
+      "ref": "01",
+      "project": "ABC",
+      "parent": "ABC-3",
+      "title": "01: Share a basket by link",
+      "description": "# 01: Share a basket by link\n\n**Blocked by:** None\n",
+      "format": "markdown",
+      "type": "Sub-task"
+     },
+     {
+      "ref": "02",
+      "project": "ABC",
+      "parent": "ABC-3",
+      "title": "02: Show who added what",
+      "description": "# 02: Show who added what\n\n**Blocked by:** 01\n",
+      "format": "markdown",
+      "type": "Sub-task"
+     }
+    ]
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "jira"
+ }
+}

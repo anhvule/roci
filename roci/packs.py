@@ -566,7 +566,7 @@ _SPACE_INPUT = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # A field of an intake entry's start form (`fields`, optional): the board draws one box per field and
 # sends the values as the goal's inputs under these names.
 FIELD_KINDS = ("text", "long_text", "link", "links", "choice")
-_FIELD_KEYS = {"name", "label", "kind", "required", "watch", "options", "options_from"}
+_FIELD_KEYS = {"name", "label", "kind", "required", "required_from", "watch", "options", "options_from"}
 _FORM_INPUTS = ("agent", "ai", "machine")     # inputs the board's form sets with its own selectors
 
 
@@ -591,6 +591,7 @@ def _check_fields(entry: dict, path: str, where: str) -> None:
         for k in ("required", "watch"):
             if not isinstance(f.get(k, False), bool):
                 raise _err(path, f"{at}.{k}", "must be true or false")
+        _str(f, "required_from", path, f"{at}.required_from", required=False)
         given = [k for k in ("options", "options_from") if k in f]
         if kind != "choice":
             if given:
@@ -643,6 +644,8 @@ def parse_pack_toml(data: dict, path: str, folder: str) -> Pack:
         e.setdefault("policy", "tap")
         if e["policy"] not in ("auto", "tap"):
             raise _err(path, f"effect[{i}].policy", "must be auto or tap")
+        if not isinstance(e.get("may_skip_tap", False), bool):
+            raise _err(path, f"effect[{i}].may_skip_tap", "must be true or false")
     schedules = _rows(data, "schedule", path, ("name", "cron", "goal_kind"))
     for i, s in enumerate(schedules):
         if len(s["cron"].split()) != 5:

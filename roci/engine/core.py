@@ -143,13 +143,16 @@ def _merge_guard_passes(store, registry, cmd: RequestEffect) -> bool:
 
 
 def _policy(store, registry, cmd: RequestEffect) -> str:
-    """§ 10: a command may tighten policy to tap, but `auto` over a tap kind is honoured only for
+    """§ 10: a command may tighten policy to tap, but `auto` over a tap kind is honoured only for a kind
+    whose pack says `may_skip_tap` (the goal's workflow then answers for the owner's yes), and for
     a merge or ready-for-review on a job with `auto_merge` whose pack merge guard passes."""
     base = registry.effect_policy(cmd.kind) if registry is not None else "tap"
     if cmd.policy == "tap":
         return "tap"
     if cmd.policy == "auto":
         if base == "auto":
+            return "auto"
+        if cmd.goal and registry is not None and (registry.effect_def(cmd.kind) or {}).get("may_skip_tap") is True:
             return "auto"
         if cmd.kind not in AUTO_MERGE_KINDS:
             return "tap"

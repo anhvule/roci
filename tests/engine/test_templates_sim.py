@@ -1,6 +1,8 @@
 import copy
 import json
 import os
+import shutil
+import tempfile
 import unittest
 
 from roci.engine.sim import Simulator, format_results, replay, run_pack_tests, run_test
@@ -39,6 +41,19 @@ class SamplePack(unittest.TestCase):
         results = run_pack_tests(SAMPLE)
         self.assertEqual(len(results), 3)
         self.assertTrue(all(r.ok for r in results), format_results(results))
+
+    def test_a_test_may_load_a_built_in_pack_besides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack = shutil.copytree(SAMPLE, os.path.join(tmp, "sample"))
+            path = os.path.join(pack, "tests", "timeout.json")
+            with open(path, encoding="utf-8") as f:
+                test = json.load(f)
+            for packs, ok in ((["jira"], True), (["jira", "core"], True), ([], True), (["no-such-pack"], False)):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({**test, "packs": packs}, f)
+                results = {r.name: r for r in run_pack_tests(pack)}
+                self.assertEqual((len(results), results["timeout.json"].ok), (3, ok), packs)
+            self.assertIn("no-such-pack", results["timeout.json"].failures[0])
 
     def test_wrong_expectation_fails_with_a_readable_message(self):
         reg = load_packs([SAMPLE])

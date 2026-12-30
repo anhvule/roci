@@ -827,7 +827,8 @@ def _effect_failed(conn, ev):
     attempt = int(ev.body.get("attempt") or (e["attempts"] or 0) + 1)
     retry = bool(ev.body.get("retryable")) and attempt <= 3     # 3 retries, 4 tries in all
     _update(conn, "effects", e["id"], state="pending" if retry else "failed", attempts=attempt,
-            result=_j({"error": str(ev.body.get("error", ""))[:2000]}), updated=ev.ts)
+            result=_j({"error": str(ev.body.get("error", ""))[:2000],
+                       **({"result": ev.body["result"]} if isinstance(ev.body.get("result"), dict) else {})}), updated=ev.ts)
 
 
 # timers

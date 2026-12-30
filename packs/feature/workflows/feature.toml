@@ -1,5 +1,6 @@
 # One feature, one goal: the scout reads, the griller asks in rounds, the planner writes the plan, the scout
 # compares it with the code, the owner approves, the writer writes the spec and the tickets, the owner approves.
+# With a Jira ticket on the form (and the Jira pack loaded) the tickets can be created under it.
 # Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py).
 name = "feature"
 title = "Plan a feature"
@@ -7,7 +8,7 @@ description = "Reads the sources of a feature, asks you in rounds, and writes a 
 starts = "The form \"Feature\" on the board."
 handles = ["feature"]
 start = "scout"
-manager_may = ["scout", "grill", "plan", "compare", "write"]
+manager_may = ["scout", "grill", "plan", "compare", "write", "texts", "keys"]
 
 [step.scout]
 type = "job"
@@ -115,7 +116,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 retries = 1
 then = "after_write"
-moves = { look = "it lacks a fact", write = "the tickets break the ticket rule" }
+moves = { look = "it lacks a fact", write = "the tickets break the ticket rule", "approve-jira" = "there is a Jira ticket to create them under", "approve-publish" = "the builder reads Jira", parent = "nothing can be created under the Jira ticket", "parent-needed" = "the builder reads Jira, and there is no ticket to create them under" }
 on.ok = "approve-tickets"
 on.partial = "approve-tickets"
 on.failed = "manager"
@@ -132,9 +133,94 @@ on.change = "tickets-words"
 on.drop = "end.dropped"
 on.text = "write"
 
+[step.approve-jira]
+type = "ask"
+note = "You approve the spec and the tickets, and choose whether they are created in Jira."
+text = "{facts.card}\n{facts.under}"
+options = [{ id = "approve", label = "Approve" }, { id = "jira", label = "Approve and create in Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+allow_text = true
+on.approve = "end.done"
+on.jira = "texts"
+on.change = "tickets-words"
+on.drop = "end.dropped"
+on.text = "write"
+
+[step.approve-publish]
+type = "ask"
+note = "You approve the spec and the tickets. The builder reads Jira, so they are created there."
+text = "{facts.card}\n{facts.under}"
+options = [{ id = "jira", label = "Approve and create in Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+allow_text = true
+on.jira = "texts"
+on.change = "tickets-words"
+on.drop = "end.dropped"
+on.text = "write"
+
+[step.parent]
+type = "ask"
+note = "Nothing can be created under the Jira ticket: asks you for another one."
+text = "{facts.parent_ask}\nWhich Jira ticket should the tickets for {goal.title} go under? Reply with its key or link."
+options = [{ id = "skip", label = "Go on without Jira" }]
+allow_text = true
+on.skip = "approve-tickets"
+on.text = "parent-read"
+
+[step.parent-needed]
+type = "ask"
+note = "The builder reads Jira and there is no ticket to create under: asks you for one."
+text = "{facts.parent_ask}\nWhich Jira ticket should the tickets for {goal.title} go under? Reply with its key or link."
+options = [{ id = "drop", label = "Drop the feature" }]
+allow_text = true
+on.drop = "end.dropped"
+on.text = "parent-read"
+
+[step.parent-read]
+type = "job"
+note = "The scout looks what kind of issue that Jira ticket is."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_parent"
+moves = { "approve-jira" = "it can hold the tickets", "approve-publish" = "it can, and the builder reads Jira", parent = "it cannot", "parent-needed" = "it cannot, and the builder reads Jira" }
+on.ok = "manager"
+on.partial = "manager"
+on.failed = "manager"
+on.lost = "manager"
+
 [step.tickets-words]
 type = "ask"
 note = "Your words go back to the writer."
 text = "What should change in the spec or the tickets for {goal.title}?"
 questions = [{ id = "change", text = "What should change?", allow_text = true }]
 on.answered = "write"
+
+[step.texts]
+type = "job"
+note = "Reads the ticket files, for the text of the Jira issues."
+worker = "feature-files"
+more_inputs = "files_inputs"
+retries = 1
+then = "after_texts"
+moves = { keys = "all of them are in Jira already" }
+on.ok = "jira"
+on.partial = "jira"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.jira]
+type = "wait"
+note = "One request creates all the issues. It waits for your tap."
+for = ["effect.sent", "effect.declined", "effect.failed"]
+do = "after_jira"
+moves = { keys = "the issues are created", "end.done" = "you declined, or it was a dry run: the ticket files stay", "approve-publish" = "you declined, and the builder reads Jira", "end.parked" = "Jira refused" }
+
+[step.keys]
+type = "job"
+note = "Writes the key of each Jira issue into its ticket file."
+worker = "feature-files"
+more_inputs = "files_inputs"
+retries = 1
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "manager"
+on.lost = "manager"

@@ -1483,13 +1483,17 @@ class Api:
 
     def _intake_row(self, pack, it: dict) -> dict:
         """One intake entry; `fields` only when it has a start form. A choice that takes its options
-        from the pack's config gets their names and nothing else of that config."""
+        from the pack's config gets their names and nothing else of that config; a field with
+        `required_from` is required while that key is true."""
         out = {k: it.get(k) for k in ("kind", "workflow", "describe")}
         if it.get("fields"):
             out["fields"] = [{"required": False, "watch": False, **f} for f in it["fields"]]
+            conf = pack_config(self.config, pack)
             for f in out["fields"]:
                 if "options_from" in f:
-                    f["options"] = option_names(pack_config(self.config, pack).get(f["options_from"]))
+                    f["options"] = option_names(conf.get(f["options_from"]))
+                if "required_from" in f:
+                    f["required"] = f["required"] or conf.get(f["required_from"]) is True
         return out
 
     def _effects(self) -> list:

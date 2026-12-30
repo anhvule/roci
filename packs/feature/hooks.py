@@ -12,19 +12,27 @@ object. What outlives a job is in the goal's facts:
     problem                        {step, text, jobs}: why a report was sent back, and how often
     compared                       true once the plan of this leg was compared with the code
     card                           the text of the approval
-    tickets, phases                the ticket list (ticket rule: `ticket_problem`) and what comes later
+    tickets, phases                the ticket list (ticket rule: `ticket_problem`) and what comes later. A
+                                   ticket that is in Jira has its key in `jira`
+    parent       {key, level} or {key, why}: the Jira ticket to create under, as the scout found it
+    parent_ask, under              why another one is asked for; the line on the card that says where they go
 """
 
 import re
 
-from roci.model import Advance, SetFact, goal_docs_namespace, validate_question
+from roci.model import Advance, RequestEffect, SetFact, goal_docs_namespace, validate_question
 
-ROLE = {"scout": "scout", "look": "scout", "compare": "scout", "grill": "griller", "plan": "planner", "write": "writer"}
+ROLE = {"scout": "scout", "look": "scout", "compare": "scout", "parent-read": "scout",
+        "grill": "griller", "plan": "planner", "write": "writer"}
 KINDS = ("already built", "built differently", "no longer possible")
 MINUTES = 30            # a ticket is one pull request a person reviews in about this time
 SENT_BACK_MAX = 2       # a report that is still wrong after that goes to the manager
 LIST_MAX = 12           # lines of one list on a card
 SOURCES = (("figma", "Figma"), ("slack", "Slack thread"), ("notion", "Notion page"), ("links", "Link"))
+APPROVALS = ("approve-tickets", "approve-jira", "approve-publish")     # the second approval: without Jira, with it, only with it
+CREATE = "jira.create"
+KEY = re.compile(r"[A-Z][A-Z0-9_]+-[1-9]\d*")
+LEVELS = {"epic": 1, "story": 0, "task": 0, "bug": 0, "subtask": -1, "sub-task": -1}      # Jira's hierarchyLevel, by name
 
 TASKS = {
     "scout": "Read every source below and the parts of the repo the feature touches. Then write report.md: what each source "
@@ -35,15 +43,19 @@ TASKS = {
     "compare": "Read plan.md and report.md first (`roci doc get plan.md`). Then compare the plan with the repo: list each thing "
                "the plan wants that the code already does, does in another way, or no longer allows. Leave out the "
                "differences that are known already. Read no sources. Add what you found to report.md.",
+    "parent-read": "Open the Jira ticket that the question names and report what kind of issue it is, or under `failed` why you "
+                   "could not. Read nothing else, and leave report.md as it is.",
 }
 _SCOUTED = '"not_read": ["<what you did not read, and why>"], "differences": [{"what": "<one line>", "where": "<file:line>"}]'
 _SORTED = ('"sorted": [{"id": "D1", "kind": "already built" | "no longer possible", "settled": "<how the plan deals with it>"}, '
            '{"id": "D2", "kind": "built differently", "documents": "<what they say>", "code": "<what it does>"}]')
 _COMMON = '"assumptions": ["<what you took as given>"], "scout": "<a question for the scout, only if you need one more look>"'
+_JIRA = '"jira": {"type": "<the issue type of the Jira ticket>", "level": <its hierarchyLevel: 1 for an epic, 0 for a story or task, -1 for a subtask>}'
 REPORTS = {
     "scout": '{"commit": "<the commit>", "read": ["<source>"], "failed": [{"source": "<link>", "kind": "jira" | "figma" | "slack" | '
-             '"notion" | "link", "why": "<why>"}], ' + _SCOUTED + "}",
+             '"notion" | "link", "why": "<why>"}], ' + _JIRA + ", " + _SCOUTED + "}",
     "look": '{"commit": "<the commit>", "not_read": ["<what you did not read, and why>"]}',
+    "parent-read": "{" + _JIRA + ', "failed": [{"source": "<the ticket>", "kind": "jira", "why": "<why>"}]}',
     "compare": '{"commit": "<the commit>", ' + _SCOUTED + "}",
     "grill": '{"questions": [{"id": "<short-id>", "text": "<the question>", "options": [{"id": "A", "label": "<answer>", '
              '"recommended": true}, {"id": "B", "label": "<answer>"}], "allow_text": true}], ' + _SORTED + ", " + _COMMON + "}",
@@ -63,8 +75,11 @@ def check_config(config) -> list:
             if not isinstance(config.get(k), list) or not all(isinstance(x, str) and x for x in config[k])]
     if not isinstance(config.get("browser_tool"), str):
         out.append("browser_tool: must be the name of a tool")
-    if not isinstance(config.get("user_settings"), bool):
-        out.append("user_settings: must be true or false")
+    out += [f"{k}: must be true or false" for k in ("user_settings", "builder_reads_jira") if not isinstance(config.get(k), bool)]
+    if not isinstance(config.get("ready_marker"), str):
+        out.append("ready_marker: must be text")
+    if not isinstance(config.get("subtask_type"), str) or not config["subtask_type"].strip():
+        out.append("subtask_type: must be the name of an issue type")
     repos, seen = config.get("repos"), set()
     if not isinstance(repos, list):
         return out + ["repos: must be a list of tables"]
@@ -115,7 +130,7 @@ def _words(q) -> str:
 
 def _change(view) -> str:
     """What the owner wants changed in the document this step writes; empty once it was approved."""
-    steps = ("approve-tickets", "tickets-words") if view.step == "write" else ("approve-plan", "plan-words")
+    steps = (*APPROVALS, "tickets-words") if view.step == "write" else ("approve-plan", "plan-words")
     rows = _asked(view, *steps)
     return _words(rows[-1][1]) if rows else ""
 
@@ -123,7 +138,7 @@ def _change(view) -> str:
 def _decided(view) -> str:
     """Every question of the rounds with its answer, and every change the owner asked for, oldest first."""
     out = []
-    for step, q in _asked(view, "round", "approve-plan", "plan-words", "approve-tickets", "tickets-words"):
+    for step, q in _asked(view, "round", "approve-plan", "plan-words", *APPROVALS, "tickets-words"):
         if step == "round":
             out += [f"{p['text']} -> {(q['answers'].get(p['id']) or {}).get('text')}"
                     for p in q.get("questions") or [] if q.get("answers")]
@@ -186,6 +201,8 @@ def route(view):
 def job_inputs(view) -> dict:
     c, repo, inp, f, step = _pack(view).config, _repo(view), view.inputs, view.facts, view.step
     problem = f.get("problem") or {}
+    if c["builder_reads_jira"] and not view.registry.effect_def(CREATE):
+        raise ValueError("builder_reads_jira = true needs the Jira pack in [packs] paths")
     out = {"role": ROLE[step], "task": {"scout": "read"}.get(step, step), "title": view.goal.get("title") or "",
            "docs": goal_docs_namespace(view.goal), "notes": inp.get("notes") or "none", "report_as": REPORTS[step],
            "repo": repo["name"], "repo_path": repo["path"], "branch": repo.get("branch") or "main",
@@ -197,6 +214,10 @@ def job_inputs(view) -> dict:
         lists = {k: v if isinstance(v, list) else [v] for k, v in ((k, inp.get(k) or []) for k, _ in SOURCES)}
         rows = [f"Jira ticket: {inp['jira']}"] if inp.get("jira") else []
         rows += [f"{label}: {u}" for k, label in SOURCES for u in lists[k]]
+        if step == "parent-read":
+            asked = _jira_words(view)
+            return {**out, "task_text": TASKS[step], "question": asked, "sources": f"- Jira ticket: {asked}", "given": "", "links": [],
+                    "figma": False, "browser_tool": "", "source_tools": c["source_tools"], "user_settings": c["user_settings"]}
         given = [_words(q) for _, q in _asked(view, "figma") if _words(q)]
         return {**out, "task_text": TASKS[step], "question": (f.get("look") or {}).get("question") or "none",
                 "sources": "\n".join(f"- {r}" for r in rows) or "none: there are only the notes and the repo",
@@ -271,6 +292,8 @@ def after_scout(view, job, now):
     data = _data(job)
     figma = [f"{x.get('source')}: {x.get('why')}" for x in _dicts(data.get("failed")) if x.get("kind") == "figma"]
     facts = _found(view, job, data, "scout")
+    if view.inputs.get("jira"):
+        facts["parent"] = _jira_ticket(view, job)
     if figma:
         return _go(view, "figma", "Figma could not be read", figma=_lines(figma), **facts)
     return _go(view, None, "", **facts)
@@ -425,6 +448,7 @@ def after_write(view, job, now):
     data = _data(job)
     keep = ("id", "title", "minutes", "blocked_by", "covers")
     tickets = [{k: t[k] for k in keep if k in t} for t in _dicts(data.get("tickets"))]
+    there = {(t["id"], t["title"]): t["jira"] for t in view.facts.get("tickets") or [] if t.get("jira")}
     phases = [{k: str(p.get(k) or "") for k in ("title", "what")} for p in _dicts(data.get("phases"))]
     problem = problem or ticket_problem(view, tickets, _pack(view).config["ticket_cap"])
     if problem:
@@ -433,4 +457,117 @@ def after_write(view, job, now):
     head = f"{len(tickets)} ticket{'' if len(tickets) == 1 else 's'} for {view.goal.get('title')}:\n" + "\n".join(rows)
     if phases:
         head += "\nLater phases:\n" + _lines([f"{p['title']}: {p['what']}" for p in phases], "spec.md")
-    return _go(view, None, "", problem=None, tickets=tickets, phases=phases, card=_card(view, head, facts), **facts)
+    tickets = [{**t, **({"jira": there[t["id"], t["title"]]} if (t["id"], t["title"]) in there else {})} for t in tickets]
+    to, more = _approval(view, view.facts.get("parent") or {})
+    return _go(view, to, "the tickets are written", problem=None, tickets=tickets, phases=phases,
+               card=_card(view, head, facts), **facts, **more)
+
+
+# --- the tickets in Jira --------------------------------------------------------------------------
+
+def _jira_words(view) -> str:
+    """The Jira ticket to create under, as the owner gave it: on the form, or in the newest answer to the
+    question for another one. Empty when they said to go on without."""
+    rows = _asked(view, "parent", "parent-needed")
+    if not rows:
+        return str(view.inputs.get("jira") or "").strip()
+    return _words(rows[-1][1])
+
+
+def _jira_key(words) -> str:
+    m = KEY.search(words) or KEY.search(words.upper())
+    return m[0] if m else ""
+
+
+def _jira_ticket(view, job) -> dict:
+    """The fact `parent`, from what the scout reported of the ticket."""
+    data, key = _data(job), _jira_key(_jira_words(view))
+    d = data.get("jira") if isinstance(data.get("jira"), dict) else {}
+    level = d.get("level") if type(d.get("level")) is int else LEVELS.get(str(d.get("type")).lower())
+    if level is not None:
+        return {"key": key, "level": level}
+    why = [str(x.get("why")) for x in _dicts(data.get("failed")) if x.get("kind") == "jira"]
+    return {"key": key, "why": why[0] if why else "the scout did not say what kind of issue it is"}
+
+
+def _approval(view, parent) -> tuple:
+    """`(the step of the second approval, its facts)`; or the question for a ticket the new ones can go under."""
+    words, only = _jira_words(view), _pack(view).config["builder_reads_jira"]
+    if not view.registry.effect_def(CREATE) or not (words or only):
+        return "approve-tickets", {}
+    key, level = _jira_key(words), parent.get("level")
+    if not words:
+        why = "The builder reads its tickets from Jira, and this feature has no Jira ticket."
+    elif not key:
+        why = f"{words[:80]!r} names no Jira ticket."
+    elif parent.get("key") != key or level is None:
+        why = f"{key} could not be read: {parent.get('why') or 'the scout did not look at it'}."
+    elif level < 0:
+        why = f"{key} is itself a subtask, so nothing can be created under it."
+    elif level > 1:
+        why = f"{key} is above an epic, so no ticket can be created right under it."
+    else:
+        kind = "child issues" if level else "subtasks"
+        return "approve-publish" if only else "approve-jira", {"under": f"In Jira they go under {key}, as {kind}."}
+    return "parent-needed" if only else "parent", {"parent_ask": why}
+
+
+def after_parent(view, job, now):
+    parent = _jira_ticket(view, job) if _over(job) else {"key": _jira_key(_jira_words(view)), "why": "the job that looks failed"}
+    to, more = _approval(view, parent)
+    return _go(view, to, "the scout looked at the Jira ticket", parent=parent, **more)
+
+
+def files_inputs(view) -> dict:
+    return {"task": view.step, "tickets": [{k: t[k] for k in ("id", "title", "jira") if k in t} for t in view.facts.get("tickets") or []]}
+
+
+def _jira_text(text, ticket, titles, marker) -> str:
+    """The text of an issue: the ticket's file, without the ready marker, and with what blocks it named."""
+    if marker.strip():
+        lines = []
+        for line in text.split("\n"):
+            left = re.sub(re.escape(marker.strip()), "", line, flags=re.I)
+            if left == line or left.strip():
+                lines.append(line if left == line else left.rstrip())
+        text = "\n".join(lines)
+    named = " ".join(ln for ln in text.split("\n") if "blocked by" in ln.lower())
+    unnamed = [b for b in ticket.get("blocked_by") or [] if not re.search(rf"(?<!\w){re.escape(b)}(?!\w)", named)]
+    return text + (f"\nBlocked by: {', '.join(titles[b] for b in unnamed)}\n" if unnamed else "")
+
+
+def after_texts(view, job, now):
+    """One request for every ticket that is not in Jira yet. After a failed one, the effect first looks whether
+    an issue it is not sure of is there."""
+    if not _over(job):
+        return []
+    f, c, texts = view.facts, _pack(view).config, _data(job).get("texts") or {}
+    titles = {t["id"]: " ".join(f"{t['id']}: {t['title']}".split())[:255] for t in f["tickets"]}
+    parent = f["parent"]
+    rows = [{"ref": t["id"], "project": parent["key"].rpartition("-")[0], "parent": parent["key"], "title": titles[t["id"]],
+             "description": _jira_text(texts[t["id"]], t, titles, c["ready_marker"]), "format": "markdown",
+             **({} if parent["level"] else {"type": c["subtask_type"]})} for t in f["tickets"] if not t.get("jira")]
+    if not rows:
+        return _go(view, "keys", "all tickets are in Jira already")
+    again = any(e["kind"] == CREATE and e["state"] == "failed" for e in view.effects)
+    return [RequestEffect(goal=view.id, kind=CREATE, key=view.key("jira"),
+                          payload={"tickets": rows, **({"find_existing": True} if again else {})})]
+
+
+def after_jira(view, event, now):
+    """What became of the newest request: its state says it, whichever effect of the goal the event is about."""
+    mine = [e for e in view.effects if e["kind"] == CREATE]
+    if not mine or mine[-1]["state"] not in ("sent", "declined", "failed"):
+        return []
+    e, only = mine[-1], _pack(view).config["builder_reads_jira"]
+    result = e.get("result") or {}
+    made = {c.get("ref"): c.get("ticket") for c in _dicts((result.get("result") or {}).get("created"))}
+    tickets = [{**t, "jira": made[t["id"]]} if made.get(t["id"]) else t for t in view.facts["tickets"]]
+    if e["state"] == "failed":
+        return _go(view, "end.parked", f"the tickets were not all created in Jira: {str(result.get('error'))[:400]}", tickets=tickets)
+    if e["state"] == "declined":
+        return _go(view, "approve-publish" if only else "end.done", "you declined to create the tickets in Jira")
+    if result.get("dry_run"):
+        return _go(view, "end.parked" if only else "end.done",
+                   f"nothing was created in Jira: {CREATE} is not in [effects] live")
+    return _go(view, "keys", "the tickets are in Jira", tickets=tickets)

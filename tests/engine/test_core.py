@@ -141,6 +141,14 @@ class Apply(unittest.TestCase):
                                "m5": ("tap", "waiting_tap")})
         self.assertEqual(seen[0], ("G-1", "github.pr.merge", {"ok": True}))
 
+    def test_a_kind_that_may_skip_the_tap_does_so_only_when_a_workflow_asks(self):
+        s, reg = self.merge_store(None)
+        reg.effects["note.send"] = {**reg.effects["note.send"], "policy": "tap", "may_skip_tap": True}
+        apply(s, [RequestEffect(key=f"n{i}", goal=g, kind=k, policy=p) for i, (g, k, p) in enumerate((
+            ("G-1", "note.send", "auto"), ("G-1", "note.send", None), ("G-1", "note.send", "tap"),
+            (None, "note.send", "auto"), ("G-1", "github.pr.merge", "auto")))], T0, reg)
+        self.assertEqual([e["policy"] for e in s.list_effects()], ["auto", "tap", "tap", "tap", "tap"])
+
     def test_auto_merge_without_or_with_a_raising_guard_is_tap(self):
         for guard in (None, lambda view, effect: 1 / 0, lambda view, effect: "yes"):
             s, reg = self.merge_store(guard)

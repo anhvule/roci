@@ -1,5 +1,5 @@
-# Jira Cloud: a trigger that watches the issues your goals link to, and two effects other packs'
-# workflows can use (`jira.create`, `jira.comment`). With `mentions = true`, a comment that mentions
+# Jira Cloud: a trigger that watches the issues your goals link to, and three effects other packs'
+# workflows can use (`jira.create`, `jira.comment`, `jira.update`). With `mentions = true`, a comment that mentions
 # you starts a goal: a reader with read-only Jira tools drafts a reply, which waits for your tap.
 # Loaded only by an instance that lists this folder in `[packs] paths`. Set `site`, `email` and
 # the token there, under `[pack.jira]` (see README-dev.md, "The Jira pack").
@@ -26,6 +26,7 @@ mention_of = ""               # the account id to look for, when the token belon
 [effect_titles]
 "jira.create" = "new Jira issues"
 "jira.comment" = "a Jira comment"
+"jira.update" = "a change to a Jira issue"
 
 [[trigger]]
 name = "jira"
@@ -58,3 +59,9 @@ policy = "tap"
 kind = "jira.comment"
 class = "adapters.jira.JiraComment"
 policy = "tap"
+
+[[effect]]
+kind = "jira.update"
+class = "adapters.jira.JiraUpdate"
+policy = "tap"
+may_skip_tap = true           # a workflow may ask for no tap where the owner's approval came before
