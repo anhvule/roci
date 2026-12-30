@@ -240,12 +240,46 @@ python3 core/bin/roci test packs/repo-check --with core/packs/core
 | `title`, `description` | no | Display text for board and docs. |
 | `space` | no | `"shared"`, `"per_goal"`, a group name (`a-z 0-9 -`), or a table `{ <kind> = "per_goal", default = "shared" }`. |
 | `space_by_input` | no | Input key name (`a-z 0-9 _`) to group goals sharing that input value. |
-| `intake` | no | List of `{ kind = "...", workflow = "...", describe = "..." }` tables so frontdoor/chat/CLI intake can start your workflows. |
+| `intake` | no | List of `{ kind = "...", workflow = "...", describe = "..." }` tables so frontdoor/chat/CLI intake can start your workflows. An entry may carry `fields`: the board then draws a form for it (below). |
 | `answerer` | no | Optional worker name that attempts to answer worker questions before escalating to the owner. |
 | `[config]` | no | Default pack config values (overridable per instance in `instance/<name>.toml` under `[pack.<name>]`). |
 | `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
 | `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
 | `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto" }`. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
+
+**A form for starting a goal.** An `intake` entry with a list of `fields` gets a form under
+"Start goal" on the board: a title and one box per field, instead of the title and one text box. An
+entry without `fields` keeps the text box. With several keys per field, write the entries as tables:
+
+```toml
+[[intake]]
+kind = "repo-check"
+workflow = "repo-check"
+describe = "Check a repo and report findings"
+fields = [
+  { name = "target", label = "Repository", kind = "choice", options_from = "repos", required = true },
+  { name = "ticket", label = "Ticket", kind = "link", watch = true },
+  { name = "focus", label = "Focus on", kind = "long_text" },
+]
+
+[config]
+repos = [{ name = "app", path = "/path/to/app" }]
+```
+
+| Field key | Required | Notes |
+|---|---|---|
+| `name` | yes | The input's name (`a-z 0-9 _`), read as `{goal.inputs.<name>}`. Not `agent`, `ai` or `machine`: the form sets those itself. |
+| `label` | yes | The text over the box. |
+| `kind` | yes | `text`, `long_text`, `link` (must start with `http://` or `https://`), `links` (one per line; the input is a list) or `choice`. |
+| `required` | no | `true` stops the submit while the field is empty, with a message at the field. Default `false`. |
+| `watch` | no | `true` also puts the value into the goal's links under the same name, so events about it reach the goal (a ticket or a PR). Default `false`. Works for any kind: a ticket key can be a `text`. |
+| `options` | for `choice` | A list of words. |
+| `options_from` | for `choice` | Instead of `options`: the key of the pack's `[config]` that holds them, a list of words or of tables with a `name`. An instance sets its own under `[pack.<name>]`. Only the names are shown, and the chosen name is the input. |
+
+Every field is an input of the goal, also an empty one (`""`, or `[]` for `links`), so a template may
+name an optional field. The board does these checks; a goal started another way (CLI, HTTP, a
+schedule, chat) is not checked against the fields and may lack an input. A field with a missing or
+unknown key fails the pack's load, with the file and the field in the message.
 
 ### `workers/<name>.toml`
 | Key | Required | Notes |

@@ -3,25 +3,16 @@
 name = "sample"
 version = "0.1.0"
 space = { sample = "per_goal", default = "shared" }
-
-[[intake]]
-kind = "sample"
-workflow = "sample-flow"
-describe = "Split a sample goal into parts"
-
-# An entry with fields: the board draws a form for it, with one field per kind.
-[[intake]]
-kind = "sample-form"
-workflow = "sample-flow"
-describe = "Start a sample goal from a form"
-fields = [
-  { name = "ticket", label = "Ticket", kind = "link", required = true, watch = true },
-  { name = "place", label = "Place", kind = "choice", options_from = "places", required = true },
-  { name = "size", label = "Size", kind = "choice", options = ["small", "large"] },
-  { name = "sources", label = "Sources", kind = "links" },
-  { name = "owner", label = "Who asked", kind = "text" },
-  { name = "notes", label = "Notes", kind = "long_text" },
-]
+intake = [{ kind = "sample", workflow = "sample-flow", describe = "Split a sample goal into parts" },
+          # an entry with fields: the board draws a form for it, with one field of each kind
+          { kind = "sample-form", workflow = "sample-flow", describe = "Start a sample goal from a form", fields = [
+            { name = "ticket", label = "Ticket", kind = "link", required = true, watch = true },
+            { name = "place", label = "Place", kind = "choice", options_from = "places", required = true },
+            { name = "size", label = "Size", kind = "choice", options = ["small", "large"] },
+            { name = "sources", label = "Sources", kind = "links" },
+            { name = "owner", label = "Who asked", kind = "text" },
+            { name = "notes", label = "Notes", kind = "long_text" },
+          ] }]
 
 [config]
 places = [{ name = "north", path = "/srv/north" }, { name = "south", path = "/srv/south" }]
