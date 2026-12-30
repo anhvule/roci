@@ -308,7 +308,7 @@
   },
   {
    "type": "Ask",
-   "key": "G-1:card:ask:1",
+   "key": "G-1:card:ask:2",
    "question": {
     "options": [
      {
@@ -320,7 +320,8 @@
       "label": "Drop"
      }
     ],
-    "allow_text": true
+    "allow_text": true,
+    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: failed on 4.1.0 (the tag before): the bug is also present on 4.1.0.\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** failed on 4.1.0: the bug is also present on 4.1.0\n\nPriority: High (band P2). It was P1 as new in this release, and it is also present on 4.1.0.\n\nReply with words to change it."
    }
   },
   {
@@ -329,8 +330,13 @@
    "payload": {
     "tickets": [
      {
+      "ref": "bug",
+      "project": "ABC",
+      "type": "Bug",
       "priority": "High",
-      "title": "Checkout closes the app"
+      "title": "Checkout closes the app",
+      "description": "**Reproduction:** proven\n**Control run:** failed on 4.1.0: the bug is also present on 4.1.0",
+      "format": "markdown"
      }
     ]
    }

@@ -301,7 +301,7 @@
   },
   {
    "type": "Ask",
-   "key": "G-1:card:ask:1",
+   "key": "G-1:card:ask:2",
    "question": {
     "options": [
      {
@@ -317,7 +317,8 @@
       "label": "Drop"
      }
     ],
-    "allow_text": true
+    "allow_text": true,
+    "text": "The bug report for Checkout is drafted (report.md). Verdict: cannot-reproduce.\n\nThe analyst read it as fix; the investigator's verdict is cannot-reproduce.\nReproduction: not verified. The investigator could not make it fail on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: not run.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nCheckout closes the app\n\n**Reproduction:** not verified: the investigator could not make it fail\n\nReply with words to change it."
    }
   },
   {
