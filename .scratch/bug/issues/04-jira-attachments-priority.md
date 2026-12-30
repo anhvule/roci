@@ -12,7 +12,7 @@
 
 **Blocked by:** 01, 08
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Without `priorities` the priority field is left alone and the band is a line of the text
 - [ ] Scenario tests in `packs/bug/tests` cover what the list above names
