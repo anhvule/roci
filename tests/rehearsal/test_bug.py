@@ -75,6 +75,9 @@ class BugTest(RehearsalCase):
             e = home.wait_event("effect.requested", lambda e: e["goal"] == goal and e["body"]["kind"] == "jira.create", timeout=60)
             row = e["body"]["payload"]["tickets"][0]
             self.assertEqual((e["body"]["policy"], row["title"], row["project"], row["type"]), ("tap", "The total is wrong after a refund", "ABC", "Bug"))
+            docs = os.path.join(home.state, "packs", "bug", "store")
+            self.assertEqual([os.path.relpath(p, docs).partition(os.sep)[2] for p in row["attachments"]], [os.path.join("evidence", "description.md")])
+            self.assertTrue(all(os.path.isfile(p) for p in row["attachments"]), "the tracker's effect takes only files that are there")
             home.client.post(f"/v1/effects/{e['body']['effect']}/approve", {"via": "board"})
             home.wait_event("goal.state", lambda e: e["goal"] == goal and e["body"]["state"] == "done", timeout=60)
 

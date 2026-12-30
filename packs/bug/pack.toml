@@ -13,7 +13,7 @@ space = "shared"
 repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>" }
 source_tools = []             # what the analyst may call to read the crash source and the tracker: reading tools only
 report_template = "templates/report.md"    # a text file the bug report follows (a path beside the instance's config, or absolute)
-tracker = {}                  # { project, type } of the bug report. Not set: what the tracker's own pack is set to
+tracker = {}                  # { project, type, team, labels, priorities = { P1 = "<the tracker's name>", ... } } of the bug report. Not set: what the tracker's own pack is set to
 spend_limit = 10              # in US dollars, as the usage ledger counts them: at this much for one bug you are asked before it goes on. 0: no limit
 remind_after = ["1d", "3d"]   # a question that waits for you is said again after each of these. []: never
 

@@ -125,11 +125,19 @@
         "cause": "- The total is nil. [src/cart.py:2]",
         "tried": "",
         "do": "",
-        "intended": ""
+        "intended": "",
+        "covered": ""
        },
        "report": {
         "title": "Checkout closes the app",
         "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g1/evidence/issue.md"
+        ],
+        "unchecked": [],
+        "held": []
        }
       }
      }
@@ -152,8 +160,26 @@
    "actor": "you",
    "body": {
     "by": "you",
-    "option": "create",
-    "answer": "create"
+    "option": "comment",
+    "answer": "comment"
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-1",
+    "result": {
+     "comment": "https://t.example/browse/ABC-7?focusedCommentId=77"
+    }
    }
   }
  ],
@@ -197,8 +223,8 @@
    "question": {
     "options": [
      {
-      "id": "create",
-      "label": "Create the bug report"
+      "id": "comment",
+      "label": "Comment on the issue"
      },
      {
       "id": "drop",
@@ -211,23 +237,26 @@
   {
    "type": "RequestEffect",
    "key": "G-1:publish:jira:1",
-   "kind": "jira.create",
+   "kind": "jira.comment",
    "payload": {
-    "tickets": [
-     {
-      "ref": "bug",
-      "project": "ABC",
-      "type": "Bug",
-      "title": "Checkout closes the app",
-      "description": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
-      "format": "markdown"
-     }
+    "ticket": "ABC-7",
+    "text": "Checkout closes the app\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+    "attachments": [
+     "/state/packs/bug/store/bug-g1/evidence/issue.md"
     ]
    }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:publish:goto:1",
+   "to": "end.done"
   }
  ],
  "expect_goal": {
-  "state": "waiting_you",
-  "step": "publish"
+  "state": "done",
+  "step": "end.done",
+  "facts": {
+   "comment": "https://t.example/browse/ABC-7?focusedCommentId=77"
+  }
  }
 }

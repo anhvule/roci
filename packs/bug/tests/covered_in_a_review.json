@@ -1,0 +1,171 @@
+{
+ "workflow": "bug-investigation",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "events": [
+  {
+   "type": "goal.created",
+   "actor": "core",
+   "body": {
+    "kind": "bug-investigation",
+    "pack": "bug",
+    "workflow": "bug-investigation",
+    "title": "Checkout",
+    "words": "",
+    "parent": "G-7",
+    "inputs": {
+     "repo": "shop",
+     "release": "4.2.0",
+     "crash": "https://crashes.example/c1",
+     "band": "P2"
+    },
+    "links": {},
+    "space": "shared",
+    "step": "locate"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": "",
+        "covered": "ABC-9"
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g1/evidence/crash.md"
+        ],
+        "unchecked": [],
+        "held": []
+       }
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:check:job:1",
+   "step": "check"
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:check:goto:1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ }
+}

@@ -7,7 +7,9 @@
 - `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
 - `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
 
-It reads and writes documents through `roci doc` only. Python 3.9 can run it: it starts with the `python3` of the
+`check` and `report` also say which documents and files of the evidence may go along with the bug report (`evidence`).
+
+It reads and writes documents through `roci doc` only; the evidence it reads where it lies, because those files are sent. Python 3.9 can run it: it starts with the `python3` of the
 session's PATH.
 """
 
@@ -34,11 +36,16 @@ URL = re.compile(r"https?://\S+")
 USER = re.compile(r"[\w.+-]+@(?!\d)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 NOT_VERIFIED = "not verified: found by reading the evidence and the code, and nothing was run"
 FETCH_TIMEOUT_S = 120
+SNIFF = 8000                # a file with a zero byte this early is no text, as git decides it
 
 
 class BugFiles:
     def __init__(self, worker=None):
-        self.worker = worker
+        self.worker, self.store = worker, None
+
+    def before_start(self, job, worker, ctx):
+        """The folder of the goal's documents, for the evidence: `roci doc` gives their text, not where they lie."""
+        self.store = os.path.join(os.path.abspath(ctx.state_dir), "packs", "bug", "store", "bug-g" + job["goal"].rpartition("-")[2])
 
     def kickoff(self, job, worker):
         return ""
@@ -50,7 +57,7 @@ class BugFiles:
         return ""
 
     def extra_args(self, job, worker, agent):
-        return [os.path.abspath(__file__)]
+        return [os.path.abspath(__file__)] + ([self.store] if self.store else [])
 
     def observe(self, job, session, ctx):
         return []
@@ -200,6 +207,10 @@ def check(text, build, lines_of, names):
         bad.append("There must be the line `**Crash:** yes` or `**Crash:** no`.")
     if len(sure) != 1 or sure[0] not in CONFIDENCE:
         bad.append("There must be the line `**Confidence:** <one of {}>`.".format(", ".join(CONFIDENCE)))
+    covered = [v.strip("` ") for v in _field(top, "Covered by")]
+    d["covered"] = "" if not covered or not covered[0] or NONE.fullmatch(covered[0]) else covered[0]
+    if len(covered) > 1:
+        bad.append("There may be only one line `**Covered by:**`.")
     heads = {key: "## " + head.capitalize() for head, key in HEADS.items()}
     needed = ["what", "observation", *(["cause"] if d["verdict"] != "cannot-reproduce" else []), *NEEDS.get(d["verdict"], ())]
     bad += ["The part `{}` is missing or empty.".format(heads[k]) for k in needed if not d[k]]
@@ -243,8 +254,58 @@ def finish(text, roci):
     return {"report": {"title": title, "text": body}}
 
 
-def check_job(inputs, roci):
-    names = [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+# --- the evidence that goes along with the bug report -------------------------------------------------
+
+def _names(roci):
+    return [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+
+
+def _refused(path):
+    """Why a file cannot be attached, as the tracker's effect would refuse it; empty when it can."""
+    if not os.path.isabs(path):
+        return "it has no full path"
+    if os.path.islink(path):
+        return "it is a link"
+    if os.path.isdir(path):
+        return "it is a folder"
+    if not os.path.isfile(path):
+        return "there is no file"
+    if re.search(r'["\\\x00-\x1f]', os.path.basename(path)):
+        return "a quote, a backslash or a line break is in its name"
+    return ""
+
+
+def evidence(names, store, attachments=""):
+    """What may be attached to the bug report: `{files: [path], unchecked: [path], held: [{file, why}]}`.
+
+    `names`: the documents of the goal, of which those under `evidence/` count; `store`: the folder they lie in;
+    `attachments`: the files of the form, one path per line. A text that holds what looks like an identifier of a user
+    stays behind (`held`), as the report would be refused. A picture or a recording cannot be read for that: it goes
+    along and is named (`unchecked`)."""
+    rows = [(n, os.path.join(store, *n.split("/")) if store else "") for n in sorted(names) if n.startswith("evidence/")]
+    rows += [(line.strip(), os.path.expanduser(line.strip())) for line in attachments.splitlines() if line.strip()]
+    out = {"files": [], "unchecked": [], "held": []}
+    for name, path in dict.fromkeys(rows):
+        why, text = _refused(path) if path else "its file is not on this machine", None
+        if not why:
+            try:
+                with open(path, "rb") as f:
+                    head = f.read(SNIFF)
+                    text = None if b"\0" in head else (head + f.read()).decode("utf-8", "replace")
+            except OSError:
+                why = "it may not be read"
+        if not why and text is not None and user_ids(text):
+            why = "it holds what looks like an identifier of a user"
+        if why:
+            out["held"].append({"file": name, "why": why})
+        else:
+            out["files"].append(path)
+            out["unchecked"] += [path] if text is None else []
+    return out
+
+
+def check_job(inputs, roci, store=""):
+    names = _names(roci)
     if "diagnosis.md" not in names:
         return {"problems": ["There is no document diagnosis.md."]}
     repo = os.path.expanduser(inputs["repo_path"])
@@ -257,7 +318,8 @@ def check_job(inputs, roci):
         return {"problems": bad}
     values = {k: v for k, v in found.items() if isinstance(v, str)}
     text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], "reproduction": NOT_VERIFIED})
-    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found}
+    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found,
+            "evidence": evidence(names, store, inputs.get("attachments") or "")}
 
 
 # --- a bug list -----------------------------------------------------------------------------------
@@ -339,18 +401,20 @@ def list_job(roci):
     return {"problems": bad} if bad else found
 
 
-def run(inputs, roci):
-    """The data to report. `roci(*args, text="")` runs a command and returns what it printed."""
+def run(inputs, roci, store=""):
+    """The data to report. `roci(*args, text="")` runs a command and returns what it printed; `store` is the folder
+    of the goal's documents."""
     if inputs["task"] == "locate":
         return locate(inputs)
     if inputs["task"] == "check":
-        return check_job(inputs, roci)
+        return check_job(inputs, roci, store)
     if inputs["task"] == "list":
         return list_job(roci)
     if inputs["task"] == "summary":
         roci("doc", "put", "summary.md", text=inputs["text"])
         return {"stored": "summary.md"}
-    return finish(roci("doc", "get", "report.md"), roci)
+    done = finish(roci("doc", "get", "report.md"), roci)
+    return done if done.get("problems") else {**done, "evidence": evidence(_names(roci), store, inputs.get("attachments") or "")}
 
 
 def _call(name, *args, text=""):
@@ -369,7 +433,7 @@ def main():
     with urllib.request.urlopen("{}/v1/jobs/{}".format(os.environ["ROCI_URL"], os.environ["ROCI_JOB"]), timeout=30) as r:
         inputs = json.load(r)["job"]["inputs"]
     try:
-        data = run(inputs, roci)
+        data = run(inputs, roci, sys.argv[1] if len(sys.argv) > 1 else "")
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         roci("result", "--failed", "--summary", str(e)[:500])
         return
