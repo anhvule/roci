@@ -70,7 +70,8 @@ class RankTest(unittest.TestCase):
         self.assertEqual((self.one(5, total=10001), self.one(5, total=10000)), ("floor", 4), "min_share")
         self.assertEqual(self.one(5, total=1000000, new=True), 3, "a bug new in the release passes on min_users alone")
         self.assertEqual(self.one(4, total=1000000, new=True), "floor")
-        self.assertEqual(self.one(4, startup=True, rising=True), "floor", "no other lift lets it pass")
+        self.assertEqual(self.one(4, startup=True, rising=True), "floor")
+        self.assertEqual(self.one(5, total=1000000, startup=True, rising=True), "floor", "no other lift lets it pass")
 
     def test_the_floors_are_those_of_the_config_and_the_reason_names_them(self):
         self.assertEqual(self.rank([bug("a", 1)], min_users=1, min_share=0)["ranked"][0]["band"], 4)
@@ -172,7 +173,8 @@ class RankTest(unittest.TestCase):
         rows = [bug("a", 120), bug("b", 60), bug("c", 20), bug("d", 20), bug("e", 60)]
         earlier = {"a": {"band": 1, "review": "G-1"}, "b": {"band": 3, "review": "G-1"}, "c": {"band": 2, "review": "G-4"}}
         got = self.rank(rows, {"merged": [{"ids": ["d", "e"], "cause": "c"}]}, earlier=earlier)
-        self.assertEqual([(b["ids"], b["band"], b["was"]) for b in got["ranked"]], [(["b"], 2, 3), (["d", "e"], 2, None)])
+        self.assertEqual([(b["ids"], b["band"], b["was"]) for b in got["ranked"]], [(["e", "d"], 2, None), (["b"], 2, 3)],
+                         "the parts of a merged bug are named largest first")
         self.assertEqual([(b["ids"], b["band"], b["was"]) for b in got["before"]], [(["a"], 1, 1), (["c"], 3, 2)])
         self.assertTrue(all(b["tick"] for b in got["ranked"]))
         self.assertFalse(any(b["tick"] for b in got["before"]))
@@ -186,6 +188,7 @@ class RankTest(unittest.TestCase):
         got = self.rank(rows, {"marks": [mark("a", "via-sdk", "ends in the pay SDK")]}, crash_free=0.9931, supported_releases=["4.*"])
         text = self.h.review_text("shop", "4.2.0", numbers(rows, 12900, 0.9931), got, {**CONFIG, "supported_releases": ["4.*"]})
         for part in ("4.2.0", "shop", "12,900", "99.31 %", "99.50 %", "P1 Checkout closes", "120 users", "240 events", "new in this release",
+                     "read from the crash source", "What the analyst judged",
                      "via SDK", "https://c.example/a", "Crash b", "3 users", "5 users", "Crash c", "3.9.0", "1 %", "0.5 %", "0.1 %"):
             self.assertIn(part, text)
 
@@ -276,15 +279,20 @@ class FlowTest(unittest.TestCase):
     def start(self, text=SHOP, packs=(CORE_PACK, PACK, JIRA), **inputs):
         self.sim = Simulator(load(text, packs=packs))
         self.addCleanup(self.sim.store.close)
-        self.n = 0
         self.sim.start_goal("release-review", title="Release 4.2.0", inputs={"repo": "shop", "release": "4.2.0", **inputs})
 
-    def report(self, data=None, verdict="ok", summary="s"):
-        self.n += 1
+    def report(self, data=None, verdict="ok", summary="s", goal="G-1"):
+        """The newest job of a goal reports."""
+        job = self.sim.store.list_jobs(goal=goal)[-1]["id"]
         for t, b in (("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S-1"}),
                      ("job.result", {"verdict": verdict, "summary": summary, "outputs": [{"name": "data", "data": data or {}}]})):
-            self.sim.feed({"type": t, "job": f"J-{self.n}", "body": b})
-        return self.sim.goal()["step"]
+            self.sim.feed({"type": t, "job": job, "body": b})
+        return self.sim.goal(goal)["step"]
+
+    def tick(self):
+        """A minute later. A fact of a child wakes nobody, so the review sees a new diagnosis at the next tick."""
+        self.sim.advance(60)
+        self.sim.feed({"type": "tick"})
 
     def jobs(self, step, goal="G-1"):
         return [j for j in self.sim.store.list_jobs(goal=goal) if j["step"] == step]
@@ -317,15 +325,14 @@ class FlowTest(unittest.TestCase):
         self.sim.feed({"type": "question.answered", "question": q["id"], "actor": "you", "body": {"by": "you", "answers": picked}})
         return self.sim.goal()["step"]
 
-    def diagnosed(self, goal, job):
+    def diagnosed(self, goal):
         """A child's analyst and its checker report: it has its diagnosis and waits at its card."""
         found = {"title": "t", "verdict": "fix", "crash": True, "confidence": "high", "what": "w", "affected": "", "steps": "1. Tap.",
                  "observation": "o", "cause": "- c [a.py:1]", "tried": "", "do": "", "intended": ""}
-        for n, data in ((job, {}), (job + 1, {"diagnosis": found, "report": {"title": "t", "text": "x"}})):
-            for t, b in (("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S-1"}),
-                         ("job.result", {"verdict": "ok", "summary": "s", "outputs": [{"name": "data", "data": data}]})):
-                self.sim.feed({"type": t, "job": f"J-{n}", "body": b})
-        return self.sim.goal(goal)["step"]
+        self.assertEqual(self.report(goal=goal), "check")
+        step = self.report({"diagnosis": found, "report": {"title": "t", "text": "x"}}, goal=goal)
+        self.tick()
+        return step
 
     def test_a_start_that_lacks_something_is_refused_and_the_owner_is_told_what(self):
         no_tools = SHOP.replace('source_tools = ["mcp__crashes__list"]\n', "")
@@ -462,25 +469,30 @@ class FlowTest(unittest.TestCase):
 
     def test_so_many_are_diagnosed_at_once_and_all_before_the_review_says_so(self):
         self.to_card([bug(n, 120) for n in "abcd"], text=SHOP.replace("[pack.bug]", "[pack.bug]\nanalysts = 2"))
-        self.n = 4
         self.answer(b1="keep", b2="keep", b3="keep", b4="keep")
         self.assertEqual([g["id"] for g in self.children()], ["G-2", "G-3"])
-        self.assertEqual(self.diagnosed("G-2", 5), "card")
+        self.assertEqual(self.report(goal="G-2"), "check")
+        self.assertEqual([g["id"] for g in self.children()], ["G-2", "G-3"], "its diagnosis is written, and not accepted yet")
+        self.tick()
+        self.assertEqual([g["id"] for g in self.children()], ["G-2", "G-3"])
+        self.assertEqual(self.report({"diagnosis": {"title": "t", "verdict": "fix", "crash": True, "confidence": "high", "what": "w", "affected": "",
+                                                    "steps": "1. Tap.", "observation": "o", "cause": "- c [a.py:1]", "tried": "", "do": "", "intended": ""},
+                                      "report": {"title": "t", "text": "x"}}, goal="G-2"), "card")
+        self.tick()
         self.assertEqual([g["id"] for g in self.children()], ["G-2", "G-3", "G-4"], "one has its diagnosis: the next one starts")
         self.assertNotIn("diagnosed", self.facts())
-        self.diagnosed("G-3", 7)
+        self.diagnosed("G-3")
         self.assertEqual([g["id"] for g in self.children()], ["G-2", "G-3", "G-4", "G-5"])
-        self.diagnosed("G-4", 9)
+        self.diagnosed("G-4")
         self.assertNotIn("diagnosed", self.facts())
-        self.diagnosed("G-5", 11)
+        self.diagnosed("G-5")
         self.assertEqual((self.facts()["diagnosed"], self.sim.goal()["step"]), (True, "fanout"))
 
     def test_it_is_done_when_every_investigation_is_over_however_it_ended(self):
         self.to_card([bug("a", 120, title="Checkout closes"), bug("b", 110, title="Search hangs up")])
-        self.n = 4
         self.answer(b1="keep", b2="keep")
-        self.diagnosed("G-2", 5)
-        self.diagnosed("G-3", 7)
+        self.diagnosed("G-2")
+        self.diagnosed("G-3")
         for goal, option in (("G-2", "drop"), ("G-3", "create")):
             self.assertEqual(self.sim.goal()["state"], "open")
             self.sim.feed({"type": "question.answered", "question": self.questions(goal=goal)[-1]["id"], "actor": "you",
@@ -497,22 +509,34 @@ class FlowTest(unittest.TestCase):
     def test_a_later_review_of_the_same_release_raises_only_what_is_new_or_moved_up(self):
         self.to_card([bug("a", 120, title="Checkout closes"), bug("b", 20, title="Search hangs up"), bug("c", 60)])
         self.answer()
-        self.sim.start_goal("release-review", title="Release 4.2.0 again", inputs={"repo": "shop", "release": "4.2.0"})
-        self.sim.start_goal("release-review", title="Another release", inputs={"repo": "shop", "release": "4.3.0"})
-        for n, data in ((5, CODE), (6, CODE), (7, numbers([bug("a", 125, title="Checkout closes"), bug("b", 60, title="Search hangs up"), bug("c", 55),
-                                                           bug("d", 110, title="A new one")])), (8, NO_MARKS), (9, {})):
-            for t, b in (("job.leased", {"runner": "r", "until": UNTIL}), ("job.started", {"session": "S-1"}),
-                         ("job.result", {"verdict": "ok", "summary": "s", "outputs": [{"name": "data", "data": data}]})):
-                self.sim.feed({"type": t, "job": f"J-{n}", "body": b})
-        self.assertEqual(self.sim.goal("G-2")["step"], "card")
-        q = self.questions(goal="G-2")[-1]
-        self.assertEqual(len(q["questions"]), 2)
+        later = [bug("a", 125, title="Checkout closes"), bug("b", 60, title="Search hangs up"), bug("c", 55), bug("d", 110, title="A new one")]
+        for goal, release, raised in (("G-2", "4.3.0", 4), ("G-3", "4.2.0", 2)):
+            self.sim.start_goal("release-review", title=f"Release {release}, a day later", inputs={"repo": "shop", "release": release})
+            for data in (CODE, numbers(later), NO_MARKS, {}):
+                self.report(data, goal=goal)
+            self.assertEqual(self.sim.goal(goal)["step"], "card")
+            self.assertEqual(len(self.questions(goal=goal)[-1]["questions"]), raised, "another release has nothing to compare with")
+        q = self.questions(goal="G-3")[-1]
         self.assertIn("A new one", q["questions"][0]["text"])
         for part in ("Search hangs up", "P2", "P3", "G-1"):
             self.assertIn(part, q["questions"][1]["text"])
         for part in ("Checkout closes", "Crash c", "G-1"):
             self.assertIn(part, q["text"])
-        self.assertEqual(self.facts("G-2")["seen"]["a"]["band"], 1)
+        self.assertEqual((self.facts("G-3")["seen"]["a"]["band"], self.sim.goal("G-3")["links"]["review"]), (1, "bug-review:shop:4.2.0"))
+
+    def test_a_review_compares_with_those_that_were_ranked_before_it_whichever_started_first(self):
+        self.start()
+        second = self.sim.start_goal("release-review", title="Release 4.2.0, started later", inputs={"repo": "shop", "release": "4.2.0"})
+        rows = [bug("a", 120), bug("b", 60)]
+        for data in (CODE, numbers(rows), NO_MARKS, {}):
+            self.report(data, goal=second)
+        self.assertEqual(len(self.questions(goal=second)[-1]["questions"]), 2, "the first one is not ranked yet")
+        for data in (CODE, numbers([*rows, bug("c", 110)]), NO_MARKS, {}):
+            self.report(data)
+        q = self.questions()[-1]
+        self.assertEqual([p["text"].split(":")[0] for p in q["questions"]], ["P1 Crash c"])
+        self.assertIn(second, q["text"])
+        self.assertEqual(len(self.questions(goal=second)[-1]["questions"]), 2, "a card that is out does not change")
 
     def test_a_question_that_waits_is_said_again(self):
         self.to_card([bug("a", 120, title="Checkout closes")])
@@ -610,6 +634,25 @@ class AnalystTest(unittest.TestCase):
         self.assertEqual(self.kickoff, f"In {top}/release; the branch main is in {top}/branch. t")
         self.assertEqual(words("--allowedTools", args), ["Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{top}/**)", "mcp__crashes__list"])
         self.assertEqual(before, (self.repo.git("status", "--porcelain"), self.repo.git("rev-parse", "HEAD"), self.repo.git("worktree", "list")))
+
+    def test_the_prompt_of_each_task_is_whole_with_what_the_hook_gives(self):
+        flow = FlowTest("start")
+        flow.start()
+        self.addCleanup(flow.doCleanups)
+        flow.report(CODE)
+        tasks = {"fetch": flow.jobs("fetch")[-1]["inputs"]}
+        flow.report(numbers([bug("a", 120, title="Checkout closes")]))
+        tasks["judge"] = flow.jobs("judge")[-1]["inputs"]
+        top = os.path.join(self.state, "packs", "bug", "repo", "bug-g1")
+        for task, inp in tasks.items():
+            with self.subTest(task):
+                self.prepare(**{**inp, "repo_path": self.repo.path, "commit": self.old, "branch_commit": self.new})
+                self.assertNotRegex(self.kickoff, r"\{\w+\}", "nothing is left to fill in")
+                for part in ('the release review "Release 4.2.0"', "4.2.0 (tag v4.2.0, commit c0ffee123456)", f"a copy in {top}/release",
+                             f"in {top}/branch, is a copy of the branch main", inp["task_text"], inp["shape"], "--data '<json>'", "`\\u0027`"):
+                    self.assertIn(part, self.kickoff)
+        self.assertIn("a: Checkout closes (120 users, 240 events) https://c.example/a", self.kickoff)
+        self.assertNotIn("the analyst of the bug", self.kickoff)
 
     def test_a_second_job_of_the_review_gets_fresh_copies(self):
         self.prepare(branch_commit=self.new, branch="main")

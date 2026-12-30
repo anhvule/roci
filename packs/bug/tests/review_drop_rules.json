@@ -385,7 +385,42 @@
   },
   {
    "type": "Ask",
-   "key": "G-1:card:ask:1"
+   "key": "G-1:card:ask:1",
+   "question": {
+    "text": "Release 4.2.0 of shop: 20,000 users, 99.10 % of them met no crash, and your target is 99.50 %. 9 crashes of it were read.\n\nA bug is P1 from 1 % of the users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher for each of: new in this release, at startup, rising. The numbers are as they were read from the crash source. What the analyst judged has its reason beside it: one cause, an open bug report, a fix on the default branch, an SDK.\n\nRanked (2). The top 5 are ticked.\n1. [x] P2 Ends in an SDK: 100 users (0.5 %), 300 events. P2 by its share. Marked via SDK: src/pay.py:9 calls the pay SDK. https://crashes.example/c8\n2. [x] P3 New, and passes on the users alone: 5 users (0.025 %), 15 events. P4 by its share, one band up for each of: new in this release. https://crashes.example/c9\n\nDropped (7):\n- Covered by an open bug report: 400 users (2 %), 1,200 events. An open bug report covers it: ABC-7 is open and has the same stack. https://crashes.example/c1\n- Fixed on the default branch: 300 users (1.5 %), 900 events. Fixed on the default branch: src/cart.py:14 checks the total on main. https://crashes.example/c2\n- Inside an SDK: 200 users (1 %), 600 events. Inside an SDK, with no frame of the app: every frame is in the maps SDK. https://crashes.example/c3\n- Only on an old release: 150 users (0.75 %), 450 events. Only on releases that are no longer supported: 3.9.0. https://crashes.example/c4\n- Only on an old OS: 120 users (0.6 %), 360 events. Only below the OS 16.0: 15.7, 15.8. https://crashes.example/c5\n- Under the floor of the share: 9 users (0.045 %), 27 events. Under the floor of 0.05 % of the users. https://crashes.example/c7\n- Under the floor of users: 4 users (0.02 %), 12 events. Under the floor of 5 users. https://crashes.example/c6\n\nTick below what is to be investigated. The list is kept as review.md.",
+    "questions": [
+     {
+      "id": "b1",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P2 Ends in an SDK: 100 users (0.5 %), 300 events. P2 by its share. Marked via SDK: src/pay.py:9 calls the pay SDK. https://crashes.example/c8"
+     },
+     {
+      "id": "b2",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P3 New, and passes on the users alone: 5 users (0.025 %), 15 events. P4 by its share, one band up for each of: new in this release. https://crashes.example/c9"
+     }
+    ]
+   }
   },
   {
    "type": "Advance",

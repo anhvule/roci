@@ -432,7 +432,42 @@
   },
   {
    "type": "Ask",
-   "key": "G-2:card:ask:1"
+   "key": "G-2:card:ask:1",
+   "question": {
+    "text": "Release 4.2.0 of shop: 20,000 users, 99.10 % of them met no crash, and your target is 99.50 %. 3 crashes of it were read.\n\nA bug is P1 from 1 % of the users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher for each of: new in this release, at startup, rising. The numbers are as they were read from the crash source. What the analyst judged has its reason beside it: one cause, an open bug report, a fix on the default branch, an SDK.\n\nRanked (2). The top 5 are ticked.\n1. [x] P1 Search hangs up on an empty word: 210 users (1.05 %), 630 events. P1 by its share, and it is at startup. It was P2 in G-1. https://crashes.example/c2\n2. [x] P1 The map stays white: 150 users (0.75 %), 450 events. P2 by its share, one band up for each of: new in this release. https://crashes.example/c4\n\nAs in an earlier review, and not raised again (1):\n- P1 Checkout closes the app: 420 users (2.1 %), 1,260 events. P1 by its share. It was P1 in G-1. https://crashes.example/c1\n\nTick below what is to be investigated. The list is kept as review.md.",
+    "questions": [
+     {
+      "id": "b1",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P1 Search hangs up on an empty word: 210 users (1.05 %), 630 events. P1 by its share, and it is at startup. It was P2 in G-1. https://crashes.example/c2"
+     },
+     {
+      "id": "b2",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P1 The map stays white: 150 users (0.75 %), 450 events. P2 by its share, one band up for each of: new in this release. https://crashes.example/c4"
+     }
+    ]
+   }
   },
   {
    "type": "Advance",

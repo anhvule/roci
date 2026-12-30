@@ -881,6 +881,37 @@ One investigation: the build → a diagnosis → the owner's card → a bug repo
 - Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent), and
   `roci test packs/bug --with packs/core`.
 
+A release review (`workflows/release-review.toml`, the hooks `review_*` at the end of `hooks.py`): `locate` → `fetch` → `judge` →
+`write` → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
+
+- The spec's step `rank` is no job: `review_rank(numbers, marks, config, earlier)` is plain code, called from the `then` hook of
+  `judge` (or of `fetch`, when the numbers leave nothing to judge). It returns `{ranked, dropped, before}`, and the order of its
+  input does not matter. `DROP_RULES`, `BAND_FROM` and `LIFTS` are the criteria; `_dropped_by` applies the rules in their order.
+- The numbers come as data of the job `fetch` (`roci result --data`), whoever reports them: `review_numbers` checks the fixed
+  shape and refuses with the place (`bugs[2].users: ...`). A script that queries a crash source can take the analyst's place at
+  that step and report the same shape. `review_marks` does the same for what `judge` reports. A refusal counts as a failed step.
+- The analyst is asked only about the crashes the numbers leave (`_review_left`), and may name no other.
+- A merged bug has the numbers of its part with the most users (`_one_bug`), and is new only when every part is, so merging can
+  lower a band and never lift one. Its parts are named largest first.
+- The card is an ask with several questions, one per ranked bug (`review_questions`, ids `b1`, `b2`, ... in the order of the rank).
+  The tick is the recommended option, so "Accept all recommended" is the one tap. Bugs that were dropped, or that an earlier
+  review had, are in the text only.
+- `fanout` is a wait step, not the engine's fanout: that one leaves as soon as one child is dropped, and a dropped investigation
+  is an ordinary end here. `review_fanout` creates the children with `CreateGoal` (key `<goal>:investigate:b<n>`), at most
+  `analysts` whose diagnosis is not there yet, and ends when all are done or dropped. A child wakes its parent only when its
+  state changes, so a new diagnosis is seen at the next tick, within a minute.
+- A child is a goal of the kind `bug-investigation` that starts at `diagnose` with the fact `code`, so no child looks the build
+  up or asks for it. Besides the inputs of the form it has `band` ("P2") and `review` (the review's goal).
+- The fact `diagnosed` of the review is true once every kept bug has its diagnosis or is over. Nothing reads it yet: it is there
+  for the step that starts an investigator, which must not run before.
+- The analyst's worker is the same one. Its prompt is about one bug, so the two tasks of a review bring their own as the input
+  `kickoff` (`REVIEW_KICKOFF`), which `adapters/jobs.py` renders in its place. With `branch_commit` in its inputs a job gets two
+  copies, `<state>/packs/bug/repo/<namespace>/release` (where it starts) and `.../branch`.
+- A later review: `review_look_after` sets the link `review` (`bug-review:<repo>:<release>`), and `peers = "review_peers"` makes
+  the reviews of one release peers. `_review_earlier` reads the fact `seen` (`{crash id: {band, users}}`) of the others, which
+  have it once they are ranked; a bug with a band that is not better than before goes to `before`.
+- `review.md` is written by the script (`bug-files`, task `review`), from the text the hook made: a hook writes no document.
+
 ## The board (T6: `roci.board`)
 
 - `roci.board.handle(api, request)` is the hook the API calls for every `GET` outside `/v1/`. It

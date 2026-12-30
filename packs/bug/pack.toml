@@ -10,12 +10,20 @@ space = "shared"
 
 # Every key may be set under [pack.bug] in the instance's config.
 [config]
-repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>" }
+repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>", branch = "main" }
 source_tools = []             # what the analyst may call to read the crash source and the tracker: reading tools only
 report_template = "templates/report.md"    # a text file the bug report follows (a path beside the instance's config, or absolute)
 tracker = {}                  # { project, type } of the bug report. Not set: what the tracker's own pack is set to
 spend_limit = 10              # in US dollars, as the usage ledger counts them: at this much for one bug you are asked before it goes on. 0: no limit
 remind_after = ["1d", "3d"]   # a question that waits for you is said again after each of these. []: never
+# A release review. What it drops and how it ranks is computed from these, never judged by an agent:
+min_users = 5                 # a crash that fewer users met is dropped
+min_share = 0.0005            # and one that a smaller share of the release's users met, unless it is new in this release
+crash_free_target = 0.995     # while a larger share of the release's users is free of crashes, only bugs of the band P1 are ticked
+review_cap = 5                # how many bugs are ticked on the card of a review
+supported_releases = []       # e.g. ["4.*"]: a crash that is only on other releases is dropped. []: no such rule
+min_os = ""                   # e.g. "16.0": a crash that is only on older versions of the OS is dropped. "": no such rule
+analysts = 3                  # so many investigations of one review are diagnosed at once
 
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
@@ -39,4 +47,13 @@ fields = [
   { name = "description", label = "Description", kind = "long_text" },
   { name = "good_release", label = "Last good release", kind = "text" },
   { name = "attachments", label = "Attachments (paths on this machine, one per line)", kind = "long_text" },
+]
+
+[[intake]]
+kind = "release-review"
+workflow = "release-review"
+describe = "all crashes of one release of an app, to be ranked, and investigated where you say so"
+fields = [
+  { name = "repo", label = "Repo", kind = "choice", options_from = "repos", required = true },
+  { name = "release", label = "Release", kind = "text", required = true },
 ]

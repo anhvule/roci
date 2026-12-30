@@ -1,9 +1,10 @@
-"""The worker `bug-files`: a script, no agent. As a job it runs this file, with one of three tasks:
+"""The worker `bug-files`: a script, no agent. As a job it runs this file, with one of these tasks:
 
 - `locate`: the commit of a release, a build number, a branch or a commit. It runs `git fetch` in the owner's repo and
   changes nothing else there. What it does not find it says; it never takes a tag that is only close.
 - `check`: accepts or refuses `diagnosis.md` (`check`), and makes `report.md` from an accepted one.
 - `report`: the same for a `report.md` that the analyst changed on the owner's words.
+- `review`: stores the text of a release review, which a hook made, as a document.
 
 It reads and writes documents through `roci doc` only. Python 3.9 can run it: it starts with the `python3` of the
 session's PATH.
@@ -85,7 +86,17 @@ def locate(inputs):
     found = _find(repo, name, inputs)
     if "missing" in found:
         return {"missing": " ".join(filter(None, [found["missing"], note]))}
-    return {**found, **({"note": note} if note else {})}
+    return {**found, **_branch(repo, name, inputs.get("branch")), **({"note": note} if note else {})}
+
+
+def _branch(repo, name, branch):
+    """For a release review: the commit of the default branch as the remote has it, beside that of the release."""
+    if not branch:
+        return {}
+    commit = _commit(repo, "refs/remotes/origin/" + branch) or _commit(repo, "refs/heads/" + branch)
+    if not commit:
+        raise RuntimeError("{} has no branch {}: set `branch` of that repo to its default branch".format(name, branch))
+    return {"branch_commit": commit}
 
 
 def _find(repo, name, inputs):
@@ -264,6 +275,9 @@ def run(inputs, roci):
         return locate(inputs)
     if inputs["task"] == "check":
         return check_job(inputs, roci)
+    if inputs["task"] == "review":
+        roci("doc", "put", inputs["name"], text=inputs["text"].rstrip() + "\n")
+        return {"stored": inputs["name"]}
     return finish(roci("doc", "get", "report.md"), roci)
 
 
@@ -274,7 +288,8 @@ def _call(name, *args, text=""):
     return p.stdout.decode("utf-8")
 
 
-DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
+DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready.",
+        "review": "The review is stored."}
 
 
 def main():

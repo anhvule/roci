@@ -746,6 +746,7 @@ name = "app"
 path = "~/code/app"
 tag = "v{release}"                          # optional, default "{release}"
 build_ref = "scripts/commit-of {build}"     # optional
+branch = "main"                             # optional, default "main": a release review looks there for what is fixed
 
 [pack.bug.tracker]
 project = "ABC"
@@ -759,7 +760,7 @@ Then "Start goal" on the board has the form **Bug**.
 
 | Key under `[pack.bug]` | Default | Notes |
 |---|---|---|
-| `repos` | `[]` | The repos the form offers: `name`, `path`, and optional `tag` and `build_ref` (below). |
+| `repos` | `[]` | The repos the form offers: `name`, `path`, and optional `tag` and `build_ref` (below). A release review also reads the repo's `branch` (default `"main"`). |
 | `source_tools` | `[]` | What the analyst may call to read the crash source and the tracker. List reading tools only. Empty: it reads the form, the attachments and the code, and opens no link. |
 | `tracker` | `{}` | `project` and `type` of the bug report. Not set: `project` and `issue_type` of `[pack.jira]`. |
 | `report_template` | the pack's own | A text file the bug report follows (below). A path is relative to the instance's config file. |
@@ -767,6 +768,13 @@ Then "Start goal" on the board has the form **Bug**.
 | `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
 | `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
 | `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. |
+| `min_users` | `5` | A release review (below) drops a crash that fewer users met. |
+| `min_share` | `0.0005` | And one that a smaller share of the release's users met, unless it is new in that release. |
+| `crash_free_target` | `0.995` | While a larger share of the release's users met no crash, only bugs of the band P1 are ticked. |
+| `review_cap` | `5` | How many bugs are ticked on the card of a review. |
+| `supported_releases` | `[]` | Releases, or patterns such as `"4.*"`. A crash that is only on other releases is dropped. Empty: no such rule. |
+| `min_os` | `""` | Such as `"16.0"`. A crash that is only on older versions of the OS is dropped. Empty: no such rule. |
+| `analysts` | `3` | So many investigations of one review are diagnosed at once. The analyst's worker has a `cap` of its own, too. |
 
 A wrong value or an unknown key of `tracker` stops the load, with the key in the message.
 
@@ -805,6 +813,51 @@ is left out, and so is a `##` heading with nothing under it.
 
 **What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
 writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder.
+
+**Reviewing the crashes of a release.** The pack's second form, the kind `release-review`, takes a repo and a release. It reads
+all fatal crashes of that release, drops some, ranks the rest, and starts an investigation for each one you keep. What is
+dropped and how the rest is ranked is computed by code from the numbers, not judged by an agent: the same numbers always give
+the same card. It needs a tool in `source_tools` that reads your crash source; without one it does not start, and says so.
+
+1. A script finds the commit of the release, as for one bug (with no tag you are asked once, for the whole review), and the
+   commit of the repo's `branch`.
+2. The analyst reads the numbers from the crash source and reports them in a fixed shape: the users of the release and the share
+   of them that met no crash; and for each crash its users, its events, whether it is new in this release, at startup or rising,
+   and the releases and OS versions it is on. Numbers that do not fit that shape go back once, then you are asked.
+3. Of the crashes the numbers leave, the analyst says what only a reader can: which have one cause, which an open bug report
+   covers, which are fixed on the default branch, and which are inside an SDK. For that it has a copy of the release and one of
+   the branch, side by side. It ranks nothing and drops nothing.
+
+The drop rules, in this order. The first one that holds is the reason on the card:
+
+| Drop rule | Where it comes from |
+|---|---|
+| An open bug report covers it | The analyst, with the issue. |
+| Fixed on the default branch | The analyst, with the place in the code of that branch. |
+| Inside an SDK, with no frame of the app | The analyst. A crash of your code that ends in an SDK stays, marked "via SDK". |
+| Only on releases that are no longer supported | `supported_releases`. |
+| Only below the minimum OS | `min_os`. |
+| Under the floors | Fewer than `min_users` users, or less than `min_share` of the release's users. A bug that is new in this release passes on `min_users` alone. |
+
+The bands: a bug is P1 from 1 % of the release's users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher
+for each of: new in this release, at startup, rising; never above P1. Events, releases and OS versions are shown and do not
+rank. These three shares are the pack's own and no config key; every card states them.
+
+Crashes with one cause are one bug and one investigation. It has the numbers of its largest crash, and the card says "between
+<the largest> and <the sum> users": the same user may have met two of them, so merging never lifts a band. It is new only when
+each of its crashes is.
+
+The card lists every crash with its numbers, and where its band came from or which rule dropped it. Each ranked bug has a tick.
+The top `review_cap` are ticked for you; while the release is above `crash_free_target`, of those only the P1 ones. On the board
+you change the ticks and submit once; in Telegram "Accept all recommended" takes them as they are. A dropped crash has no tick:
+to look into one anyway, start an investigation of it from the form. The list is kept as the document `review.md`.
+
+Each bug you kept becomes an investigation as above, a goal under the review. It starts with the code the review found and with
+the crash link and the numbers, and it ends with its own card. At most `analysts` of them are diagnosed at once, in the order of
+the card. The review is done when all of them are over, however each ended.
+
+A later review of the same repo and release raises only what is new or moved up a band. A bug that an earlier review had in the
+same band or a better one is listed as such, without a tick.
 
 ---
 

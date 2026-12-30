@@ -317,7 +317,42 @@
  "expect_commands": [
   {
    "type": "Ask",
-   "key": "G-1:card:ask:1"
+   "key": "G-1:card:ask:1",
+   "question": {
+    "text": "Release 4.2.0 of shop: 20,000 users, 99.10 % of them met no crash, and your target is 99.50 %. 3 crashes of it were read.\n\nA bug is P1 from 1 % of the users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher for each of: new in this release, at startup, rising. The numbers are as they were read from the crash source. What the analyst judged has its reason beside it: one cause, an open bug report, a fix on the default branch, an SDK.\n\nRanked (2). The top 5 are ticked.\n1. [x] P2 Search hangs up on an empty word: 150 users (0.75 %), 450 events. P2 by its share. https://crashes.example/c3\n2. [x] P2 Checkout closes the app: between 120 and 230 users (0.6 %), 690 events. P2 by its share. 2 crashes with one cause, and it has the users of the largest: The total is nil for an empty basket, src/cart.py:2. https://crashes.example/c1 https://crashes.example/c2\n\nTick below what is to be investigated. The list is kept as review.md.",
+    "questions": [
+     {
+      "id": "b1",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P2 Search hangs up on an empty word: 150 users (0.75 %), 450 events. P2 by its share. https://crashes.example/c3"
+     },
+     {
+      "id": "b2",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P2 Checkout closes the app: between 120 and 230 users (0.6 %), 690 events. P2 by its share. 2 crashes with one cause, and it has the users of the largest: The total is nil for an empty basket, src/cart.py:2. https://crashes.example/c1 https://crashes.example/c2"
+     }
+    ]
+   }
   },
   {
    "type": "CreateGoal",

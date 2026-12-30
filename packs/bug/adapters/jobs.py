@@ -4,6 +4,8 @@ It gets a copy of the repo at the commit of the build, so it reads what the user
 repo. Nobody answers it, so what is not in `--allowedTools` is refused.
 
 Writes: `<state>/packs/bug/repo/<namespace>/` (the copy), and nothing in the owner's repo.
+
+For a release review it gets two copies there, `release/` and `branch/`: the default branch shows what is fixed since.
 """
 
 from __future__ import annotations
@@ -23,12 +25,22 @@ class AnalystJob(NativeAdapter):
         inp = job["inputs"]
         root = os.path.join(os.path.abspath(ctx.state_dir), "packs", "bug", "repo")
         drop_old_copies(root, "bug", ctx.client.get_goal)
-        dest = os.path.join(root, inp["docs"])
-        copy_tree(os.path.expanduser(inp["repo_path"]), inp["commit"], dest)
+        dest, repo = os.path.join(root, inp["docs"]), os.path.expanduser(inp["repo_path"])
+        if inp.get("branch_commit"):
+            copy_tree(repo, inp["branch_commit"], os.path.join(dest, "branch"))
+            dest = os.path.join(dest, "release")
+        copy_tree(repo, inp["commit"], dest)
         self.copies = {job["id"]: dest}
 
+    def _top(self, job) -> str:
+        """The folder the job may read: its copy, or the one that holds both copies of a release review."""
+        copy = self.copies[job["id"]]
+        return os.path.dirname(copy) if job["inputs"].get("branch_commit") else copy
+
     def kickoff(self, job, worker) -> str:
-        return render_text(worker.kickoff, {**job, "inputs": {**job["inputs"], "repo_dir": self.copies[job["id"]]}})
+        """The worker's own prompt. A task that is not about one bug brings its prompt as the input `kickoff`."""
+        inp = {**job["inputs"], "repo_dir": self.copies[job["id"]], "branch_dir": os.path.join(self._top(job), "branch")}
+        return render_text(inp.get("kickoff") or worker.kickoff, {**job, "inputs": inp})
 
     def session_cwd(self, job, worker) -> str | None:
         return self.copies.get(job["id"])
@@ -38,7 +50,7 @@ class AnalystJob(NativeAdapter):
             return []
         inp = job["inputs"]
         sources = list(inp.get("source_tools") or [])
-        allowed = ["Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{self.copies[job['id']]}/**)",
+        allowed = ["Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{self._top(job)}/**)",
                    *named_files(inp.get("attachments") or ""), *sources]
         # With tool search the tools of a connector are not described in full at the start; without a source none starts.
         return ["--tools=" + ",".join(["Bash", "Read", "Grep", "Glob", *(["ToolSearch"] if sources else [])]),

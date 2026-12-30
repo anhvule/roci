@@ -252,54 +252,6 @@
   },
   {
    "type": "job.leased",
-   "job": "J-6",
-   "body": {
-    "runner": "r1",
-    "until": "2026-01-01T00:01:30Z"
-   }
-  },
-  {
-   "type": "job.started",
-   "job": "J-6",
-   "body": {
-    "session": "S-6"
-   }
-  },
-  {
-   "type": "job.result",
-   "job": "J-6",
-   "body": {
-    "verdict": "ok",
-    "summary": "done",
-    "outputs": [
-     {
-      "name": "data",
-      "data": {
-       "diagnosis": {
-        "title": "Checkout closes the app",
-        "verdict": "fix",
-        "crash": true,
-        "confidence": "high",
-        "what": "The app closes at checkout.",
-        "affected": "",
-        "steps": "1. Open an empty basket.\n2. Tap Pay.",
-        "observation": "The app closes.",
-        "cause": "- The total is nil. [src/cart.py:2]",
-        "tried": "",
-        "do": "",
-        "intended": ""
-       },
-       "report": {
-        "title": "Checkout closes the app",
-        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
-       }
-      }
-     }
-    ]
-   }
-  },
-  {
-   "type": "job.leased",
    "job": "J-7",
    "body": {
     "runner": "r1",
@@ -319,30 +271,6 @@
    "body": {
     "verdict": "ok",
     "summary": "done",
-    "outputs": []
-   }
-  },
-  {
-   "type": "job.leased",
-   "job": "J-8",
-   "body": {
-    "runner": "r1",
-    "until": "2026-01-01T00:01:30Z"
-   }
-  },
-  {
-   "type": "job.started",
-   "job": "J-8",
-   "body": {
-    "session": "S-8"
-   }
-  },
-  {
-   "type": "job.result",
-   "job": "J-8",
-   "body": {
-    "verdict": "ok",
-    "summary": "done",
     "outputs": [
      {
       "name": "data",
@@ -368,6 +296,37 @@
       }
      }
     ]
+   }
+  },
+  {
+   "type": "@advance",
+   "by": "1m"
+  },
+  {
+   "type": "tick"
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
    }
   },
   {
@@ -388,6 +347,54 @@
   {
    "type": "job.result",
    "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
    "body": {
     "verdict": "ok",
     "summary": "done",
@@ -441,6 +448,13 @@
      }
     ]
    }
+  },
+  {
+   "type": "@advance",
+   "by": "1m"
+  },
+  {
+   "type": "tick"
   }
  ],
  "match": "subset",

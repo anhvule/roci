@@ -1,0 +1,104 @@
+# All crashes of one release, one goal: a script finds the commit of the release and of the default branch, the analyst
+# reads the numbers of every crash from the crash source (`fetch`) and says which have one cause, which an open bug
+# report covers, which are fixed on the default branch and which are inside an SDK (`judge`). What is dropped and how the
+# rest is ranked is then computed by the `then` hook of that job (`review_rank` in hooks.py, plain code): the spec's
+# step `rank`. The owner gets one card with every crash and a tick per ranked bug, and each bug that is kept becomes a
+# goal of the kind `bug-investigation`, which starts with the code this review found. Before each step
+# `review_look_after` (`always`) refuses a start that lacks something and repeats what waits for the owner too long.
+name = "release-review"
+title = "Review a release"
+description = "Reads all crashes of a release, drops some by written rules, ranks the rest into four bands, and investigates the ones you keep."
+starts = "The form of the kind release-review on the board."
+handles = ["release-review"]
+start = "locate"
+manager = false
+always = "review_look_after"
+peers = "review_peers"        # the earlier reviews of the same release: a later one raises only what is new or moved up
+
+[step.locate]
+type = "job"
+note = "Finds the commit of the release and of the default branch. It runs `git fetch` in your repo, and nothing else there."
+worker = "bug-files"
+more_inputs = "review_files_inputs"
+then = "review_after_locate"
+moves = { "which-build" = "there is no such tag, branch or commit", locate = "it failed once", stuck = "it failed twice", "end.dropped" = "the form or the config lacks something" }
+on.ok = "fetch"
+on.partial = "fetch"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.which-build]
+type = "ask"
+note = "The release was not found: asks you which code it is, once for the whole review. A nearby tag is never guessed."
+text = "{facts.missing}\nWhich tag, branch or commit is {goal.inputs.release}? Reply with its name."
+options = [{ id = "stop", label = "Stop" }]
+allow_text = true
+on.stop = "end.dropped"
+on.text = "locate"
+
+[step.fetch]
+type = "job"
+note = "The analyst reads every fatal crash of the release and its numbers from the crash source, and reports them in a fixed shape."
+worker = "@route"
+more_inputs = "review_analyst_inputs"
+then = "review_after_fetch"
+moves = { judge = "there are crashes that the numbers leave", write = "the numbers drop every crash", fetch = "it failed, or the numbers were refused, once", stuck = "the same, twice" }
+on.ok = "judge"
+on.partial = "judge"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.judge]
+type = "job"
+note = "The analyst reads the code and says what only a reader can: one cause, an open bug report, fixed on the default branch, inside an SDK. Code ranks from that."
+worker = "@route"
+more_inputs = "review_analyst_inputs"
+then = "review_after_judge"
+moves = { write = "it is ranked", judge = "it failed, or the judgement was refused, once", stuck = "the same, twice" }
+on.ok = "write"
+on.partial = "write"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.write]
+type = "job"
+note = "A script stores the whole list as review.md."
+worker = "bug-files"
+more_inputs = "review_files_inputs"
+then = "review_after_write"
+moves = { card = "there are bugs to tick", "end.done" = "every crash was dropped, or is as in an earlier review", write = "it failed once", stuck = "it failed twice" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.card]
+type = "ask"
+note = "Every crash with its numbers, and its band or the rule that dropped it. One tick per ranked bug: the top ones are ticked for you."
+text = "{facts.card}\n\nTick below what is to be investigated. The list is kept as review.md."
+questions = "review_questions"
+on.answered = "fanout"
+
+[step.fanout]
+type = "wait"
+note = "One investigation per bug you kept, so many at once as `analysts` says. Done when all of them are over."
+for = ["timer.set", "tick", "goal.state"]
+do = "review_fanout"
+after = "60d -> fanout"       # the timer also calls the hook right after the goal comes here
+moves = { "end.done" = "every investigation is over, or you kept none" }
+
+[step.stuck]
+type = "ask"
+note = "A step did not work: you try it again, or stop."
+text = "{facts.wait.text}"
+options = [{ id = "retry", label = "Try again" }, { id = "stop", label = "Stop" }]
+on.retry = "go-on"
+on.stop = "end.dropped"
+
+[step.go-on]
+type = "wait"
+note = "Goes on at the step that waited."
+for = ["timer.set", "tick"]
+do = "go_on"
+after = "60d -> go-on"
+moves = { locate = "it goes on", fetch = "it goes on", judge = "it goes on", write = "it goes on" }
