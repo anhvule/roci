@@ -3,7 +3,7 @@
 import unittest
 
 from roci.engine.core import Core, apply, goal_created_event
-from roci.model import RequestEffect
+from roci.model import Event, RequestEffect
 from roci.runtime.ctx import Ctx
 from roci.runtime.effects import EffectError, EffectWorker, retry_ready
 
@@ -47,6 +47,22 @@ class EffectTest(unittest.TestCase):
         apply(self.store, [RequestEffect(key=key, goal=self.gid, kind=kind, payload={"text": text}, policy=policy)],
               self.clock(), self.reg)
         return self.store.effect_by_key(key)
+
+    def test_a_failure_keeps_what_was_done_before_it(self):
+        for key, result, want in (("k1", {"created": ["A-1"]}, {"error": "half way", "result": {"created": ["A-1"]}}),
+                                  ("k2", None, {"error": "half way"})):
+            e = self.request(key=key, policy="tap")
+            self.store.append(self.tap(e))
+            self.fake.fail = [EffectError("half way", result=result)]
+            self.worker(live=["note.send"]).process()
+            self.assertEqual(self.store.get_effect(e["id"])["result"], want)
+            self.assertEqual("result" in self.store.events(type="effect.failed")[-1].body, result is not None)
+        before = {e["id"]: e for e in self.store.list_effects()}
+        self.store.rebuild()
+        self.assertEqual({e["id"]: e for e in self.store.list_effects()}, before)
+
+    def tap(self, e):
+        return Event("effect.approved", {"effect": e["id"], "via": "board"}, actor="you", source="board", goal=self.gid)
 
     def test_kind_not_live_is_a_dry_run_and_send_is_never_called(self):
         e = self.request(kind="telegram.send")          # auto, built in, not in live

@@ -11,7 +11,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Scenario tests cover: each parent type; no Jira ticket; a declined tap; a failed create and a retry without doubles; the effect not live (dry run)
 - [ ] The Jira adapter's tests cover the update effect with Jira faked

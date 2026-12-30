@@ -35,6 +35,7 @@ def scout(inp):
     if inp["task"] == "read":
         roci("doc", "put", "report.md", text=f"# Report\n\nCommit {commit}.\nREADME.md says: \"{quoted[0]}\"\n")
         return report({"commit": commit, "read": ["the repo"], "failed": [], "not_read": ["docs/old.md"],
+                       **({"jira": {"type": "Story", "level": 0}} if "Jira ticket" in inp["sources"] else {}),
                        "differences": [{"what": "A basket can be shared", "where": "README.md:1"}]})
     roci("doc", "get", "plan.md")
     report({"commit": commit, "not_read": [], "differences": []})

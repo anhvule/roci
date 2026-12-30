@@ -250,6 +250,8 @@ class LoaderTest(unittest.TestCase):
             ('space_by_input = "Bad Key!"\n' + PACK.format(name="p"), "space_by_input", "input key"),
             (PACK.format(name="p").replace("adapters.note.Note", "adapters.missing.Note"), "class", "no file"),
             (PACK.format(name="p").replace('policy = "tap"', 'policy = "maybe"'), "effect[0].policy", "auto or tap"),
+            (PACK.format(name="p").replace('policy = "tap"', 'policy = "tap"\nmay_skip_tap = "yes"'), "effect[0].may_skip_tap",
+             "true or false"),
             ("space = \"Every where\"\n" + PACK.format(name="p"), "space", "per_goal"),
             (PACK.format(name="p") + '[[schedule]]\nname = "s"\ncron = "* *"\ngoal_kind = "thing"\n',
              "schedule[0].cron", "5 fields"),
@@ -279,6 +281,10 @@ class LoaderTest(unittest.TestCase):
         # an empty list is the same as no list
         self.assertEqual(load_packs([self.make("e", **{"pack.toml": self.with_fields("[]")})]).intake()[0]["fields"], [])
 
+    def test_a_field_required_by_a_key_of_the_config(self):
+        text = self.with_fields('[{ name = "a", label = "A", kind = "text", required_from = "strict" }]')
+        self.assertEqual(load_packs([self.make(**{"pack.toml": text})]).intake()[0]["fields"][0]["required_from"], "strict")
+
     def test_bad_intake_fields_name_the_file_and_the_field(self):
         ok = 'name = "a", label = "A", kind = "text"'
         cases = [
@@ -292,6 +298,7 @@ class LoaderTest(unittest.TestCase):
             ('[{ name = "agent", label = "A", kind = "text" }]', "intake[0].fields[0].name", "the form itself"),
             (f"[{{ {ok} }}, {{ {ok} }}]", "intake[0].fields[1].name", "'a' is there twice"),
             (f'[{{ {ok}, required = "yes" }}]', "intake[0].fields[0].required", "true or false"),
+            (f"[{{ {ok}, required_from = true }}]", "intake[0].fields[0].required_from", "non-empty string"),
             (f"[{{ {ok}, watch = 1 }}]", "intake[0].fields[0].watch", "true or false"),
             (f"[{{ {ok}, requierd = true }}]", "intake[0].fields[0].requierd", "unknown key"),
             (f'[{{ {ok}, options = ["x"] }}]', "intake[0].fields[0].options", "only a choice"),

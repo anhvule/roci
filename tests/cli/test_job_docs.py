@@ -12,7 +12,9 @@ from roci.cli.main import main
 from ._util import ServerCase
 
 
-class JobDocsTest(ServerCase):
+class JobDocs(ServerCase):
+    """A leased job of the sample pack, and `roci` called as its session would."""
+
     def setUp(self):
         super().setUp()
         self.goal = self.drive_to_jobs()
@@ -31,6 +33,8 @@ class JobDocsTest(ServerCase):
             rc = main(list(args), env=env, out=out, err=err)
         return rc, out.getvalue(), err.getvalue()
 
+
+class JobDocsTest(JobDocs):
     def test_put_get_and_list(self):
         text = "# Plan\n\nIt's `fine`: $HOME stays.\n"
         rc, out, err = self.roci("doc", "put", "plan.md", stdin=text)
