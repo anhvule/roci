@@ -1,7 +1,9 @@
 """The service: whitelist drops, taps, typed text, commands, state -> messages, quiet hours."""
 
+import json
 import unittest
 
+from roci import ids
 from roci.engine.core import apply
 from roci.model import CreateGoal
 from roci.telegram.service import in_quiet, make_bot, parse_command
@@ -178,7 +180,7 @@ class ApprovalTest(unittest.TestCase):
         w.svc.sync()
         parts = [m for m in w.bot.sent if "Full text" in m["text"]]
         self.assertEqual(len(parts), 3)
-        self.assertEqual([bool(keyboard_datas(m)) for m in parts], [True, False, False])
+        self.assertEqual([bool(keyboard_datas(m)) for m in parts], [False, False, True], "where the reading ends")
         self.assertTrue(all(len(m["text"]) <= 4000 for m in parts))
         self.assertEqual(parts[1]["reply_to"], parts[0]["msg_id"])
         row = w.svc.find(eid, "approval")
@@ -186,10 +188,12 @@ class ApprovalTest(unittest.TestCase):
         w.feed(private(40, "shorter please", reply_to=parts[2]["msg_id"]))
         self.assertEqual(w.store.events(type="you.said")[-1].body["reply_to"], eid)
 
-        w.feed(tap(41, f"t:{row['id']}:0", row["msg_id"]))
+        w.feed(tap(41, f"t:{row['id']}:0", parts[2]["msg_id"]))
         self.assertEqual(w.store.get_effect(eid)["state"], "pending")
         self.assertIn("Chosen: Send", w.bot.edits[-1]["text"])
+        self.assertEqual(w.bot.edits[-1]["msg_id"], parts[0]["msg_id"])
         self.assertEqual(w.bot.edits[-1]["rows"], [])
+        self.assertEqual(w.bot.key_edits[-1], {"msg_id": parts[2]["msg_id"], "rows": []})
 
     def test_skip_declines(self):
         w = World(self)
@@ -714,7 +718,12 @@ class PartBot(LiveBot):
 
     def __init__(self, fail, error):
         super().__init__()
-        self.fail, self.error, self.calls = set(fail), error, 0
+        self.fail, self.error, self.calls, self.key_error = set(fail), error, 0, None
+
+    def edit_rows(self, *a, **kw):
+        if self.key_error:
+            raise self.key_error
+        return super().edit_rows(*a, **kw)
 
     def send(self, *a, **kw):
         self.calls += 1
@@ -768,6 +777,104 @@ class FixRoundTest(unittest.TestCase):
         n = len(bot.sent)
         w.svc.sync()
         self.assertEqual(len(bot.sent), n)
+
+    LONG = {"target": "#g", "draft": "d" * 9000}
+
+    def long(self, bot):
+        w = World(self, describe=lambda e: self.LONG)
+        w.svc.bot = w.bot = bot
+        self.quiet_logs(w.svc)
+        eid = w.effect(w.goal(actor="core", source="core"))
+        w.svc.sync()
+        return w, eid, w.svc.find(eid, "approval")
+
+    def test_the_buttons_go_to_the_first_part_when_the_last_cannot_be_sent(self):
+        w, eid, row = self.long(PartBot({3, 4, 5}, TelegramError("Bad Request: message is too long", retryable=False)))
+        for _ in range(2):
+            self.assertEqual(w.bot.key_edits, [], "it may still be sent")
+            w.svc.sync()
+        self.assertEqual([(e["msg_id"], len(e["rows"][0])) for e in w.bot.key_edits], [(row["msg_id"], 2)])
+        self.assertEqual(w.store.kv_keys("telegram:parts:"), [])
+        w.feed(tap(41, f"t:{row['id']}:0", row["msg_id"]))
+        self.assertEqual(w.store.get_effect(eid)["state"], "pending")
+        self.assertEqual((w.bot.edits[-1]["msg_id"], w.bot.edits[-1]["rows"]), (row["msg_id"], []))
+
+    def test_the_move_to_the_first_part_is_tried_again(self):
+        bot = PartBot({3, 4, 5}, TelegramError("Bad Request: message is too long", retryable=False))
+        w, _, row = self.long(bot)
+        bot.key_error = TelegramError("editMessageReplyMarkup: network error (timed out)")
+        w.svc.sync()
+        w.svc.sync()
+        self.assertEqual(w.store.kv_keys("telegram:parts:"), [f"telegram:parts:{row['id']}"])
+        bot.key_error = None
+        w.clock.now = ids.add_seconds(w.clock.now, 31)      # it waits after a network error
+        w.svc.sync()
+        self.assertEqual([e["msg_id"] for e in bot.key_edits], [row["msg_id"]])
+        self.assertEqual(w.store.kv_keys("telegram:parts:"), [])
+
+    def test_a_last_part_that_comes_after_the_answer_has_no_buttons(self):
+        w, eid, row = self.long(PartBot({3}, TelegramError("sendMessage: network error (timed out)")))
+        w.record("you.tapped", {"ref": eid, "option": "send", "via": "board"}, actor="owner")
+        w.svc.sync()
+        parts = [m for m in w.bot.sent if "Full text" in m["text"]]
+        self.assertEqual(len(parts), 3)
+        self.assertEqual([keyboard_datas(m) for m in parts], [[], [], []])
+
+    def test_a_stop_before_the_parts_are_queued_leaves_the_buttons_on_the_first_part(self):
+        w = World(self, describe=lambda e: self.LONG)
+        w.svc.bot = w.bot = LiveBot()
+        self.quiet_logs(w.svc)
+        eid = w.effect(w.goal(actor="core", source="core"))
+        kv_set = w.store.kv_set
+
+        def killed(key, value):
+            if key.startswith("telegram:parts:"):
+                raise KeyboardInterrupt
+            return kv_set(key, value)
+        w.store.kv_set = killed
+        with self.assertRaises(KeyboardInterrupt):
+            w.svc.sync()
+        w.store.kv_set = kv_set
+        w.svc.sync()
+        row = w.svc.find(eid, "approval")
+        self.assertEqual(w.bot.edits[-1]["msg_id"], row["msg_id"])
+        self.assertTrue(keyboard_datas(w.bot.edits[-1]))
+
+    def test_a_console_run_leaves_the_waiting_part_of_a_live_message(self):
+        from roci.telegram.service import TelegramService
+        w, eid, row = self.long(PartBot({3}, TelegramError("sendMessage: network error (timed out)")))
+        console = ConsoleBot()
+        TelegramService(w.store, config(), bot=console, registry=w.reg, clock=w.clock).sync()
+        self.assertFalse(any("Full text 3/3" in m["text"] for m in console.sent))
+        w.svc.sync()
+        last = [m for m in w.bot.sent if "Full text 3/3" in m["text"]]
+        self.assertEqual([bool(keyboard_datas(m)) for m in last], [True])
+
+    def test_a_long_message_without_buttons_is_edited_with_one_call(self):
+        w = World(self)
+        w.svc.bot = w.bot = LiveBot()
+        rid = w.svc.post("X-1", "brief", R.View("text", "d" * 9000))
+        self.assertNotIn("keys", json.loads(w.store.kv_get(f"telegram:row:{rid}")))
+
+    def test_a_long_message_sent_before_the_buttons_moved_still_works(self):
+        """Its buttons are on the first part, and nothing says where."""
+        w, eid, row = self.long(LiveBot())
+        meta = json.loads(w.store.kv_get(f"telegram:row:{row['id']}"))
+        del meta["keys"]
+        w.store.kv_set(f"telegram:row:{row['id']}", json.dumps(meta))
+        w.feed(tap(41, f"t:{row['id']}:0", row["msg_id"]))
+        self.assertEqual(w.store.get_effect(eid)["state"], "pending")
+        self.assertEqual((w.bot.edits[-1]["msg_id"], w.bot.edits[-1]["rows"]), (row["msg_id"], []))
+        self.assertEqual(w.bot.key_edits, [])
+
+    def test_parts_an_older_core_left_unsent_get_no_second_keyboard(self):
+        w, _, row = self.long(PartBot({3}, TelegramError("sendMessage: network error (timed out)")))
+        key = f"telegram:parts:{row['id']}"
+        q = json.loads(w.store.kv_get(key))
+        del q["rows"]
+        w.store.kv_set(key, json.dumps(q))
+        w.svc.sync()
+        self.assertEqual(keyboard_datas([m for m in w.bot.sent if "Full text" in m["text"]][-1]), [])
 
     def test_a_part_that_keeps_failing_is_let_go_and_the_rest_still_go_out(self):
         bot = PartBot({2, 3, 4}, TelegramError("Bad Request: message is too long", retryable=False))

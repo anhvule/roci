@@ -143,7 +143,21 @@ class BotApiTest(unittest.TestCase):
     def test_edit_ignores_not_modified(self):
         def opener(req, timeout):
             return FakeResp({"ok": False, "error_code": 400, "description": "Bad Request: message is not modified"})
-        Bot(BotAPI(TOKEN_LIKE, opener=opener), OWNER_ID).edit(5, "same")
+        bot = Bot(BotAPI(TOKEN_LIKE, opener=opener), OWNER_ID)
+        bot.edit(5, "same")
+        bot.edit_rows(5, [])
+
+    def test_the_buttons_of_a_message_change_alone(self):
+        sent = []
+
+        def opener(req, timeout):
+            sent.append((req.full_url.rsplit("/", 1)[-1], json.loads(req.data)))
+            return FakeResp({"ok": True, "result": True})
+        Bot(BotAPI(TOKEN_LIKE, opener=opener), OWNER_ID).edit_rows(5, [[{"text": "Send", "data": "t:1:0"}]])
+        (method, body), = sent
+        self.assertEqual((method, body["message_id"], body["chat_id"]), ("editMessageReplyMarkup", 5, OWNER_ID))
+        self.assertEqual(body["reply_markup"], {"inline_keyboard": [[{"text": "Send", "callback_data": "t:1:0"}]]})
+        self.assertNotIn("text", body)
 
     def test_markup_limits(self):
         kb = markup([[{"text": "x" * 100, "data": "t:" + "9" * 80}], [{"text": "PR", "url": "https://e.x/1"}]])
