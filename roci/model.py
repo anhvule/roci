@@ -230,6 +230,15 @@ class SetFact(Command):
 
 
 @dataclass(kw_only=True)
+class SetLink(Command):
+    """Set `links[name]` of a goal (event `goal.link`); None removes it. Events about what the link names
+    reach the goal from then on, and goals that wait on the value have it as a peer."""
+    goal: str
+    name: str
+    value: str | None = None
+
+
+@dataclass(kw_only=True)
 class SetJobWorker(Command):
     """Move a job that has not started (or failed/lost, before a retry) to another worker (event
     `job.worker`): the route changed after the owner changed the goal's inputs."""
@@ -241,7 +250,7 @@ class SetJobWorker(Command):
 COMMAND_TYPES: dict[str, type[Command]] = {c.__name__: c for c in (
     StartJob, CancelJob, RetryJob, Advance, SetGoalState, CreateGoal, Ask, RouteQuestion,
     AnswerQuestion, WithdrawQuestion, ReframeQuestion, RequestEffect, SetTimer, AgentTurn, SendInput, MessageGoal,
-    SetFact, SetJobWorker)}
+    SetFact, SetLink, SetJobWorker)}
 
 
 def command_from_dict(d: dict) -> Command:

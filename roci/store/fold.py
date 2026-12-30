@@ -453,6 +453,22 @@ def _goal_fact(conn, ev):
     _update(conn, "goals", ev.goal, facts=_j(f), updated=ev.ts)
 
 
+def _goal_link(conn, ev):
+    """`goal.link{name, value}`: one link of a goal is set, or removed with null."""
+    g = _need(_row(conn, "goals", ev.goal), "goal", ev.goal)
+    name, value = ev.body.get("name"), ev.body.get("value")
+    if not isinstance(name, str) or not name:
+        raise Rejected("goal.link needs a name")
+    if value is not None and (not isinstance(value, str) or not value):
+        raise Rejected("goal.link needs text as its value, or null")
+    links = _load(g["links"]) or {}
+    if value is None:
+        links.pop(name, None)
+    else:
+        links[name] = value
+    _update(conn, "goals", ev.goal, links=_j(links), updated=ev.ts)
+
+
 def _goal_inputs(conn, ev, owner_actor="owner"):
     """`goal.inputs{set}`: the owner changed a live goal's inputs (null removes a key). Refused
     while a run job of the goal holds a lease (leased, running, waiting): a running job keeps the
@@ -951,7 +967,7 @@ HANDLERS = {
     "session.woke": _session_woke,
     "session.input.queued": _input_queued,
     "session.input.sent": _input_sent, "session.input.withdrawn": _input_withdrawn,
-    "goal.fact": _goal_fact,
+    "goal.fact": _goal_fact, "goal.link": _goal_link,
     "goal.inputs": _goal_inputs, "goal.words": _goal_words, "job.worker": _job_worker,
     "job.machine": _job_machine, "goal.machine": _goal_machine,
     "question.asked": _question_asked, "question.routed": _question_routed,

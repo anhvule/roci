@@ -687,6 +687,31 @@ class BoardInBrowser(_InBrowser):
                          "Started nothing; waits for Waits for a word.")
         self.no_errors()
 
+    def test_the_progress_a_pack_notes_is_shown(self):
+        g = self.s["g_wait"]
+        self.append("goal.fact", {"name": "progress", "value": "Ticket 2 of 3: <b>List</b>"}, goal=g)
+        self.open("now")
+        self.assertEqual(self.text(f'[data-goal-card="{g}"] [data-progress]'), "Ticket 2 of 3: <b>List</b>")
+        self.go("goal-" + g)
+        self.assertEqual(self.text(f'[data-progress="{g}"]'), "Ticket 2 of 3: <b>List</b>")
+        self.no_errors()
+        self.append("goal.fact", {"name": "progress", "value": {"another": "pack's own"}}, goal=g)
+        self.open("goal-" + g)
+        self.assertFalse(self.has("[data-progress]"))
+        self.no_errors()
+
+    def test_a_goal_shows_its_usage_per_role_when_there_are_several(self):
+        g = self.s["g_run"]
+        for job, role, cost in (("J-81", "scout", 0.5), ("J-82", "dev", 2.25)):
+            self.store.record_usage({"agent": "claude", "job": job, "goal": g, "role": role, "cost_usd": cost, "source": "result",
+                                     "input_tokens": 1500, "output_tokens": 500})
+        self.open("goal-" + g)
+        self.assertEqual(self.page.eval("[...document.querySelectorAll('[data-usage-role]')].map(x => x.dataset.usageRole)"),
+                         ["dev", "scout"])
+        self.assertIn("$2.25", self.text("[data-usage-role=dev]"))
+        self.assertIn("2,000", self.text("[data-usage-role=dev]"))
+        self.no_errors()
+
     def test_now_asks_for_goals_finished_since_local_midnight(self):
         self.open("events")
         self.spy()

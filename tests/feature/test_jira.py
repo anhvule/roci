@@ -202,7 +202,7 @@ class JiraFlowTest(base.FlowTest):
         self.assertEqual([t["jira"] for t in self.sim.goal()["facts"]["tickets"]], ["ABC-8", "ABC-9"])
         self.assertEqual((self.job()["worker"], self.job()["inputs"]["tickets"][1]),
                          ("feature-files", {"id": "02", "title": "List a basket", "jira": "ABC-9"}))
-        self.assertEqual(self.report(), "end.done")
+        self.assertEqual(self.report(), "build")
 
     def test_another_effect_of_the_goal_moves_nothing(self):
         self.to_jira()
@@ -213,13 +213,14 @@ class JiraFlowTest(base.FlowTest):
 
     def test_a_declined_tap_goes_on_with_the_files_only(self):
         self.to_jira()
-        self.assertEqual(self.outcome("declined"), "end.done")
+        self.assertEqual(self.outcome("declined"), "build")
         self.assertEqual([t.get("jira") for t in self.sim.goal()["facts"]["tickets"]], [None, None])
 
     def test_a_dry_run_says_that_nothing_was_created(self):
         self.to_jira()
-        self.assertEqual(self.outcome("sent", result={"would": {}}, dry_run=True), "end.done")
-        self.assertIn("not in [effects] live", self.sim.store.events(type="goal.step")[-1].body["reason"])
+        self.assertEqual(self.outcome("sent", result={"would": {}}, dry_run=True), "build")
+        self.assertIn("not in [effects] live", next(e.body["reason"] for e in self.sim.store.events(type="goal.step")
+                                                    if e.body["to"] == "turn"))
 
     def again(self):
         self.sim.feed({"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "open"}})

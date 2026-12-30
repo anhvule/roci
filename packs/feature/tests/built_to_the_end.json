@@ -1,0 +1,642 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        },
+        {
+         "id": "03",
+         "title": "Leave a basket",
+         "minutes": 15,
+         "blocked_by": []
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "github.pr.merged",
+   "body": {
+    "url": "https://git.example/o/shop/pull/1"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-9",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-9",
+   "body": {
+    "session": "S-9"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-9",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/2"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-10",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-10",
+   "body": {
+    "session": "S-10"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-10",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-11",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-11",
+   "body": {
+    "session": "S-11"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-11",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "github.pr.merged",
+   "body": {
+    "url": "https://git.example/o/shop/pull/2"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-12",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-12",
+   "body": {
+    "session": "S-12"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-12",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/3"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-13",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-13",
+   "body": {
+    "session": "S-13"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-13",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-14",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-14",
+   "body": {
+    "session": "S-14"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-14",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "github.pr.merged",
+   "body": {
+    "url": "https://git.example/o/shop/pull/3"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "step": "build",
+   "worker": "feature-dev",
+   "inputs": {
+    "role": "dev",
+    "ticket": "01",
+    "branch": "main",
+    "work_branch": "feature/g1-01-share-a-basket-by-link",
+    "docs": "feature-g1",
+    "pull_request": "",
+    "findings": ""
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "review",
+   "worker": "feature-reviewer",
+   "inputs": {
+    "role": "reviewer",
+    "ticket": "01"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "ready",
+   "worker": "feature-files",
+   "inputs": {
+    "task": "ready",
+    "pull_request": "https://git.example/o/shop/pull/1"
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "telegram.send"
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:ready:goto:1",
+   "to": "merge"
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:merge:goto:1",
+   "to": "build"
+  },
+  {
+   "type": "StartJob",
+   "step": "build",
+   "inputs": {
+    "ticket": "02"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "review",
+   "inputs": {
+    "ticket": "02"
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:merge:goto:2",
+   "to": "build"
+  },
+  {
+   "type": "StartJob",
+   "step": "build",
+   "inputs": {
+    "ticket": "03"
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:merge:goto:3",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done",
+  "facts": {
+   "tickets": [
+    {
+     "id": "01",
+     "title": "Share a basket by link",
+     "minutes": 25,
+     "blocked_by": [],
+     "state": "merged",
+     "pr": "https://git.example/o/shop/pull/1"
+    },
+    {
+     "id": "02",
+     "title": "Show who added what",
+     "minutes": 20,
+     "blocked_by": [
+      "01"
+     ],
+     "state": "merged",
+     "pr": "https://git.example/o/shop/pull/2"
+    },
+    {
+     "id": "03",
+     "title": "Leave a basket",
+     "minutes": 15,
+     "blocked_by": [],
+     "state": "merged",
+     "pr": "https://git.example/o/shop/pull/3"
+    }
+   ]
+  }
+ }
+}

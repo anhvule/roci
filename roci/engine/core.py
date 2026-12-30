@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from .. import ids
 from ..model import (GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, JOB_HOLDS_LEASE, Advance, AgentTurn, AnswerQuestion, Ask,
                      CancelJob, Command, CreateGoal, Event, MessageGoal, ReframeQuestion, RequestEffect, RetryJob, RouteQuestion,
-                     SendInput, SetFact, SetGoalState, SetJobWorker, SetTimer, StartJob, WithdrawQuestion,
+                     SendInput, SetFact, SetGoalState, SetJobWorker, SetLink, SetTimer, StartJob, WithdrawQuestion,
                      goal_auto_merge, is_own_space)
 from ..once import Once
 from . import presses
@@ -242,6 +242,8 @@ def _events(store, registry, cmd: Command, now: str) -> list:
         return [ev("session.input.queued", body, job=cmd.job)]
     if isinstance(cmd, SetFact):
         return [ev("goal.fact", {"name": cmd.name, "value": cmd.value}, goal=cmd.goal)]
+    if isinstance(cmd, SetLink):
+        return [ev("goal.link", {"name": cmd.name, "value": cmd.value}, goal=cmd.goal)]
     if isinstance(cmd, SetJobWorker):
         j = store.get_job(cmd.job)
         body = {"worker": cmd.worker, "was": j["worker"] if j else None}

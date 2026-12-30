@@ -518,13 +518,13 @@ python3 core/bin/roci replay G-1 --config instance/my-roci.toml
 
 ---
 
-## 8. Planning a feature (the built-in pack `feature`)
+## 8. Planning and building a feature (the built-in pack `feature`)
 
 For a feature that is too big for one change. You fill in a form with its sources. A scout reads them
 and the repo, you are asked in rounds what is still open, and you approve first a plan, then a spec and
-a few tickets. Nothing is written into the repo: the documents are kept in the instance's state folder
-and linked from the goal. The tickets can also be created in Jira. After that the goal is done; no code
-is written yet.
+a few tickets. The documents are kept in the instance's state folder and linked from the goal, not in the
+repo. The tickets can also be created in Jira. Then the tickets are built one by one: each is one pull
+request, and the next one starts when you have merged it. Roci merges nothing.
 
 It is off until an instance lists it:
 
@@ -536,11 +536,12 @@ paths = ["core/packs/core", "core/packs/feature"]
 name = "app"
 path = "~/code/app"
 branch = "main"                 # optional, default "main"
-check = "make test"             # optional: the command that checks the repo (not used yet)
+check = "make test"             # optional: the command that must pass before a pull request is opened
 
 [pack.feature.models]           # optional, per role
 scout = "<a cheap model>"
 planner = "<a strong model>"
+dev = "<a strong model>"
 ```
 
 Then "Start goal" on the board has the form **Feature**.
@@ -558,15 +559,18 @@ Then "Start goal" on the board has the form **Feature**.
 | `subtask_type` | `"Sub-task"` | What your Jira calls the issues under a story or task. In some projects it is `"Subtask"`. |
 | `builder_reads_jira` | `false` | `true` when what builds your tickets reads them from Jira (below). |
 | `ready_marker` | `""` | The words that tell such a builder that a ticket may be built. No ticket is created with them. |
+| `builder` | `{}` | A goal kind of your own that builds one ticket, and its inputs (below). Empty: the pack's dev and reviewer build. |
+| `watch_pull_requests` | `true` | Asks `gh` every minute how the open pull requests of the features stand. `false` when a pack of yours already reports `github.pr.merged` and `github.pr.closed`. |
 | `models.<role>` | not set | The model of a role. Not set: the agent's own default. |
 | `workers.<role>` | the pack's own | A worker of your own for a role. |
 
 A wrong value, an unknown role or a template that is not there stops the load, with the key in the message.
 
-**Who may do what.** Four roles: `scout`, `griller`, `planner`, `writer`. Only the scout opens the
+**Who may do what.** Four roles plan: `scout`, `griller`, `planner`, `writer`. Two build: `dev` and
+`reviewer` (below). Only the scout opens the
 sources and searches the repo. It works in a copy of the default branch, so work that is not merged is
 not read; to make the copy, Roci runs `git fetch` in your repo and touches nothing else there. The
-other three get the scout's report, the documents, and may open a file the report names. The approval
+other three planners get the scout's report, the documents, and may open a file the report names. The approval
 cards say what was not read and where the documents and the code differ. What is built differently from
 the documents is always your question, never decided by an agent.
 
@@ -578,13 +582,51 @@ order they are built, and each ticket file gets the key of its issue (`**Jira:**
 tap, the feature goes on with the files alone. When Jira refuses, the goal is parked with the reason. Resume
 it, and the manager can go back to the step `texts`: what exists already is not created again.
 
+**Building a ticket.** After the second approval the `dev` gets a git worktree of its own under the
+instance's state folder, on a new branch `feature/g12-01-<title>` cut from the default branch as it is
+then. It reads its ticket, `spec.md` and the scout's report, writes the tests first, runs your `check`,
+pushes the branch and opens a draft pull request. The `reviewer` gets the change as one file, with the
+ticket, and passes it or sends it back, once. Then Roci marks the pull request ready and tells you. When
+you merge it, the worktree is removed and the next ticket starts from the new default branch. Your own
+checkout is never changed; Roci runs `git fetch` in it and adds the branch and the worktree.
+
+- It needs `git push` and `gh` (logged in) on the machine of the runner, and `gh` on that of the core.
+- The dev may run any command, as you would, but not `gh pr merge` or `gh pr ready`. That is a rule on
+  the command's words, not a wall: protect your default branch as you would for any contributor.
+- One feature builds in a repo at a time. Others wait for their turn, the one that has waited longest
+  first. A parked feature keeps its turn until you resume or drop it. Two repos build side by side.
+- After two failures of a ticket, a second review that does not pass, or a pull request you closed, you
+  are asked: Retry, Skip this ticket, Change the plan, or Stop. For now Skip and Change only park the
+  feature with a note.
+- A job of the `headless` backend is stopped after an hour. For longer builds set
+  `[runner.headless] timeout_s = 7200`.
+- The goal's page shows which ticket the feature is on, and what each role has used.
+
+**Your own builder.** If you have a workflow that builds one ticket, name its goal kind, and the dev and the
+reviewer do not run:
+
+```toml
+[pack.feature.builder]
+kind = "ticket"
+inputs = { ticket = "{jira}", repo = "{repo}", spec = "{file}" }
+```
+
+Each ticket becomes a goal of that kind, a child of the feature. In the text of an input `{id}`, `{jira}`,
+`{title}`, `{repo}`, `{repo_path}`, `{branch}`, `{file}` (the path of the ticket's file on the core's
+machine) and `{feature}` are filled in; other values are passed on as they are. When that goal is done, Roci takes the pull
+request from its links (`pr` first) and waits for the merge; it does not mark it ready. When it is parked or
+dropped, you are asked as above, with its reason. Retry drops a parked one and starts a new one.
+
 **A builder that reads Jira.** Set `builder_reads_jira = true` when your own builder takes its tickets from Jira.
 The form then requires the Jira ticket, and the only way on at the second approval is to create the
 tickets there. Set `ready_marker` to the words your builder waits for: they are taken out of every ticket
-that is created, so the builder cannot start one before its turn.
+that is created, so the builder cannot start one before its turn. With a `builder` named, Roci adds the
+marker to the ticket's issue when its turn comes and assigns it to you, without a tap, and starts the
+builder after that. This needs `jira.update` in `[effects] live`; without it the feature parks and says so.
 
 **Which model for which role.** The scout reads a lot and decides nothing: a cheap model will do. The
-griller, planner and writer read little and decide a lot: give them a strong one.
+griller, planner and writer read little and decide a lot: give them a strong one. The dev and the
+reviewer write and judge code: a strong one too.
 
 **Your own worker for a role.** Name it under `[pack.feature.workers]`. It gets the same inputs as the
 pack's own (`packs/feature/workers/feature-<role>.toml` shows them in use), reads and writes the

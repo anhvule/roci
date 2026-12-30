@@ -1,9 +1,10 @@
 # Plans a feature that is too big for one change: reads its sources, grills the owner in rounds, and writes
-# a plan, a spec and a few tickets, each approved by the owner. Loaded only by an instance that lists this
-# folder in `[packs] paths`. How to switch it on: BUILD-WORKFLOWS.md, "Planning a feature".
+# a plan, a spec and a few tickets, each approved by the owner. Then it builds the tickets one by one, each as
+# a pull request the owner merges. Loaded only by an instance that lists this
+# folder in `[packs] paths`. How to switch it on: BUILD-WORKFLOWS.md, "Planning and building a feature".
 name = "feature"
 title = "Feature"
-description = "Plans a big feature from its sources: a grilling in rounds, a plan, a spec and a few tickets."
+description = "Plans a big feature from its sources (a grilling in rounds, a plan, a spec and a few tickets) and builds it ticket by ticket."
 version = "0.1.0"
 space = "shared"
 
@@ -28,6 +29,10 @@ builder_reads_jira = false    # true: what builds your tickets reads them from J
 ready_marker = ""             # the words that tell such a builder a ticket may be built. No ticket is created with them
 subtask_type = "Sub-task"     # what your Jira calls the issues under a story or task ("Subtask" in some projects)
 
+watch_pull_requests = true    # false: something else in your home reports merged and closed pull requests (`github.pr.merged`, `github.pr.closed`)
+builder = {}                  # empty: the pack's dev and reviewer build. Else a goal kind of your own that builds one ticket, and what it gets:
+                              # { kind = "<goal kind>", inputs = { <name> = "text with {id} {jira} {title} {repo} {repo_path} {branch} {file} {feature}" } }
+
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
 
@@ -40,6 +45,18 @@ scout = "feature-scout"
 griller = "feature-griller"
 planner = "feature-planner"
 writer = "feature-writer"
+dev = "feature-dev"
+reviewer = "feature-reviewer"
+
+[[trigger]]
+name = "pull-requests"        # asks `gh` how the pull requests of the features stand, every minute
+class = "adapters.pulls.PullRequests"
+interval_s = 60
+
+[[trigger]]
+name = "worktrees"            # removes the worktrees of tickets and features that are over
+class = "adapters.jobs.Worktrees"
+interval_s = 60
 
 [[intake]]
 kind = "feature"

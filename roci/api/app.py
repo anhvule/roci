@@ -772,6 +772,13 @@ class Api:
         models = sorted({str(r["model"]) for r in rows if r.get("model")})
         agents = sorted({str(r["agent"]) for r in rows if r.get("agent")})
         led_dur = sum(float(r.get("duration_s") or 0) for r in rows)
+        roles: dict = {}
+        for r in rows:
+            u = roles.setdefault(r["role"], {"role": r["role"], "cost_usd": 0.0, "input_tokens": 0, "output_tokens": 0, "turns": 0})
+            u["cost_usd"] = round(u["cost_usd"] + float(r.get("cost_usd") or 0), 4)
+            u["input_tokens"] += int(r.get("input_tokens") or 0)
+            u["output_tokens"] += int(r.get("output_tokens") or 0)
+            u["turns"] += 1
         return {
             "cost_usd": round(cost, 4),
             "input_tokens": in_tok,
@@ -780,6 +787,7 @@ class Api:
             "agents": agents,
             "turns": len(rows),
             "duration_s": round(max(dur_s, led_dur), 1),
+            "roles": sorted(roles.values(), key=lambda u: (-u["cost_usd"], u["role"])),
         }
 
     def r_get_goal(self, req, id):
