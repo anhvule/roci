@@ -7,6 +7,8 @@ list) there is no code to read: its folder is empty, and its prompt is the worke
 Writes: `<state>/packs/bug/repo/<namespace>/` (the copy), and nothing in the owner's repo.
 
 For a release review it gets two copies there, `release/` and `branch/`: the default branch shows what is fixed since.
+
+The reviewer (`ReviewerJob`) gets the same copy and reads the goal's documents. It stores none.
 """
 
 from __future__ import annotations
@@ -63,3 +65,11 @@ class AnalystJob(NativeAdapter):
         # With tool search the tools of a connector are not described in full at the start; without a source none starts.
         return ["--tools=" + ",".join(["Bash", "Read", "Grep", "Glob", *(["ToolSearch"] if sources else [])]),
                 "--allowedTools=" + ",".join(allowed), *([] if sources else ["--strict-mcp-config"]), "--setting-sources=local"]
+
+
+class ReviewerJob(AnalystJob):
+    """The reviewer of a drafted bug report: it reads the documents of its goal, the copy of the build and the files that go
+    along. It may list and print documents and not store one, so it cannot change what it judges."""
+
+    def extra_args(self, job, worker, agent) -> list:
+        return [a.replace("Bash(roci doc:*)", "Bash(roci doc list:*),Bash(roci doc get:*)") for a in super().extra_args(job, worker, agent)]

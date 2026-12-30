@@ -655,7 +655,7 @@ class LoadTest(unittest.TestCase):
 
     def test_no_worker_is_new_and_none_is_live(self):
         self.assertEqual(sorted((w.name, w.live) for n, w in load().workers.items() if n.startswith("bug-")),
-                         [("bug-analyst", False), ("bug-files", False)])
+                         [("bug-analyst", False), ("bug-files", False), ("bug-reviewer", False)])       # the reviewer is that of an investigation
 
 
 class SplitJobTest(unittest.TestCase):

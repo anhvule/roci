@@ -118,7 +118,8 @@ class ReviewTest(Review):
         self.assertEqual((inp["repo"], inp["repo_path"], inp["title"]), ("shop", "/work/shop", "Checkout"))
         self.assertIn("nothing was run", inp["result"], "without an investigator the reviewer is told so")
         self.assertEqual(self.report({"findings": FINDINGS}), "card")
-        self.assertEqual((self.steps(), len(self.jobs("review")), self.asked()), (["diagnose", "check", "review", "card"], 1, ["G-1:card:ask:2"]))
+        self.assertEqual((self.steps(), len(self.jobs("review")), self.asked()), (["diagnose", "check", "card", "review", "card"], 1, ["G-1:card:ask:2"]),
+                         "the way in is from the card, before it is shown: its first visit asks nothing")
         self.tick()
         self.assertEqual((self.at(), len(self.jobs("review"))), ("card", 1))
 
@@ -171,12 +172,13 @@ class ReviewTest(Review):
                 self.assertNotIn(HOLDS, self.card()["text"], "a report nobody read is not said to hold")
 
     def test_a_long_list_is_cut_and_says_so(self):
-        self.reviewed([f"Finding {n}." for n in range(1, 14)] + ["x" * 900])
+        self.reviewed(["x" * 900, "Two\n  lines."] + [f"Finding {n}." for n in range(3, 15)])
         text = self.card()["text"]
         self.assertIn(f"{MORE} (14)", text)
-        self.assertIn("- Finding 10.", text)
+        self.assertIn("- " + "x" * 600 + " ...\n- Two lines.\n- Finding 3.", text, "a finding is one line of the card, and a long one is cut")
+        self.assertIn("- Finding 10.\n- And 4 more, in what its job reported.\nThe reviewer changed nothing.", text)
         self.assertNotIn("Finding 11.", text)
-        self.assertIn("4 more", text)
+        self.assertEqual((len(self.facts()["reviewed"]["findings"]), self.facts()["reviewed"]["more"]), (10, 4))
 
     def test_the_owners_words_bring_no_second_review(self):
         self.reviewed()
@@ -201,12 +203,29 @@ class ReviewTest(Review):
         self.start("[pack.bug]\nreviewer = true\nspend_limit = 5\n" + SHOP)
         self.report(CODE)
         self.report()
-        self.spend(5.5)
+        self.spend(5)
         self.assertEqual(self.report({"diagnosis": FOUND, "report": REPORT}), "card")
         self.assertEqual((self.jobs("review"), self.state()), ([], "waiting_you"))
         self.assertNotIn("spend", self.steps(), "the owner is not asked to raise the limit for a review")
-        for x in ("Not reviewed. ", "$5.50", "$5.00"):
-            self.assertIn(x, self.card()["text"])
+        self.assertIn("Not reviewed. The investigation has used $5.00 and its spend limit is $5.00, so no reviewer started.", self.card()["text"])
+        self.assertEqual(self.asked(), ["G-1:card:ask:2"])
+        self.tick()
+        self.assertEqual((self.at(), self.jobs("review"), len(self.asked())), ("card", [], 1), "and none starts later")
+
+    def test_without_a_limit_it_starts_whatever_was_spent(self):
+        self.start("[pack.bug]\nreviewer = true\nspend_limit = 0\n" + SHOP)
+        self.report(CODE)
+        self.report()
+        self.spend(4000)
+        self.assertEqual(self.report({"diagnosis": FOUND, "report": REPORT}), "review")
+
+    def test_a_limit_the_owner_raised_counts(self):
+        self.start("[pack.bug]\nreviewer = true\nspend_limit = 5\n" + SHOP)
+        self.spend(5.5)
+        self.assertEqual(self.report(CODE), "spend")
+        self.assertEqual(self.tap("raise"), "diagnose")
+        self.report()
+        self.assertEqual(self.report({"diagnosis": FOUND, "report": REPORT}), "review", "$5.50 of $10.00 by now")
 
     def test_below_the_spend_limit_it_starts(self):
         self.start("[pack.bug]\nreviewer = true\nspend_limit = 5\n" + SHOP)
@@ -235,6 +254,12 @@ class ReviewTest(Review):
     def test_it_may_open_the_files_of_the_form(self):
         self.to_review(inputs={"crash": "https://c.example/1", "attachments": "/tmp/a.png"})
         self.assertEqual(self.jobs("review")[-1]["inputs"]["attachments"], "/tmp/a.png")
+
+    def test_it_opens_no_source_and_the_analyst_keeps_its_worker(self):
+        self.to_review('[pack.bug]\nreviewer = true\nsource_tools = ["mcp__crashes__get"]\n' + SHOP)
+        told, read = self.jobs("diagnose")[-1], self.jobs("review")[-1]
+        self.assertEqual((told["worker"], told["inputs"]["source_tools"]), ("bug-analyst", ["mcp__crashes__get"]))
+        self.assertEqual((read["worker"], read["inputs"]["source_tools"]), ("bug-reviewer", []), "the evidence is what the analyst stored")
 
 
 class WithAnInvestigatorTest(Review):
