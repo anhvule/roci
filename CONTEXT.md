@@ -59,20 +59,36 @@ _Avoid_: Acceptance test, final review, QA
 ## Investigating a bug
 
 **Bug**:
-One fault of an app under investigation; a crash is one kind of bug.
-_Avoid_: Issue, defect, crash (for the general case)
+One fault of an app that users or testers met, whose cause is not yet known; a crash is one kind of bug.
+_Avoid_: Issue, defect, incident, crash (for the general case)
 
 **Release**:
 A tagged version of an app that users run.
 _Avoid_: Tag version, build, version
 
+**Investigation**:
+The work on one bug, from its evidence to a diagnosis, ending in a bug report, a comment on the issue it came from, or nothing.
+_Avoid_: Repro job, analysis
+
+**Diagnosis**:
+What an investigation produces: the cause, the evidence it cites, the reproduction when there is one, and one verdict.
+_Avoid_: Analysis, report, findings
+
+**Verdict**:
+A diagnosis's conclusion, exactly one of: fix (the cause is in this repo), not-code, cannot-reproduce, or elsewhere.
+_Avoid_: Result, outcome, judgement
+
 **Reproduction**:
-A run in which the observation agreed for a bug was seen and recorded.
-_Avoid_: Repro attempt, replay
+A check that captures a bug: it fails on the release that has the bug; one that never failed is not verified.
+_Avoid_: Repro attempt, replay, recording
 
 **Control run**:
-The steps of a reproduction, run on a release believed to be free of the bug.
+A reproduction run on a release believed to be free of the bug, where it must pass.
 _Avoid_: Baseline, comparison run
+
+**Investigator**:
+The goal kind of a home that reproduces a bug on a real build; without one an investigation reads and reasons only.
+_Avoid_: Reproducer, runner
 
 **Bug report**:
 The tracker issue an investigation ends in, with its evidence.
@@ -82,13 +98,9 @@ _Avoid_: Ticket, crash ticket
 One reading of all the crashes of a release, which drops some, ranks the rest and starts an investigation for each one the owner keeps.
 _Avoid_: Sweep, crash triage
 
-**Investigation**:
-The work on one bug, from its evidence to a reproduction or a reasoned failure to get one, ending in a bug report or in none.
-_Avoid_: Repro job, analysis
-
-**Gate**:
-A rule that drops a bug from a release review, with a written reason.
-_Avoid_: Filter, skip rule
+**Drop rule**:
+A rule that takes a bug out of a release review, with a written reason.
+_Avoid_: Gate, filter, skip rule
 
 **Band**:
 One of four ranks, P1 to P4, a release review gives a bug from the share of users it affects and from whether it is new, at startup or rising.
