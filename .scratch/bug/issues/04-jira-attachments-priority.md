@@ -3,6 +3,9 @@
 **What to build:** Spec: "Jira (core)", user stories 3, 9, 10, 17, 18. The change to the Jira pack itself is ticket 08.
 
 - The evidence goes along as `attachments` (ticket 08).
+- Before a document or file of the evidence is attached it is checked for identifiers of users, as the report is (ticket 01 checks the report only). One that holds any is not attached, and the card says which.
+- A second request after a failed upload carries the failed result in its payload, as ticket 08's answer describes, so no issue or comment is made twice.
+- `tracker` takes `team`, `labels` and `priorities` from here on (ticket 01 refuses them).
 - The bug report is created unassigned with the config's project, type, team, labels and the priority mapped from the band.
 - An issue given in the form: the card offers Comment on the issue, with the evidence attached, and creates no new issue. No field, label or status of that issue is changed.
 - An open bug report that covers the bug: nothing is created in a review, a question in a hand-started investigation. One that got worse gets a comment behind a tap.
