@@ -10,7 +10,7 @@ space = "shared"
 
 # Every key may be set under [pack.bug] in the instance's config.
 [config]
-repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>", branch = "main" }
+repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>", branch = "main", export = { crashes, sessions } }
 source_tools = []             # what the analyst may call to read the crash source and the tracker: reading tools only
 report_template = "templates/report.md"    # a text file the bug report follows (a path beside the instance's config, or absolute)
 tracker = {}                  # { project, type, team, labels, priorities = { P1 = "<the tracker's name>", ... } } of the bug report. Not set: what the tracker's own pack is set to
@@ -24,6 +24,8 @@ review_cap = 5                # how many bugs are ticked on the card of a review
 supported_releases = []       # e.g. ["4.*"]: a crash that is only on other releases is dropped. []: no such rule
 min_os = ""                   # e.g. "16.0": a crash that is only on older versions of the OS is dropped. "": no such rule
 analysts = 3                  # so many investigations of one review are diagnosed at once
+source = "mcp"                # who reads the numbers of a review. "mcp": the analyst, with `source_tools`. "bigquery": a script queries the export of the crash source, the tables `export` of the repo
+schedule = false              # true: a release that is new in the export gets a review on each of its first 7 days. Needs source = "bigquery"
 
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
@@ -34,6 +36,21 @@ files = ["report_template"]
 
 [settings.roles]
 analyst = "bug-analyst"
+
+# Daily reviews of a new release (`schedule = true`): the trigger asks the export of each repo which releases have crashes, on
+# the core's machine, and says `bug.release.day` on each of the first 7 days of one it had not seen. The row starts a review for it.
+[[trigger]]
+name = "releases"
+class = "adapters.export.Releases"
+interval_s = 3600
+
+[[on_event]]
+name = "release-day"
+type = "bug.release.day"
+goal_kind = "release-review"
+title = "Release {body.release} of {body.repo}, day {body.day}"
+subject = "bug-release:{body.repo}:{body.release}:{body.day}"      # one per day, so a review that still waits for you holds back none
+inputs = { repo = "{body.repo}", release = "{body.release}" }
 
 [[intake]]
 kind = "bug-investigation"

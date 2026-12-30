@@ -93,7 +93,9 @@ class ScriptTest(unittest.TestCase):
                               (["4.2", "4.2.0"], True), (["4.2.0", "nightly"], False), ([], False)):
             with self.subTest(releases):
                 self.assertIs(self.one(releases=releases)["new"], new)
-        self.assertIs(self.numbers(row(releases=["trunk"]), name="trunk")["bugs"][0]["new"], False, "a release without a number is never before or after")
+        for releases in (["trunk"], ["4.2.0"], ["trunk", "4.2.0"]):
+            with self.subTest(releases, of="trunk"):
+                self.assertIs(self.numbers(row(releases=releases), name="trunk")["bugs"][0]["new"], False, "a release without a number is never before or after")
 
     def test_at_startup_is_half_of_its_events_in_the_first_seconds_of_their_session(self):
         for timed, early, startup in (("10", "5", True), ("10", "4", False), ("3", "3", True), ("0", "0", False), (None, None, False)):
@@ -124,7 +126,9 @@ class ScriptTest(unittest.TestCase):
 
     def test_fatal_crashes_only_and_no_identifier_of_a_user_is_read_out(self):
         got = self.numbers(row())
-        self.assertIn("'FATAL'", self.asked.sql())
+        for sql, _ in self.asked.calls:
+            self.assertEqual(sql.count("'FATAL'"), sql.count(f"`{TABLES['crashes']}`"), "each reading of the crash events")
+            self.assertGreater(sql.count("'FATAL'"), 0)
         for name in ("user.id", "user.email", "user.name"):
             self.assertNotIn(name, self.asked.sql())
         self.assertEqual(sorted(got["bugs"][0]), sorted(["id", "title", "link", "users", "events", "new", "startup", "rising", "releases", "os"]))
@@ -166,7 +170,7 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(seen[0], self.x.command("SELECT 1", {"days": 3}, "proj-1"))
         self.assertEqual(self.x.query("SELECT 1", {}, "proj-1", run(0, "")), [], "no row at all")
         for code, out, err, why in ((1, "", "Access Denied: Table proj-1:crashes.shop_app", "Access Denied"), (2, "Error in query string", "", "Error in query"),
-                                    (0, "Waiting on job", "", "Waiting on job"), (0, '{"a": 1}', "", "rows"), (None, "", "", "bq")):
+                                    (0, "Waiting on job", "", "Waiting on job"), (0, '{"a": 1}', "", "rows"), (None, "", "", "could not be run")):
             with self.subTest(why), self.assertRaises(RuntimeError) as cm:
                 self.x.query("SELECT 1", {}, "proj-1", run(code, out, err))
             self.assertIn(why, str(cm.exception))
@@ -268,7 +272,8 @@ class LoadTest(unittest.TestCase):
                 self.assertIn(part, str(cm.exception))
 
     def test_a_wrong_value_fails_the_load_with_the_key_named(self):
-        for text, key in (('source = "sql"', "source"), ("source = 1", "source"), ('schedule = "daily"', "schedule"), ("schedule = 1", "schedule")):
+        for text, key in (('source = "sql"', "source"), ("source = 1", "source"), ('schedule = "daily"', "schedule"), ("schedule = 1", "schedule"),
+                          ('source = "bigquery"\nschedule = 1', "schedule"), ('source = "bigquery"\nschedule = 0', "schedule")):
             with self.subTest(text), self.assertRaises(LoadError) as cm:
                 load(f"[pack.bug]\n{text}\n")
             self.assertIn(f"home.toml: pack.bug.{key}: ", str(cm.exception))
@@ -276,7 +281,7 @@ class LoadTest(unittest.TestCase):
                      'export = { sessions = "proj-1.sessions.shop_app" }', 'export = { crashes = "crashes.shop_app", sessions = "proj-1.sessions.shop_app" }',
                      'export = { crashes = "proj-1.crashes.shop_app", sessions = "proj-1.sessions.shop`; DROP" }',
                      'export = { crashes = "proj-1.crashes.shop_app", sessions = 3 }',
-                     'export = { crashes = "proj-1.crashes.shop_app", sessions = "proj-1.sessions.shop_app", users = "x" }'):
+                     'export = { crashes = "proj-1.crashes.shop_app", sessions = "proj-1.sessions.shop_app", users = "proj-1.sessions.users" }'):
             with self.subTest(text), self.assertRaises(LoadError) as cm:
                 load(SHOP + text + "\n")
             self.assertIn("home.toml: pack.bug.repos[0].export: ", str(cm.exception))
@@ -492,7 +497,8 @@ class DailyTest(unittest.TestCase):
         self.poll()
         self.releases["proj-1.crashes.shop_app"].append("4.3.0")
         self.fails = "Access Denied: Table proj-1:crashes.shop_app"
-        self.assertEqual(self.poll(at(2)), [])
+        with self.assertLogs("roci.triggers", "WARNING"):
+            self.assertEqual(self.poll(at(2)), [])
         row = self.store.cursor_get("trigger:bug:releases")
         self.assertEqual(row["fails"], 1)
         self.assertIn("Access Denied", row["last_error"])
