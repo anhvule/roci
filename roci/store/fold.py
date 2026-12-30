@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 
-from .. import ids
+from .. import asks, ids
 from ..model import (EFFECT_POLICIES, GOAL_ACTIVE, GOAL_FINAL, GOAL_STATES, JOB_ACTIVE,
                      JOB_CLEANABLE, JOB_HOLDS_LEASE, LIVE_SETTABLE_INPUTS, OWNER_ONLY_INPUTS, PICK_VIA, TAP_VIA,
                      VERDICTS, WORDS_MAX, Event, running_refusal, title_from_words, validate_inputs_set,
@@ -601,10 +601,12 @@ def _question_asked(conn, ev):
         raise Rejected(f"question {ev.question} exists")
     conn.execute(
         "INSERT INTO questions(id, goal, job, text, tried, options, tags, blocking, allow_text, state,"
-        " asked_of, answer, answered_by, source, created, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " asked_of, answer, answered_by, source, created, updated, questions) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (ev.question, ev.goal, ev.job, b["text"], b.get("tried"), _j(b.get("options") or []),
          _j(b.get("tags") or []), int(bool(b.get("blocking", True))),
-         int(bool(b.get("allow_text", True))), "open", None, None, None, None, ev.ts, ev.ts))
+         # words answer one question, never several
+         int(bool(b.get("allow_text", True)) and not b.get("questions")), "open", None, None, None, None, ev.ts, ev.ts,
+         _j(b["questions"]) if b.get("questions") else None))
     # § 5: `holds_goal: false` keeps the goal out of `waiting_you`; there is no column for it, so
     # the fold keeps it in kv (`fold:` keys are rebuilt with the projections).
     if b.get("holds_goal") is False:
@@ -635,6 +637,8 @@ _ASK_BOILERPLATE_RE = re.compile(
 
 def _question_reframed(conn, ev):
     q = _open_question(conn, ev.question)
+    if q["questions"]:
+        raise Rejected(f"question {ev.question} carries several questions and is not reframed")
     b = ev.body
     text = b.get("text")
     if not isinstance(text, str) or not text.strip():
@@ -681,8 +685,9 @@ def _question_routed(conn, ev):
     _update(conn, "questions", ev.question, asked_of=to, updated=ev.ts)
 
 
-def _answer(conn, qid, text, option, by, source, ts):
-    _update(conn, "questions", qid, state="answered", answer=_j({"text": text, "option": option}),
+def _answer(conn, qid, text, option, by, source, ts, answers=None):
+    answer = {"text": text, "option": option, **({"answers": answers} if answers else {})}
+    _update(conn, "questions", qid, state="answered", answer=_j(answer),
             answered_by=by, source=source, updated=ts)
 
 
@@ -700,16 +705,30 @@ def _by_owner(conn, ev, owner_actor) -> bool:
     return False
 
 
+def _check_answers(qid, questions, answers):
+    errs = asks.problems(questions, answers)
+    if errs:
+        raise Rejected(f"{qid}: {'; '.join(errs)}")
+
+
 def _question_answered(conn, ev, owner_actor="owner"):
     q = _open_question(conn, ev.question)
     b = ev.body
-    if b.get("answer") is None and b.get("option") is None:
-        raise Rejected("question.answered needs answer or option")
+    several = _load(q["questions"])
+    if several:
+        _check_answers(ev.question, several, b.get("answers"))
+    elif b.get("answer") is None and b.get("option") is None:
+        raise Rejected("question.answered needs answer or option" if b.get("answers") is None else
+                       f"{ev.question} is one question: it takes answer or option, not answers")
     # § 9: may-answer holds below the router too.
     if "product" in (_load(q["tags"]) or []) and not _by_owner(conn, ev, owner_actor):
         raise Rejected(f"only the owner answers product question {ev.question}")
     if (b.get("by") in _MANAGER or ev.actor in _MANAGER) and not b.get("source"):
         raise Rejected("the manager must cite a source")
+    if several:
+        _answer(conn, ev.question, asks.answer_text(several, b["answers"]), None, b.get("by"), b.get("source"), ev.ts,
+                asks.chosen(several, b["answers"]))
+        return
     _answer(conn, ev.question, b.get("answer"), b.get("option"), b.get("by"), b.get("source"), ev.ts)
 
 
@@ -718,6 +737,8 @@ def _you_tapped(conn, ev):
     ref, option, via = b.get("ref"), b.get("option"), b.get("via")
     if ids.is_id(ref, "Q"):
         q = _open_question(conn, ref)
+        if q["questions"]:
+            _check_answers(ref, _load(q["questions"]), None)
         opts = {o["id"]: o for o in (_load(q["options"]) or [])}
         if option not in opts:
             raise Rejected(f"question {ref} has no option {option!r}")

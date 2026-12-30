@@ -32,7 +32,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .. import ids
+from .. import asks, ids
 from ..model import GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, Event
 from ..telegram.render import HELP, solution_brief
 from .check import live_job
@@ -226,6 +226,8 @@ def decide(body: dict, f: Facts) -> Route:
         q = f.question
         if q and q.get("state") == "answered":
             return Route("refuse", reason=f"{q['id']} is already answered")
+        if q and q.get("state") == "open" and q.get("questions"):
+            return Route("refuse", reason=f"{q['id']} has {asks.count(q['questions'])}, answered in its form on the board")
         if q and q.get("state") == "open" and q.get("asked_of") == "you" and q.get("allow_text"):
             return Route("answer", question=q["id"])
         # only a reply to a goal or job message, of a goal not over, becomes a talk message

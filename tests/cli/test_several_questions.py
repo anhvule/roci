@@ -30,7 +30,7 @@ class SeveralQuestions(ServerCase):
     def test_it_is_shown_with_every_question(self):
         q = self.ask(text="Round 1", questions=ROUND)
         _, out, _ = self.cli("now")
-        self.assertIn(f"{q}  {self.g}  Round 1  [3 questions: roci goal {self.g}]", out)
+        self.assertIn(f"{q}  {self.g}  Round 1  [3 questions]", out)
         _, out, _ = self.cli("goal", self.g)
         self.assertIn(f"  {q}  open  Round 1 (asked of you)\n"
                       "    api   Which API?  [A=v1, B=v2 (recommended)]\n"

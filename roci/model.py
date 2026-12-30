@@ -370,6 +370,16 @@ class GoalView:
                 out[j["step"]] = j["result"]
         return out
 
+    def answers(self) -> dict:
+        """step -> the answers of the newest answered ask with several questions of that step:
+        question id -> `{option, text}` (`text` is the option's label, or the words)."""
+        out = {}
+        for q in self.questions:
+            goal, _, rest = (q.get("key") or "").partition(":")
+            if q.get("answers") and goal == self.id and ":" in rest:
+                out[rest.partition(":")[0]] = q["answers"]
+        return out
+
     def is_peer(self, event) -> bool:
         """True for an event that reached this view only because it touched a peer goal."""
         seq = getattr(event, "seq", None)
@@ -402,6 +412,7 @@ class Step:
     tags: list = field(default_factory=list)
     options: list = field(default_factory=list)
     allow_text: bool = False
+    questions: Any = None                            # ask: several questions, a list or a hook (view) -> list
     effect: str | None = None
     payload: dict = field(default_factory=dict)
     items: str | None = None
@@ -658,6 +669,36 @@ def validate_result(r) -> list[str]:
     return errs
 
 
+QUESTION_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")     # no dot: `{answers.<step>.<id>.text}` names it
+
+
+def _validate_questions(q: dict) -> list[str]:
+    """Problems with the `questions` of an ask that carries several (`roci.asks`)."""
+    parts = q["questions"]
+    if not isinstance(parts, list) or not parts:
+        return ["questions must be a list of at least one question"]
+    errs = ["an ask has options or questions, not both"] if q.get("options") else []
+    seen = set()
+    for i, p in enumerate(parts):
+        if not isinstance(p, dict):
+            errs.append(f"questions[{i}]: question must be an object")
+            continue
+        pid = p.get("id")
+        if not isinstance(pid, str) or not QUESTION_ID.fullmatch(pid):
+            errs.append(f"questions[{i}]: id must be 1 to 40 letters, digits, - and _")
+            continue
+        if pid in seen:
+            errs.append(f"duplicate question id {pid!r}")
+        seen.add(pid)
+        if "questions" in p:
+            errs.append(f"question {pid!r}: a question holds no questions of its own")
+            continue
+        errs += [f"question {pid!r}: {e}" for e in validate_question(p)]
+        if not p.get("options") and not p.get("allow_text"):
+            errs.append(f"question {pid!r}: it needs options or allow_text")
+    return errs
+
+
 def validate_question(q) -> list[str]:
     """Problems with a question shape; empty list when it is valid."""
     if not isinstance(q, dict):
@@ -685,6 +726,8 @@ def validate_question(q) -> list[str]:
                 errs.append(f"option {o['id']!r} names a write and cannot be recommended")
     if rec > 1:
         errs.append("at most one recommended option")
+    if q.get("questions") is not None:
+        errs += _validate_questions(q)
     if "tags" in q and not isinstance(q["tags"], list):
         errs.append("tags must be a list")
     if "holds_goal" in q and not isinstance(q["holds_goal"], bool):

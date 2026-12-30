@@ -49,7 +49,7 @@ import logging
 
 from ..model import (END_TARGETS, GOAL_FINAL, JOB_ACTIVE, Advance, AgentTurn, Ask, CancelJob,
                      Command, CreateGoal, GoalView, RequestEffect, RetryJob, SetGoalState,
-                     SetJobWorker, SetTimer, StartJob, Workflow, command_from_dict)
+                     SetJobWorker, SetTimer, StartJob, Workflow, command_from_dict, validate_question)
 from .. import ids
 from .templates import TemplateError, render
 
@@ -70,7 +70,7 @@ def template_ctx(view: GoalView) -> dict:
                                   "step", "parent", "space")}
     goal["inputs"] = view.inputs
     goal["links"] = view.links
-    return {"goal": goal, "result": view.results(), "facts": view.facts}
+    return {"goal": goal, "result": view.results(), "facts": view.facts, "answers": view.answers()}
 
 
 def evaluate(view: GoalView, wf: Workflow, hooks, now: str) -> list:
@@ -169,6 +169,7 @@ class _Eval:
             raise EngineError(f"{self.wf.name}: goal {self.gid} is at unknown step {v.step!r}")
         self.enter_effects(step)
         getattr(self, "_" + step.type)(step)
+        self._check_asks(step)
         return self.out
 
     def _goal_machine(self) -> str | None:
@@ -405,9 +406,15 @@ class _Eval:
             question = {"text": self.render(step.text, "text"), "tags": list(step.tags),
                         "options": [dict(o) for o in step.options], "blocking": True,
                         "allow_text": step.allow_text}
+            if step.questions:
+                question["questions"] = (self.render(step.questions, "questions") if isinstance(step.questions, list)
+                                         else self.hook(step.questions)(self.v))
             self.out.append(Ask(key=self.k("ask"), goal=self.gid, question=question))
             return
         if q["state"] != "answered":
+            return
+        if q.get("questions"):
+            self.goto(step.on.get("answered", "manager"), "every question answered")
             return
         opt = q.get("option")
         if opt in step.on:
@@ -416,6 +423,16 @@ class _Eval:
             self.goto(step.on["text"], "answered in words")
         else:
             self.goto("manager", f"answer {opt!r} has no transition")
+
+    def _check_asks(self, step) -> None:
+        """An ask with several questions is checked before it is stored: the store refuses a bad list, and the
+        goal would then wait for an answer nobody can give."""
+        for c in self.out:
+            if isinstance(c, Ask) and "questions" in c.question:
+                errs = validate_question({**c.question, "questions": c.question["questions"] or []})
+                if errs:
+                    hook = step.do or (step.questions if isinstance(step.questions, str) else None)
+                    raise EngineError(f"{f'hook {hook}' if hook else f'step {step.id}'}: {'; '.join(errs)}")
 
     def _declined_approval(self, reason: str):
         """Find an opted-in tap that parked this goal, using the saved transition reason and key."""

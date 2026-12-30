@@ -2,7 +2,7 @@
 
 Order, each hop recorded by `question.routed`:
 
-1. tag `approval` -> you.
+1. tag `approval` -> you. An ask with several questions (`roci.asks`) -> you, whatever its tags.
 2. lookup: an answered question with the same normalized text in the same goal tree (for a
    `product` question only one you answered), or, except for a `product` question, the pack
    hook `lookup(view, question) -> {"answer", "source"} | None` -> answered by `lookup`.
@@ -229,6 +229,9 @@ def plan(q: dict, info: Info, now: str) -> list:
         return cleanup(q, info)
     asked_of = q.get("asked_of")
     if asked_of is None:
+        if q.get("questions"):
+            info.notes.append("several questions")
+            return _enter("you", q, info)
         if "approval" in tags(q) and not q.get("job"):
             info.notes.append("approval")
             return _enter("you", q, info)
@@ -286,7 +289,7 @@ def tree_lookup(store, q: dict) -> dict | None:
         return None
     for gid in goal_tree(store, q["goal"]):
         for other in store.list_questions(state="answered", goal=gid):
-            if other["id"] == q["id"] or normalize(other.get("text")) != want:
+            if other["id"] == q["id"] or other.get("questions") or normalize(other.get("text")) != want:
                 continue
             if product and other.get("answered_by") != "you":
                 continue

@@ -45,7 +45,7 @@ import subprocess
 import tempfile
 import threading
 
-from .. import ids, keypress
+from .. import asks, ids, keypress
 from ..cli.text import format_goals, format_now
 from ..engine.announce import announce_of, announce_text
 from ..keypress import ALLOWED_KEYS
@@ -543,7 +543,12 @@ class TelegramService:
                 self._mark_tapped(row["id"], b["label"])
                 self._answer(qid, R.short(msg, 150))
         else:
-            ev = self._you("you.tapped", {"ref": ref, "option": opt, "via": "telegram"}, key=tap_key)
+            q = self.store.get_question(ref) if opt == R.ACCEPT_ALL and ids.is_id(ref, "Q") else None
+            if q and q.get("questions"):
+                ev = self._you("question.answered", asks.body(q["questions"], asks.recommended(q["questions"]),
+                                                              "telegram"), key=tap_key, question=ref)
+            else:
+                ev = self._you("you.tapped", {"ref": ref, "option": opt, "via": "telegram"}, key=tap_key)
             if ev.rejected:
                 self._answer(qid, f"Not done: {R.short(ev.rejected, 150)}")
             else:

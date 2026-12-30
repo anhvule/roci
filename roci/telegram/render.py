@@ -34,6 +34,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from .. import asks
 from ..runtime.ctx import Scrubber
 from ..scrub import scrub as shared_scrub
 from . import html as H
@@ -380,6 +381,9 @@ def _split_question_body(text: str) -> tuple[str, str]:
     return lead + "…", rest
 
 
+ACCEPT_ALL = "accept:all"        # the button that answers each question of an ask with its recommended option
+
+
 def render_question(q: dict, goal: dict | None = None, fmt: Fmt | None = None) -> View:
     f = _fmt(fmt)
     open_ = q.get("state") == "open"
@@ -421,11 +425,22 @@ def render_question(q: dict, goal: dict | None = None, fmt: Fmt | None = None) -
             if cons:
                 line += f"\n   - {f.t(cons)}"
             blocks.append(line)
+    several = q.get("questions") or []
+    form = f"{f.board_url}#goal-{goal['id']}" if f.board_url and goal and goal.get("id") else ""
+    if several and open_:
+        n = asks.count(several)
+        blocks += ["", f"{H.bold(n)}. " + (H.link(form, "Answer them on the board") if form else
+                                           "Answer them on the board, on this goal's page.")]
+    elif q.get("answers"):
+        blocks.append("")
+        for p in several:
+            a = q["answers"].get(p["id"]) or {}
+            blocks.append(f"{f.t(short(p['text'], 200))} {H.bold(f.t(short(a.get('text'), 200)))}")
     if open_:
         notes = []
         if q.get("job") and "blocked" not in (q.get("tags") or []):
             notes.append(H.ital("Tapping an option only replies to the paused session; external writes still ask separately."))
-        if q.get("allow_text", True):
+        if q.get("allow_text", True) and not several:
             notes.append(H.ital("Reply to this message to answer in your own words."))
         if notes:
             blocks += ["", "\n".join(notes)]
@@ -440,6 +455,8 @@ def render_question(q: dict, goal: dict | None = None, fmt: Fmt | None = None) -
             if o.get("recommended"):
                 b["style"] = "primary"
             buttons.append(b)
+        if asks.recommended(several):
+            buttons.append({"label": "Accept all recommended", "option": ACCEPT_ALL, "style": "primary"})
         if "blocked" in (q.get("tags") or []):
             existing = {b.get("option") for b in buttons}
             for lbl, opt, st in (("Send y", "key:y", "primary"), ("Enter", "key:enter", None),
@@ -455,12 +472,15 @@ def render_question(q: dict, goal: dict | None = None, fmt: Fmt | None = None) -
             footer = "Withdrawn."
         else:
             by = q.get("answered_by") or "?"
-            if q.get("option"):
+            if several:
+                footer = f"Answered ({by})."
+            elif q.get("option"):
                 lbl = next((o.get("label") for o in opts if o.get("id") == q["option"]), q.get("answer"))
                 footer = f"Chosen: {q['option']}. {short(lbl, 80)} ({by})"
             else:
                 footer = f"Answered ({by}): {short(q.get('answer'), 100)}"
-    return View("question", _join(*blocks[:2]) + "\n" + "\n".join(blocks[2:]), buttons, footer=footer)
+    links = [{"label": "Open the form", "url": form}] if several and open_ and form else []
+    return View("question", _join(*blocks[:2]) + "\n" + "\n".join(blocks[2:]), buttons, footer=footer, links=links)
 
 
 _EFFECT_DONE = {"pending": "Approved; sending.", "declined": "Skipped.", "failed": "Failed."}

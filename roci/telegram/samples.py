@@ -41,6 +41,12 @@ def samples(fmt: R.Fmt | None = None) -> list:
         "tried": "Read the spec and both design frames.",
         "options": [{"id": "A", "label": "Bottom sheet", "recommended": True},
                     {"id": "B", "label": "Full screen", "effect": "adds one more screen to test"}]}, goal, f)))
+    out.append(("questions", R.render_question({
+        "id": "Q-0", "state": "open", "allow_text": False, "text": "Before the plan is written, please settle these.",
+        "questions": [{"id": "layout", "text": "Which design?", "options": [
+                          {"id": "A", "label": "Bottom sheet", "recommended": True}, {"id": "B", "label": "Full screen"}]},
+                      {"id": "flag", "text": "Behind a flag?", "allow_text": True, "options": [
+                          {"id": "yes", "label": "Yes", "recommended": True}]}]}, goal, f)))
     out.append(("approval", R.render_approval(
         {"id": "E-0", "kind": "slack.reply", "state": "waiting_tap"},
         {"target": "#team-channel, thread from 09:12",

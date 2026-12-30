@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote, unquote
 
-from .. import __version__, ids, keypress
+from .. import __version__, asks, ids, keypress
 from ..config import (AUTO_AGENT, AUTO_MACHINE, delegation_config, machine_accounts,
                       machine_priority, routing_config)
 from ..engine import ApplyError, goal_created_event
@@ -1362,6 +1362,14 @@ class Api:
             raise not_found(f"unknown question {id}")
         if q["state"] != "open":
             raise conflict(f"{id} is already {q['state']}")
+        if q.get("questions"):
+            errs = asks.problems(q["questions"], data.get("answers"))
+            if errs:
+                raise bad(f"{id}: {'; '.join(errs)}")
+            return self._append(self._you("question.answered", asks.body(q["questions"], data["answers"], via), via,
+                                          question=id))
+        if data.get("answers") is not None:
+            raise bad(f"{id} is one question: it takes option or text, not answers")
         if data.get("option") not in (None, ""):
             opt = str(data["option"])
             ids_ = [o.get("id") for o in q.get("options") or []]

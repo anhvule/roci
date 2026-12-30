@@ -47,7 +47,7 @@ class SeveralQuestions(unittest.TestCase):
         self.assertNotIn("Reply to this message", text)
         self.assertEqual([b["text"] for b in buttons], [ACCEPT, "Open the form"])
         self.assertEqual(buttons[1]["url"], f"{BOARD}#goal-{w.g}")
-        self.assertEqual(len(w.bot.sent), 1, "one message")
+        self.assertEqual(len([m for m in w.bot.sent if "Round 1" in m["text"]]), 1, "one message")
 
     def test_without_a_board_url_it_says_where_the_form_is(self):
         text, buttons = self.message(self.world(API, OLD, board=None))

@@ -82,6 +82,8 @@ class FoldTest(unittest.TestCase):
     def test_answers_for_an_ask_without_questions_are_refused(self):
         q = self.s.record(ev("question.asked", {"text": "Which?"}, goal=self.g)).question
         self.assertIn("one question", self.answer(q, ANSWERS).rejected)
+        self.assertFalse(self.answer(q, ANSWERS, answer="this one").rejected, "an extra key was always let through")
+        self.assertIsNone(self.s.get_question(q)["answers"])
 
     def test_words_are_never_taken_for_the_whole_ask(self):
         self.assertIs(self.s.get_question(self.ask(allow_text=True))["allow_text"], False)
