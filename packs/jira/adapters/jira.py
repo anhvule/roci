@@ -510,8 +510,9 @@ class JiraComment:
 
 
 class JiraUpdate:
-    """`{ticket, description?, assignee?, format?}` -> `{updated: <url>}`. Changes only what is given. A
-    description replaces the old one. `assignee` is an account id, or `me`: the account of the API token."""
+    """`{ticket, title?, description?, assignee?, comment?, format?}` -> `{updated: <url>}`. Changes only what
+    is given. A description replaces the old one. `assignee` is an account id, or `me`: the account of the API
+    token. The comment is plain text and comes last; when it is not sure that it went through, it is not sent again."""
 
     kind = "jira.update"
 
@@ -520,30 +521,36 @@ class JiraUpdate:
         ticket = str(payload.get("ticket") or "")
         if not KEY.fullmatch(ticket):
             raise ValueError("the change needs ticket (an issue key such as ABC-12)")
-        fmt, who, text = _format(payload, "the change"), payload.get("assignee"), None
-        if payload.get("description") is not None:
-            text = _text(payload, "description", "the change")
+        fmt, who = _format(payload, "the change"), payload.get("assignee")
+        title, text, comment = (None if payload.get(k) is None else _text(payload, k, "the change")
+                                for k in ("title", "description", "comment"))
+        if title and ("\n" in title or len(title) > 255):
+            raise ValueError("title must be one line of at most 255 characters")
         if who is not None and not re.fullmatch(r"[\w:.-]+", str(who)):
             raise ValueError("assignee must be an account id, or me")
-        if text is None and who is None:
-            raise ValueError("the change needs description or assignee")
-        return ticket, text, who, fmt
+        if (title, text, who, comment) == (None,) * 4:
+            raise ValueError("the change needs title, description, assignee or comment")
+        return ticket, title, text, who, comment, fmt
 
     def describe(self, payload, ctx):
-        ticket, text, who, _ = self._read(payload)
-        return {"target": f"Jira {ticket}", "draft": "\n\n".join([*([f"Assignee: {who}"] if who else []), *([text] if text else [])])}
+        ticket, title, text, who, comment, _ = self._read(payload)
+        return {"target": f"Jira {ticket}", "draft": "\n\n".join(filter(None, (
+            title and f"Title: {title}", who and f"Assignee: {who}", text, comment and f"Comment: {comment}")))}
 
     def send(self, payload, ctx):
         try:
-            site, (ticket, text, who, fmt) = site_of(ctx.pack_config), self._read(payload)
+            site, (ticket, title, text, who, comment, fmt) = site_of(ctx.pack_config), self._read(payload)
         except (JiraError, ValueError) as e:
             raise EffectError(str(e)) from None
-        fields = {"description": _doc(text, fmt)} if text else {}
+        fields = {**({"summary": title} if title else {}), **({"description": _doc(text, fmt)} if text else {})}
         if who == "me":
             who = repeat(ctx, "myself").get("accountId")
             if not who:
                 raise EffectError("Jira did not say which account the token belongs to")
         if who:
             fields["assignee"] = {"accountId": who}
-        repeat(ctx, f"issue/{ticket}", {"fields": fields}, "PUT")
+        if fields:
+            repeat(ctx, f"issue/{ticket}", {"fields": fields}, "PUT")
+        if comment:
+            send(ctx, f"issue/{ticket}/comment", {"body": adf(comment)})
         return {"updated": f"{site}/browse/{ticket}"}

@@ -19,7 +19,8 @@
 Prompt any goal (`roci.talk`): a reply to a goal or job message that no active job takes (a
 finished job, a parked or finished goal, a goal with no job) becomes `goal_message`: the goal's
 talk plan decides where the words go, and the reply is the plan's text. A failed or lost job
-still goes to the front door, and a goal step waiting for his words still takes them. With no
+still goes to the front door, and a goal step waiting for his words still takes them. A goal whose workflow
+has `[said]` gets every reply about it, also when it is over, unless a question takes it as its answer. With no
 `reply_to`, the code patterns `tell G-9 to <words>`, `ask G-9 <words>`, `G-9: <words>` (a goal
 message with `<words>`) and `open G-9` (`goal_open`) reach the goal with no agent turn.
 
@@ -33,6 +34,7 @@ import re
 from dataclasses import dataclass
 
 from .. import asks, ids
+from ..engine.talk import hears
 from ..model import GOAL_ACTIVE, GOAL_FINAL, JOB_ACTIVE, Event
 from ..telegram.render import HELP, solution_brief
 from .check import live_job
@@ -52,6 +54,7 @@ class Facts:
     job: dict | None = None
     goal: dict | None = None
     goal_takes_said: bool = False
+    goal_hears: bool = False      # its workflow takes every message to the goal (`[said]`), in any state
     live_workers: set | None = None
     said: dict | None = None      # what the message he replied to or quoted says (data, for the front door)
 
@@ -182,6 +185,7 @@ def gather(store, registry, said: Event) -> Facts:
         gid = f.job.get("goal")
     f.goal = store.get_goal(gid) if gid else None
     f.goal_takes_said = _goal_takes_said(registry, f.goal)
+    f.goal_hears = bool(f.goal and hears(store, registry, f.goal["id"]))
     return f
 
 
@@ -230,6 +234,10 @@ def decide(body: dict, f: Facts) -> Route:
             return Route("refuse", reason=f"{q['id']} has {asks.count(q['questions'])}, answered in its form on the board")
         if q and q.get("state") == "open" and q.get("asked_of") == "you" and q.get("allow_text"):
             return Route("answer", question=q["id"])
+        if f.goal_hears and not text.startswith("/"):
+            return Route("goal_message", goal=f.goal["id"], text=str(body.get("text") or ""))
+        if f.goal_hears:
+            return Route("command")
         # only a reply to a goal or job message, of a goal not over, becomes a talk message
         talkable = (f.goal is not None and f.goal.get("state") not in GOAL_FINAL and not text.startswith("/")
                     and isinstance(f.ref, str) and (ids.is_id(f.ref, "G") or ids.is_id(f.ref, "J")))

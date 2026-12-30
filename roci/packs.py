@@ -59,7 +59,7 @@ _COMMON_KEYS = {"type", "enter", "on", "note", "fires", "moves"}
 _STEP_KEYS = {
     "job": {"worker", "mode", "inputs", "retries", "kind", "machine", "auto_merge", "more_inputs", "do", "then"},
     "wait": {"for", "do", "after"},
-    "ask": {"text", "tags", "options", "allow_text", "questions"},
+    "ask": {"text", "tags", "options", "allow_text", "questions", "offer"},
     "effect": {"effect", "payload", "resume_on_decline"},
     "fanout": {"items", "start_all"},
     "manager": {"for", "do"},
@@ -70,7 +70,7 @@ _REQUIRED_ON = {
     "fanout": ("all_done", "any_dropped"),
 }
 _WORKFLOW_KEYS = {"name", "handles", "start", "manager_may", "step", "description", "peers", "announce",
-                  "manager", "title", "starts", "close_after", "allow_auto_merge", "allow_edit_words"}
+                  "manager", "title", "starts", "close_after", "allow_auto_merge", "allow_edit_words", "said"}
 _HOSTS = ("claude", "codex", "agy", "none")
 _SESSION_KINDS = ("assign", "lookup", "none")
 _AGENT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
@@ -190,6 +190,7 @@ def _parse_step(sid: str, d, path: str) -> Step:
         s.text = _str(d, "text", path, f"{f}.text")
         s.tags = _str_list(d.get("tags", []), path, f"{f}.tags")
         s.allow_text = bool(d.get("allow_text", False))
+        s.offer = _str(d, "offer", path, f"{f}.offer", required=False)
         if "questions" in d:
             _parse_questions(s, d, path, f)
             return s
@@ -291,6 +292,18 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
     peers = _str(data, "peers", path, "peers", required=False)
     if peers and check_hooks and not callable(getattr(hooks, peers, None)):
         raise _err(path, "peers", f"hook {peers!r} is not in hooks.py")
+    said = data.get("said")
+    if said is not None:
+        if not isinstance(said, dict):
+            raise _err(path, "said", "must be a table with take and do")
+        for k in said:
+            if k not in ("take", "do", "label"):
+                raise _err(path, f"said.{k}", "unknown field")
+        _str(said, "label", path, "said.label", required=False)
+        for k in ("take", "do"):
+            hook = _str(said, k, path, f"said.{k}")
+            if check_hooks and not callable(getattr(hooks, hook, None)):
+                raise _err(path, f"said.{k}", f"hook {hook!r} is not in hooks.py")
     may = _str_list(data.get("manager_may", []), path, "manager_may")
     for m in may:
         if m not in steps:
@@ -350,6 +363,8 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
                 needed.append(("more_inputs", s.more_inputs))
             if isinstance(s.questions, str):
                 needed.append(("questions", s.questions))
+            if s.offer:
+                needed.append(("offer", s.offer))
             for field_name, hook in needed:
                 if hooks is None:
                     raise _err(path, f"step.{s.id}.{field_name}", f"hook {hook!r} needs a hooks.py")
@@ -363,7 +378,7 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
         raise _err(path, "allow_edit_words", "must be true or false")
     words = {k: _str(data, k, path, k, required=False) for k in ("title", "description", "starts")}
     return Workflow(name=name, handles=handles, start=start, steps=steps, manager_may=may,
-                    peers=peers, announce=announce, manager=manager, close_after=close_after,
+                    peers=peers, said=said, announce=announce, manager=manager, close_after=close_after,
                     allow_auto_merge=allow_auto_merge, allow_edit_words=allow_edit_words,
                     pack=pack, path=path, raw=data, **words)
 

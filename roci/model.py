@@ -140,6 +140,8 @@ class CreateGoal(Command):
     links: dict = field(default_factory=dict)
     words: str = ""
     by: str | None = None            # "you": the owner proposed it (§ 4 goal.created)
+    step: str | None = None          # where it starts; not set: at the workflow's `start`
+    facts: dict = field(default_factory=dict)       # facts it has from the start, e.g. of a goal it goes on from
 
 
 @dataclass(kw_only=True)
@@ -421,6 +423,7 @@ class Step:
     tags: list = field(default_factory=list)
     options: list = field(default_factory=list)
     allow_text: bool = False
+    offer: str | None = None                         # ask: hook (view) -> ids of the options to offer; not set: all
     questions: Any = None                            # ask: several questions, a list or a hook (view) -> list
     effect: str | None = None
     payload: dict = field(default_factory=dict)
@@ -443,6 +446,7 @@ class Workflow:
     steps: dict
     manager_may: list = field(default_factory=list)
     peers: str | None = None                         # hook (view) -> link values this goal waits on
+    said: dict | None = None                         # {take, do, label}: the owner's words to a goal go to its workflow
     announce: object = None                          # None = default, False = none, str = template
     manager: bool = True                             # False: no manager; manager targets end dropped
     close_after: list = field(default_factory=list)  # a goal done from one of these steps closes its sessions

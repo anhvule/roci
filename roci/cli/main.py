@@ -220,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("action", choices=["list", "put", "get"])
     c.add_argument("name", nargs="?", help="for example plan.md or tickets/01-first.md")
     c.add_argument("--text", help="put: the document (default: stdin)")
+    c.add_argument("--goal", metavar="G-n", help="list, get: the documents of another goal of any pack")
     return p
 
 
@@ -1074,7 +1075,9 @@ def c_doc(a, env, out, err):
     """The documents of the job's goal, in the pack document store (`goal_docs_namespace`)."""
     job, _ = _job_env(env)
     c = _client(env, token=True)
-    goal = c.get(f"/v1/goals/{c.get(f'/v1/jobs/{job}')['job']['goal']}")["goal"]
+    if a.goal and a.action == "put":
+        raise Usage("a job does not write documents of another goal")
+    goal = c.get(f"/v1/goals/{a.goal or c.get(f'/v1/jobs/{job}')['job']['goal']}")["goal"]
     pack, ns = goal["pack"], goal_docs_namespace(goal)
     if a.action == "list":
         found = (c.pack_store_manifest(pack, ns) or {}).get("files") or {}

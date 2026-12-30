@@ -91,15 +91,20 @@ def goal_created_event(registry, kind: str, title: str, *, inputs=None, links=No
                        parent: str | None = None, parent_space: str | None = None,
                        source: str = "core", actor: str = "core", key: str | None = None,
                        ts: str | None = None, workflow: str | None = None,
-                       by: str | None = None) -> Event:
-    """A `goal.created` event for a goal of `kind` (the workflow that handles it, its start step).
+                       by: str | None = None, step: str | None = None, facts=None) -> Event:
+    """A `goal.created` event for a goal of `kind` (the workflow that handles it, its start step or `step`).
+    `facts` are facts the goal has from the start.
     `by="you"` marks a goal the owner proposed or approved (kept in the event body only)."""
     wf = registry.workflow(workflow) if workflow else registry.workflow_for_kind(kind)
     if wf is None:
         raise ApplyError(f"no workflow handles goal kind {kind!r}")
+    if step and step not in wf.steps:
+        raise ApplyError(f"the workflow {wf.name} has no step {step!r}")
     body = {"kind": kind, "pack": wf.pack, "workflow": wf.name, "title": title, "words": words,
             "parent": parent, "inputs": dict(inputs or {}), "links": dict(links or {}),
-            "space": goal_space(registry, wf.pack, kind, parent_space, inputs=inputs), "step": wf.start}
+            "space": goal_space(registry, wf.pack, kind, parent_space, inputs=inputs), "step": step or wf.start}
+    if facts:
+        body["facts"] = dict(facts)
     if by:
         body["by"] = by
     return Event("goal.created", body, source=source, actor=actor, key=key, ts=ts)
@@ -210,7 +215,8 @@ def _events(store, registry, cmd: Command, now: str) -> list:
         e = goal_created_event(registry, cmd.kind, cmd.title, inputs=cmd.inputs, links=cmd.links,
                                words=cmd.words, parent=cmd.parent,
                                parent_space=parent["space"] if parent else None,
-                               source="core", actor="core", key=cmd.key, ts=now, by=cmd.by)
+                               source="core", actor="core", key=cmd.key, ts=now, by=cmd.by,
+                               step=cmd.step, facts=cmd.facts)
         return [e]
     if isinstance(cmd, Ask):
         q = {"blocking": True, "allow_text": True, "options": [], "tags": [], **cmd.question}
@@ -269,8 +275,11 @@ def apply(store, commands, now: str, registry=None) -> list:
             if not store.insert_command(cmd.key, cmd.type, _goal_of(store, cmd), body, state, now):
                 continue
             if isinstance(cmd, MessageGoal):
-                talk_apply.message(store, registry, cmd.goal, cmd.text, sender=cmd.sender,
-                                   key=cmd.key, now=now, actor="core", source="core")
+                p, _, _ = talk_apply.message(store, registry, cmd.goal, cmd.text, sender=cmd.sender,
+                                             key=cmd.key, now=now, actor="core", source="core")
+                if p.how == "refuse" and talk_apply.hears(store, registry, cmd.goal):
+                    apply(store, [RequestEffect(key=f"{cmd.key}:refused", goal=cmd.goal, kind="telegram.send", payload={
+                        "kind": "problem", "goal": cmd.goal, "text": f"Nothing was sent to {cmd.goal}: {p.text}"})], now, registry)
             else:
                 for e in _events(store, registry, cmd, now):
                     stored = store.record(e)
