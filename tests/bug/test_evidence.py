@@ -51,9 +51,8 @@ class EvidenceTest(Files):
                 self.doc("evidence/issue.md", f"The tester wrote:\n\n{text}\n")
                 got = self.evidence(["evidence/crash.md", "evidence/issue.md"], log)
                 self.assertEqual((got["files"], [h["file"] for h in got["held"]]), ([crash], ["evidence/issue.md", log]))
-                for h in got["held"]:
-                    self.assertIn("identifier of a user", h["why"])
-                    self.assertNotIn(text[10:16], h["why"], "the card goes to a chat: it does not repeat it")
+                self.assertEqual({h["why"] for h in got["held"]}, {"it holds what looks like an identifier of a user"},
+                                 "the card goes to a chat: it does not repeat any of it")
 
     def test_the_address_of_a_crash_and_the_name_of_a_picture_are_no_user(self):
         doc = self.doc("evidence/crash.md", "See https://c.example/6f9619ff-8b86-d011-b42d-00cf4fc964ff and icon@2x.png.\n")

@@ -16,6 +16,9 @@ What outlives a job is in the goal's facts:
     wait          {to, text, limit?}: the question of `stuck` or `spend`, and the step it goes on with
     limit         the spend limit after the owner raised it
     bug           {key, url}: the bug report that was created
+    evidence      {files, unchecked, held}: what may go along with the bug report, as the script found it (adapters/files.py)
+    made          {kind, result}: what a failed request to the tracker had made already; the next request of that kind carries it
+    comment       the address of the comment that was posted
     progress      the last message of a goal that is done
 """
 
@@ -25,7 +28,10 @@ import shlex
 from roci.ids import parse_duration, seconds_between
 from roci.model import Advance, Ask, RequestEffect, SetFact, SetLink, WithdrawQuestion, goal_docs_namespace
 
-CREATE = "jira.create"          # the only place that names the tracker: the pack loads without it
+CREATE, COMMENT = "jira.create", "jira.comment"     # the only place that names the tracker: the pack loads without it
+ISSUE = re.compile(r"[A-Z][A-Z0-9_]+-[1-9]\d*")     # the key of an issue there
+BANDS = ("P1", "P2", "P3", "P4")
+TRACKER = ("project", "type", "team", "labels", "priorities")
 TRIES = 2                       # a step that fails, or whose document is refused, is tried once more
 AGENT = ("diagnose", "reword")  # the steps that cost
 SOURCES = (("crash", "Crash"), ("issue", "Tracker issue"), ("description", "Description"))
@@ -49,6 +55,7 @@ SHAPE = """diagnosis.md has this shape. A script checks it and refuses what does
 **Verdict:** <exactly one: fix, not-code, cannot-reproduce, elsewhere or as-designed>
 **Crash:** <yes or no>
 **Confidence:** <high, medium or low>
+**Covered by:** <the key of an open bug report in the tracker that is about this same bug, or: none>
 
 ## What happens
 <what a user sees, and what should happen instead>
@@ -69,6 +76,7 @@ SHAPE = """diagnosis.md has this shape. A script checks it and refuses what does
 - Leave out "Who is affected" when no source has numbers.
 - Under "Who is affected", "Cause" and "Why it is intended" each claim is one list item and ends with its citation: a line of a file of this repo as [path/of/file:12] or [path/of/file:12-20], or a document you stored as [evidence/<name>.md]. A script looks whether they are there.
 - The verdict is "fix" when the cause is in this repo; "not-code" when it is data, configuration or an account; "elsewhere" when it is in another repo, a service or a library; "cannot-reproduce" when the evidence and the code do not lead to a cause; "as-designed" when the behaviour is intended.
+- "Covered by" is never the issue the owner gave. Leave the line out when no tool lets you look in the tracker.
 - "not-code" and "elsewhere" also need "## What you can do": a list of steps for the owner. "cannot-reproduce" also needs "## What was tried": a list, and may leave out "Cause". "as-designed" also needs "## Why it is intended": claims that cite the spec, the design or the code that shows it."""
 
 
@@ -87,8 +95,9 @@ def check_config(config) -> list:
     if not isinstance(tracker, dict):
         out.append("tracker: must be a table with a project and a type")
     else:
-        out += [f"tracker.{k}: is no key of it (there is: project, type)" for k in tracker if k not in ("project", "type")]
-        out += [f"tracker.{k}: must be text" for k in ("project", "type") if k in tracker and not _is_text(tracker[k])]
+        out += [f"tracker.{k}: is no key of it (there is: {', '.join(TRACKER)})" for k in tracker if k not in TRACKER]
+        out += [f"tracker.{k}: must be text" for k in ("project", "type", "team") if k in tracker and not _is_text(tracker[k])]
+        out += _check_tracker(tracker)
     repos, seen = config.get("repos"), set()
     if not isinstance(repos, list):
         return out + ["repos: must be a list of tables"]
@@ -105,6 +114,17 @@ def check_config(config) -> list:
             out.append(f"repos[{i}].name: {r['name']!r} is there twice")
         seen.add(r.get("name"))
     return out
+
+
+def _check_tracker(tracker) -> list:
+    """What is wrong with the labels and the priorities of `tracker`."""
+    labels, table = tracker.get("labels", []), tracker.get("priorities", {})
+    out = [] if isinstance(labels, list) and all(_is_text(x) and not re.search(r"\s", x) for x in labels) else \
+        ["tracker.labels: must be a list of words without spaces"]
+    if not isinstance(table, dict):
+        return out + ["tracker.priorities: must be a table from a band (P1 to P4) to the tracker's name for that priority"]
+    out += [f"tracker.priorities.{k}: is no band (there is: {', '.join(BANDS)})" for k in table if k not in BANDS]
+    return out + [f"tracker.priorities.{k}: must be the tracker's name for that priority" for k in table if k in BANDS and not _is_text(table[k])]
 
 
 def _is_text(v) -> bool:
@@ -174,10 +194,10 @@ def files_inputs(view) -> dict:
         return {"task": "locate", "repo": repo["name"], "repo_path": repo["path"], "tag": repo.get("tag") or "{release}",
                 "build_ref": repo.get("build_ref") or "", "release": _text(view, "release"), "answer": (_said(view, "which-build") or [""])[-1]}
     if step == "check-report":
-        return {"task": "report"}
+        return {"task": "report", "attachments": _text(view, "attachments")}
     source = [f"- {label}: {_text(view, k)}" for k, label in SOURCES[:2] if _text(view, k)] or ["- A description, with no crash link and no issue"]
     return {"task": "check", "repo_path": repo["path"], "commit": view.facts["code"]["commit"], "build": _build(view), "source": "\n".join(source),
-            "report_template": _pack(view).files["report_template"]}
+            "report_template": _pack(view).files["report_template"], "attachments": _text(view, "attachments")}
 
 
 # --- what follows a job -----------------------------------------------------------------------
@@ -251,10 +271,12 @@ def after_check(view, job, now):
         return _failed(view, "check", _why(view, job))
     if data.get("problems"):
         return _refused(view, "diagnose", data)
-    d, facts = data["diagnosis"], {"diagnosis": data["diagnosis"], "report": data["report"], "problem": None, "tries": None}
+    d, facts = data["diagnosis"], {"diagnosis": data["diagnosis"], "report": data["report"], "evidence": _evidence(data), "problem": None, "tries": None}
     if d["verdict"] in ENDS:
         return _go(view, "end.done", f"the verdict is {d['verdict']}", progress=_end_text(d), **facts)
-    facts["card"] = _card(view, d, data["report"])
+    if view.goal.get("parent") and _covered(view, d):       # another goal started it, as a release review does: nobody is asked
+        return _go(view, "end.done", "an open bug report covers it", progress=_covered_end(view, d), **facts)
+    facts["card"] = _card(view, d, data["report"], evidence=facts["evidence"])
     if not d["crash"] or not d["steps"]:
         return _go(view, "agree", "you agree what counts as reproduced", agree=_agree(d), **facts)
     stop = Ask(goal=view.id, key=f"{view.id}:stop:{view.step}:{view.visit}", question={
@@ -269,8 +291,9 @@ def after_check_report(view, job, now):
         return _failed(view, "check-report", _why(view, job))
     if data.get("problems"):
         return _refused(view, "reword", data)
-    return _go(view, "card", "the bug report is changed", report=data["report"], problem=None, tries=None,
-               card=_card(view, view.facts["diagnosis"], data["report"]))
+    evidence = _evidence(data) if "evidence" in data else view.facts.get("evidence")
+    return _go(view, "card", "the bug report is changed", report=data["report"], problem=None, tries=None, evidence=evidence,
+               card=_card(view, view.facts["diagnosis"], data["report"], evidence=evidence))
 
 
 # --- what the owner reads -----------------------------------------------------------------------
@@ -286,9 +309,10 @@ def _agree(d) -> str:
             "Is that right? If not, reply with what is different, and the diagnosis is written again.")
 
 
-def _card(view, d, report, note="") -> str:
+def _card(view, d, report, note="", evidence=None) -> str:
     head = f"The bug report for {view.goal.get('title')} is drafted (report.md). Verdict: {d['verdict']}."
-    return "\n\n".join([*([note] if note else []), head, report["title"], report["text"], "Reply with words to change it."])
+    return "\n\n".join([*([note] if note else []), *_covered_note(view, d), head, report["title"],
+                        _words(view, report, _target(view, d)[1] == "issue"), *_along(view, d, evidence), "Reply with words to change it."])
 
 
 def _end_text(d) -> str:
@@ -298,37 +322,168 @@ def _end_text(d) -> str:
 
 
 def card_options(view) -> list:
-    return ["create" if view.registry.effect_def(CREATE) else "keep", "drop"]
+    """Create, unless the form named an issue: then the result is a comment there. A comment also on a report that covers the bug."""
+    if not view.registry.effect_def(CREATE):
+        return ["keep", "drop"]
+    key, why = _target(view, view.facts.get("diagnosis") or {})
+    return [*([] if why == "issue" else ["create"]), *(["comment"] if key else []), "drop"]
 
 
 # --- the bug report in the tracker ---------------------------------------------------------------
 
+def _evidence(data) -> dict:
+    """What the script says may go along, and what stays behind. A job of an older script says nothing: then nothing goes."""
+    found = data.get("evidence") if isinstance(data.get("evidence"), dict) else {}
+    return {**{k: [p for p in found.get(k) or [] if isinstance(p, str)] for k in ("files", "unchecked")},
+            "held": [{"file": str(h["file"]), "why": str(h["why"])} for h in found.get("held") or [] if isinstance(h, dict) and h.get("file") and h.get("why")]}
+
+
+def _band(view) -> str:
+    """The band a release review gave the bug, handed down as the input `band`. Any other investigation has none."""
+    band = view.inputs.get("band")
+    band = band.strip().upper() if isinstance(band, str) else ""
+    return band if band in BANDS else ""
+
+
+def _priority(view) -> str:
+    """The tracker's name for the band, when the config maps it."""
+    return str((_pack(view).config["tracker"].get("priorities") or {}).get(_band(view)) or "")
+
+
+def _words(view, report, comment=False) -> str:
+    """The text as it goes to the tracker. A band that is not sent as a priority is a line of it."""
+    band = _band(view)
+    return f"**Band:** {band}\n\n{report['text']}" if band and (comment or not _priority(view)) else report["text"]
+
+
+def _key(words) -> str:
+    """The key of an issue in what was written: all of it in any case, else the key in a link or in a sentence."""
+    words = str(words or "").strip()
+    found = ISSUE.fullmatch(words.upper()) or re.search(rf"/browse/({ISSUE.pattern})", words) or ISSUE.search(words)
+    return found[found.lastindex or 0] if found else ""
+
+
+def _covered(view, d) -> str:
+    """The open bug report that covers the bug, as the diagnosis names it: its key, else the words. Never the issue of the form."""
+    said, own = str(d.get("covered") or "").strip(), _key(_text(view, "issue"))
+    return "" if not said or (own and _key(said) == own) else _key(said) or said
+
+
+def _target(view, d) -> tuple:
+    """`(key, why)` of the issue a comment would go to: the one the form named (`issue`), else an open bug report that
+    covers the bug (`covered`). `("", "")` when there is none or the tracker takes no comment."""
+    own, other = _key(_text(view, "issue")), _key(_covered(view, d))
+    if not view.registry.effect_def(COMMENT) or not (own or other):
+        return "", ""
+    return (own, "issue") if own else (other, "covered")
+
+
+def _covered_note(view, d) -> list:
+    name = _covered(view, d)
+    return [f"{name}, an open bug report, covers this bug." + (" A comment would go there." if _target(view, d)[1] == "covered" else "")] if name else []
+
+
+def _covered_end(view, d) -> str:
+    return "\n\n".join([f"{d['title']}\n{_covered(view, d)}, an open bug report, covers this bug, so nothing was created.",
+                        *(["Cause:\n" + d["cause"]] if d["cause"] else []),
+                        "Not verified: it was found by reading. The whole diagnosis is diagnosis.md, and the drafted bug report is report.md."])
+
+
+def _along(view, d, evidence=None) -> list:
+    """The card's lines about where the report goes and which files go along. None without a tracker: then nothing is sent."""
+    if not view.registry.effect_def(CREATE):
+        return []
+    found = (view.facts.get("evidence") if evidence is None else evidence) or {}
+    (key, why), rows = _target(view, d), []
+    if why == "issue":
+        rows.append(f"It becomes a comment on {key}: no issue is created, and nothing else of {key} is changed.")
+    elif _priority(view):
+        rows.append(f"Priority: {_priority(view)} (band {_band(view)}).")
+    for head, files in (("Attached", found.get("files")), ("Not checked for identifiers of users, because it is no text", found.get("unchecked"))):
+        if files:
+            rows.append(f"{head}: {', '.join(p.rpartition('/')[2] for p in files)}.")
+    if found.get("held"):
+        rows.append("Not attached: " + "; ".join(f"{h['file']} ({h['why']})" for h in found["held"]) + ".")
+    return ["\n".join(rows)] if rows else []
+
+
+def _choice(view) -> str:
+    """What the owner tapped on the newest card."""
+    taps = [q["option"] for q in view.questions
+            if (q.get("key") or "").startswith(f"{view.id}:card:ask:") and q["state"] == "answered" and q.get("option")]
+    return (taps or [""])[-1]
+
+
+def _request(view) -> tuple:
+    """`(kind, payload)` of what the tap on the card asks of the tracker: a comment on an issue, else a new bug report,
+    unassigned. `(None, None)` without a tracker. What a failed request of that kind had made goes along, so the
+    tracker makes nothing twice and uploads only the files that are missing."""
+    report, d, tracker = view.facts["report"], view.facts["diagnosis"], _pack(view).config["tracker"]
+    files, made = list((view.facts.get("evidence") or {}).get("files") or []), view.facts.get("made") or {}
+    along, key = ({"attachments": files} if files else {}), _target(view, d)[0]
+    if key and _choice(view) == "comment":
+        kind, payload = COMMENT, {"ticket": key, "text": f"{report['title']}\n\n{_words(view, report, True)}", **along}
+    elif view.registry.effect_def(CREATE):
+        row = {"ref": "bug", **{k: tracker[k] for k in ("project", "type", "team", "labels") if tracker.get(k)},
+               **({"priority": _priority(view)} if _priority(view) else {}),
+               "title": report["title"], "description": _words(view, report), "format": "markdown", **along}
+        kind, payload = CREATE, {"tickets": [row]}
+    else:
+        return None, None
+    return kind, {**payload, **(made["result"] if made.get("kind") == kind else {})}
+
+
+def _made(view, kind, made) -> tuple:
+    """`(facts, commands)` for what the tracker has now: the bug report and its link, or the comment."""
+    if kind == COMMENT:
+        url = made.get("comment")
+        return ({"comment": url}, [SetLink(goal=view.id, name="comment", value=url, key=view.key("link"))]) if url else ({}, [])
+    row = next(iter(made.get("created") or []), {})
+    bug = {"key": row.get("ticket"), "url": row.get("url")}
+    link = [SetLink(goal=view.id, name="bug_report", value=bug["url"], key=view.key("link"))] if bug["url"] else []
+    return ({"bug": bug} if bug["key"] else {}), link
+
+
+def _not_published(view, e, event) -> list:
+    """The tracker refused the request: the owner is asked. What it had made by then is kept for the next request."""
+    result = e.get("result") or {}
+    made = result.get("result") if isinstance(result.get("result"), dict) else {}
+    facts, link = _made(view, e["kind"], made)
+    if e["kind"] == COMMENT:
+        what = "the comment is posted, but not every file is attached" if facts else "the comment was not posted"
+    else:
+        what = f"{facts['bug']['key']} is created, but not every file is attached" if facts else "the bug report was not created"
+    return link + _stuck(view, "publish", what, str(result.get("error") or "the tracker gave no reason")[:600], event, **facts,
+                         **({"made": {"kind": e["kind"], "result": made}} if made else {}))
+
+
 def publish(view, event, now):
     """One request, which waits for the owner's tap. Its state says what became of it, whichever event this is."""
     report, d = view.facts["report"], view.facts["diagnosis"]
-    if not view.registry.effect_def(CREATE):
+    e, (kind, payload) = view.effect_by_key(view.key("jira")), _request(view)
+    if not kind:
         return _go(view, "end.done", "the bug report stays a document", event,
                    progress=f"{report['title']}\nThe bug report is report.md. No tracker is connected, so nothing was created.")
-    e = view.effect_by_key(view.key("jira"))
     if not e:
-        tracker = _pack(view).config["tracker"]
-        return [RequestEffect(goal=view.id, kind=CREATE, key=view.key("jira"), payload={"tickets": [
-            {"ref": "bug", **{k: tracker[k] for k in ("project", "type") if k in tracker}, "title": report["title"],
-             "description": report["text"], "format": "markdown"}]})]
-    result = e.get("result") or {}
+        return [RequestEffect(goal=view.id, kind=kind, key=view.key("jira"), payload=payload)]
+    result, said = e.get("result") or {}, kind == COMMENT
     if e["state"] == "declined":
-        return _go(view, "card", "you declined to create it", event, card=_card(view, d, report, "You declined it, so nothing was created."))
+        return _go(view, "card", "you declined the comment" if said else "you declined to create it", event,
+                   card=_card(view, d, report, f"You declined it, so nothing was {'posted' if said else 'created'}."))
     if e["state"] == "failed":
-        return _stuck(view, "publish", "the bug report was not created", str(result.get("error") or "the tracker gave no reason")[:600], event)
+        return _not_published(view, e, event)
     if e["state"] != "sent":
         return []
     if result.get("dry_run"):
-        return _go(view, "end.done", "a dry run", event, progress=f"{report['title']}\nThe bug report is report.md. Nothing was created: "
-                                                                  f"{CREATE} is not in [effects] live.")
-    made = next(iter((result.get("result") or {}).get("created") or []), {})
-    bug = {"key": made.get("ticket"), "url": made.get("url")}
-    link = [SetLink(goal=view.id, name="bug_report", value=bug["url"], key=view.key("link"))] if bug["url"] else []
-    return link + _go(view, "end.done", f"{bug['key']} is created", event, bug=bug, progress=f"{bug['key']} is created: {report['title']}")
+        return _go(view, "end.done", "a dry run", event, progress=f"{report['title']}\nThe bug report is report.md. Nothing was "
+                                                                  f"{'posted' if said else 'created'}: {kind} is not in [effects] live.")
+    facts, link = _made(view, kind, result.get("result") or {})
+    if said:
+        ticket = (e.get("payload") or {}).get("ticket")
+        return link + _go(view, "end.done", f"the comment is on {ticket}", event, made=None, **facts,
+                          progress=f"The result is a comment on {ticket}: {report['title']}")
+    bug = facts.get("bug") or {"key": None, "url": None}
+    return link + _go(view, "end.done", f"{bug['key']} is created", event, made=None, bug=bug, progress=f"{bug['key']} is created: {report['title']}")
 
 
 # --- at every step -----------------------------------------------------------------------------------

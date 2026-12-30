@@ -183,7 +183,7 @@ class EvidenceTest(Flow):
 
 class CommentTest(Flow):
     def test_an_issue_of_the_form_gets_a_comment_with_the_evidence_and_no_new_issue(self):
-        for issue in ("ABC-7", " abc-7 ", SITE + "ABC-7?focusedCommentId=3"):
+        for issue in ("ABC-7", " abc-7 ", SITE + "ABC-7?focusedCommentId=3", "https://QA-2.example/browse/ABC-7", "It is ABC-7, see QA."):
             with self.subTest(issue=issue):
                 self.assertEqual(self.to_card(TRACKER, issue=issue, band="P2"), "card")
                 self.assertEqual(self.options(), ["comment", "drop"])
@@ -265,6 +265,13 @@ class CoveredTest(Flow):
         self.to_card(issue="ABC-7", found={"covered": "ABC-7"})
         self.assertEqual(self.options(), ["comment", "drop"])
         self.assertNotIn("covers this bug", self.card()["text"])
+
+    def test_a_bug_from_an_issue_that_another_report_covers_is_still_a_comment_on_its_own_issue(self):
+        self.to_card(issue="ABC-7", found={"covered": "ABC-9"})
+        self.assertEqual(self.options(), ["comment", "drop"])
+        self.assertIn("ABC-9, an open bug report, covers this bug.", self.card()["text"])
+        self.tap("comment")
+        self.assertEqual(self.asked("jira.comment")["ticket"], "ABC-7")
 
     def test_a_verdict_without_a_card_ends_as_before(self):
         self.assertEqual(self.to_card(found={"verdict": "not-code", "do": "- Set the tax table.", "covered": "ABC-9"}), "end.done")

@@ -51,7 +51,7 @@ note = "A script refuses a diagnosis without exactly one verdict or with a claim
 worker = "bug-files"
 more_inputs = "files_inputs"
 then = "after_check"
-moves = { agree = "it is no crash, or there are no steps", card = "a crash with its steps", diagnose = "the diagnosis is refused", check = "it failed once", stuck = "it failed or was refused twice", "end.done" = "there is nothing to fix here, or it is intended" }
+moves = { agree = "it is no crash, or there are no steps", card = "a crash with its steps", diagnose = "the diagnosis is refused", check = "it failed once", stuck = "it failed or was refused twice", "end.done" = "there is nothing to fix here, it is intended, or an open bug report covers it" }
 on.ok = "card"
 on.partial = "card"
 on.failed = "stuck"
@@ -69,13 +69,14 @@ on.text = "diagnose"
 
 [step.card]
 type = "ask"
-note = "The drafted bug report: you create it, drop it, or say what should be different."
+note = "The drafted bug report: you create it, post it as a comment on the issue the bug came from, drop it, or say what should be different."
 text = "{facts.card}"
-options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "drop", label = "Drop" }]
-offer = "card_options"        # "keep" when no tracker's pack is loaded, else "create"
+options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "comment", label = "Comment on the issue" }, { id = "drop", label = "Drop" }]
+offer = "card_options"        # "keep" when no tracker's pack is loaded; "comment" in place of "create" when the form named an issue
 allow_text = true
 on.create = "publish"
 on.keep = "publish"
+on.comment = "publish"
 on.drop = "end.dropped"
 on.text = "reword"
 
@@ -105,11 +106,11 @@ on.lost = "stuck"
 
 [step.publish]
 type = "wait"
-note = "The bug report is created in the tracker, after your tap on exactly what will be there."
+note = "The bug report is created in the tracker, or posted as a comment, with the evidence attached, after your tap on exactly what will be there."
 for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
 do = "publish"
 after = "60d -> publish"      # the timer also calls the hook right after the goal comes here
-moves = { "end.done" = "it is created, or stays a document", card = "you declined the tap", stuck = "the tracker refused it" }
+moves = { "end.done" = "it is created or posted, or stays a document", card = "you declined the tap", stuck = "the tracker refused it" }
 
 [step.stuck]
 type = "ask"

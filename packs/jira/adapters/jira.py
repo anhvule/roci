@@ -460,9 +460,13 @@ def tickets_of(payload, cfg) -> list:
             raise ValueError(f"{what}: labels must be words without spaces")
         if parent and not KEY.fullmatch(str(parent)):
             raise ValueError(f"{what}: parent must be an issue key")
+        priority = r.get("priority") or None
+        if priority is not None and (not isinstance(priority, str) or not priority.strip() or "\n" in priority):
+            raise ValueError(f"{what}: priority must be the name of a priority in Jira")
         out.append({"ref": str(r.get("ref") or r.get("id") or i), "project": project, "title": title,
                     "description": str(r.get("description") or ""), "format": _format(r, what), "labels": labels, "parent": parent,
-                    "type": str(r.get("type") or cfg.get("issue_type") or "Task"), "files": _files(r, what)})
+                    "type": str(r.get("type") or cfg.get("issue_type") or "Task"), "files": _files(r, what),
+                    "priority": priority and priority.strip()})
     return out
 
 
@@ -541,8 +545,9 @@ def _created(payload, tickets) -> dict:
 
 
 class JiraCreate:
-    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?}]}`, or
-    one ticket's fields at the top -> `{created: [{ref, ticket, url}]}`. With `find_existing: true` (for a
+    """`{tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?, priority?}]}`,
+    or one ticket's fields at the top -> `{created: [{ref, ticket, url}]}`. `priority` is the name of one of Jira's
+    priorities; without it the field is left alone. With `find_existing: true` (for a
     second try) an issue of the same title under the same parent is taken instead of creating one. A
     failure half way has what was created in its result. `attachments` are file paths, uploaded when all issues
     are there; with the `created` of a failed try in the payload, only the files that are missing go up."""
@@ -553,7 +558,7 @@ class JiraCreate:
         ts = tickets_of(payload, ctx.pack_config)
         there = _created(payload, ts)
         head = [(f"{there[i]}, created already: {t['title']}" if i in there else f"{t['project']} {t['type']}: {t['title']}")
-                for i, t in enumerate(ts)]
+                + (f"\nPriority: {t['priority']}" if t["priority"] and i not in there else "") for i, t in enumerate(ts)]
         files = ["\n" + _attached(t["files"]) if t["files"] else "" for t in ts]
         return {"target": f"Jira: {len(ts)} ticket{'' if len(ts) == 1 else 's'}", "preview": "\n".join(h + a for h, a in zip(head, files)),
                 "draft": "\n\n".join(h + (f"\n{t['description']}" if t["description"] else "") + a
@@ -592,6 +597,8 @@ class JiraCreate:
                     fields["labels"] = t["labels"]
                 if t["parent"]:
                     fields["parent"] = {"key": t["parent"]}
+                if t["priority"]:
+                    fields["priority"] = {"name": t["priority"]}
                 done = f"; {told()}" if made else ""
                 key = send(ctx, "issue", {"fields": fields}, done).get("key")
                 if not key:
