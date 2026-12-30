@@ -10,7 +10,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The Jira adapter's tests, with Jira faked, cover: an upload on create, on comment, several files, a missing path, a refused upload and its retry, and a payload without attachments sent as before
 - [ ] The card shows each file's name and size
