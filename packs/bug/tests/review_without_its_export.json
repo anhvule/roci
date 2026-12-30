@@ -1,0 +1,48 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source": "bigquery",
+  "source_tools": [
+   "mcp__crashes__read"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "RequestEffect",
+   "kind": "telegram.send"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.dropped"
+  }
+ ],
+ "expect_goal": {
+  "state": "dropped",
+  "step": "end.dropped"
+ }
+}

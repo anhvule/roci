@@ -120,7 +120,7 @@ def check_config(config) -> list:
         if r.get("name") in seen:
             out.append(f"repos[{i}].name: {r['name']!r} is there twice")
         seen.add(r.get("name"))
-    return out + _check_review(config) + inv_check(config) + reviewer_check(config)
+    return out + _check_review(config) + inv_check(config) + _export_check(config) + reviewer_check(config)
 
 
 def _check_tracker(tracker) -> list:
@@ -180,7 +180,7 @@ def _said(view, step) -> list:
 
 
 def route(view):
-    return reviewer_route(view) or _pack(view).roles["analyst"]
+    return export_worker(view) or reviewer_route(view) or _pack(view).roles["analyst"]
 
 
 def analyst_inputs(view) -> dict:
@@ -1564,12 +1564,14 @@ def _order(b) -> tuple:
     return -b["users"], -b["events"], b["ids"][0]
 
 
-def _one_bug(parts, cause="") -> dict:
+def _one_bug(parts, cause="", users=None) -> dict:
     """One bug from the crashes that have its cause. Its numbers are those of the part with the most users, so that merging
-    never counts a user twice and never lifts a band; it is new only when every part is. The events are summed and shown only."""
+    never counts a user twice and never lifts a band; it is new only when every part is. The events are summed and shown only.
+    `users`: how many users met any of its parts, when the crash source counted that (`exact`); then that is its number."""
     parts = sorted(parts, key=lambda p: (-p["users"], -p["events"], p["id"]))
     top = parts[0]
-    return {"ids": [p["id"] for p in parts], "title": top["title"], "links": [p["link"] for p in parts if p["link"]], "users": top["users"],
+    return {"ids": [p["id"] for p in parts], "title": top["title"], "links": [p["link"] for p in parts if p["link"]],
+            **({"users": top["users"]} if users is None else {"users": users, "exact": True}),
             "sum": sum(p["users"] for p in parts), "events": sum(p["events"] for p in parts), "new": all(p["new"] for p in parts),
             "startup": top["startup"], "rising": top["rising"], "releases": sorted({r for p in parts for r in p["releases"]}),
             "os": sorted({v for p in parts for v in p["os"]}), "cause": cause}
@@ -1603,7 +1605,7 @@ def review_rank(numbers, marks, config, earlier=None) -> dict:
     for m in marks["merged"]:
         parts = [crashes[i] for i in dict.fromkeys(m["ids"]) if i in crashes and i not in merged]
         if len(parts) > 1:
-            merged.update({p["id"]: (parts, m["cause"]) for p in parts})
+            merged.update({p["id"]: (parts, m["cause"], m.get("users") if len(parts) == len(m["ids"]) else None) for p in parts})
     for m in marks["marks"]:
         said.setdefault(m["id"], {}).setdefault(m["mark"], m["why"])
     bugs = [_one_bug([c]) for i, c in crashes.items() if i not in merged]
@@ -1632,7 +1634,8 @@ def review_rank(numbers, marks, config, earlier=None) -> dict:
 # What the owner reads.
 
 def _met(b) -> str:
-    users = f"between {b['users']:,} and {b['sum']:,} users" if len(b["ids"]) > 1 else f"{b['users']:,} user{'' if b['users'] == 1 else 's'}"
+    users = f"between {b['users']:,} and {b['sum']:,} users" if len(b["ids"]) > 1 and not b.get("exact") else \
+        f"{b['users']:,} user{'' if b['users'] == 1 else 's'}"
     return f"{users} ({_pct(b['share'])}), {b['events']:,} events"
 
 
@@ -1642,7 +1645,8 @@ def _review_line(b) -> str:
     how = f"P{b['base']} by its share" + (f", and it is {', '.join(lifts)}" if lifts and b["base"] == 1 else
                                           f", one band up for each of: {', '.join(lifts)}" if lifts else "")
     more = [f"{REVIEW_MARKS['via-sdk']}: {b['sdk_why']}" if b["via_sdk"] else "",
-            f"{len(b['ids'])} crashes with one cause, and it has the users of the largest: {b['cause']}" if len(b["ids"]) > 1 else "",
+            f"{len(b['ids'])} crashes with one cause, {'each user counted once' if b.get('exact') else 'and it has the users of the largest'}: "
+            f"{b['cause']}" if len(b["ids"]) > 1 else "",
             f"It was P{b['was']} in {b['was_in']}" if b["was"] else ""]
     return " ".join([f"P{b['band']} {b['title']}: {_met(b)}.", *(x.rstrip(".") + "." for x in (how, *more) if x), *b["links"]])
 
@@ -1791,6 +1795,8 @@ def review_after_judge(view, job, now):
     marks, bad = review_marks(data, _review_left(numbers, _pack(view).config))
     if bad:
         return _review_refused(view, "judge", bad)
+    if marks["merged"] and _export_on(view):
+        return _go(view, "count", "the users of the merged bugs are counted", marks=marks, problem=None, tries=None)
     return _review_ranked(view, numbers, marks)
 
 
@@ -1873,6 +1879,8 @@ def _review_no_start(view) -> list:
         why = "it needs the release"
     elif not _repo(view):
         why = f"there is no repo {view.inputs.get('repo')!r} in [[pack.bug.repos]]"
+    elif _export_on(view) and not _export_tables(view):
+        why = f"it needs the export of {view.inputs.get('repo')}: set `export` of that repo under [[pack.bug.repos]], with its tables `crashes` and `sessions`"
     elif not _pack(view).config["source_tools"]:
         why = "it needs a tool that reads the crash source: set `source_tools` under [pack.bug]"
     else:
@@ -1880,6 +1888,93 @@ def _review_no_start(view) -> list:
     text = f"The release review {view.goal.get('title')} did not start: {why}. Start it again with that."
     return [RequestEffect(goal=view.id, kind="telegram.send", key=f"{view.id}:no-start", payload={"kind": "problem", "goal": view.id, "text": text}),
             *_go(view, "end.dropped", why)]
+
+
+# --- the export as the crash source (`source = "bigquery"`), and daily reviews of a new release (`schedule`) ---------------
+#
+# With `source = "bigquery"` the script `bug-files` takes the analyst's place at the step `fetch` of a release review: it queries
+# the export of the crash source (adapters/export.py) and reports the same fixed shape. After `judge` the step `count` has it
+# count the users of each merged bug, each user once, and the rank takes that number in place of the largest part's. The analyst
+# still judges, with its tools. One more fact of a review:
+#
+#     marks       what the analyst judged, kept while the users of the merged bugs are counted
+#
+# Daily reviews are no hook: the trigger `releases` (adapters/export.py) says `bug.release.day`, and `[[on_event]]` in pack.toml
+# starts a review for it. `_export_check` stops the load when they are switched on without the export.
+
+EXPORT_SOURCES = ("mcp", "bigquery")
+EXPORT_TABLES = ("crashes", "sessions")
+EXPORT_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_$-]+){2}")       # <project>.<dataset>.<table>: it goes into a query between backticks
+EXPORT_WORKER = "bug-files"
+DOES.update(count="Counting the users of the merged bugs")
+
+
+def _export_check(config) -> list:
+    """The keys `source` and `schedule`, and `export` of a repo, for `check_config`."""
+    out = []
+    if config.get("source") not in EXPORT_SOURCES:
+        out.append('source: must be "mcp" (the analyst reads the crash source with its tools) or "bigquery" (a script queries its export)')
+    if type(config.get("schedule")) is not bool:
+        out.append("schedule: must be true or false")
+    elif config["schedule"] and config.get("source") != "bigquery":
+        out.append('schedule: needs source = "bigquery". With "mcp" only an agent can see a new release, so no review starts by itself')
+    for i, r in enumerate(config.get("repos") or []):
+        tables = r.get("export") if isinstance(r, dict) else None
+        if tables is not None and not (isinstance(tables, dict) and sorted(tables) == sorted(EXPORT_TABLES)
+                                       and all(isinstance(v, str) and EXPORT_NAME.fullmatch(v) for v in tables.values())):
+            out.append(f'repos[{i}].export: must be a table with `crashes` and `sessions`, each a table of the export as "<project>.<dataset>.<table>"')
+    return out
+
+
+def _export_on(view) -> bool:
+    return _pack(view).config["source"] == "bigquery"
+
+
+def _export_tables(view) -> dict:
+    return (_repo(view) or {}).get("export") or {}
+
+
+def export_worker(view):
+    """For `route`: the script fetches the numbers of a review when the export is the source."""
+    return EXPORT_WORKER if view.step == "fetch" and _export_on(view) else None
+
+
+def export_fetch_inputs(view) -> dict:
+    """What the step `fetch` is given: the tables for the script, or what the analyst gets."""
+    if not _export_on(view):
+        return review_analyst_inputs(view)
+    return {"task": "numbers", "release": _release(view), **_export_tables(view)}
+
+
+def export_count_inputs(view) -> dict:
+    return {"task": "count", "release": _release(view), **_export_tables(view), "groups": [m["ids"] for m in view.facts["marks"]["merged"]]}
+
+
+def _export_counted(view, data) -> tuple:
+    """`(the marks, with the users of each merged bug; problems)` of what `count` reported. A number that cannot be is refused:
+    a merged bug has at least the users of its largest crash, and at most those of all its crashes together."""
+    marks, own = view.facts["marks"], {b["id"]: b["users"] for b in view.facts["numbers"]["bugs"]}
+    rows = data.get("groups") if isinstance(data.get("groups"), list) else []
+    got = {frozenset(g["ids"]): g.get("users") for g in rows if isinstance(g, dict) and _texts(g.get("ids"))}
+    merged, bad = [], []
+    for m in marks["merged"]:
+        name, n, parts = ", ".join(sorted(m["ids"])), got.get(frozenset(m["ids"])), [own[i] for i in m["ids"]]
+        if type(n) is not int:
+            bad.append(f"The users of the merged bug {name} must be a whole number: how many users met any of these crashes.")
+        elif not max(parts) <= n <= sum(parts):
+            bad.append(f"{n:,} users of the merged bug {name} cannot be: its largest crash has {max(parts):,}, and all of them together {sum(parts):,}.")
+        merged.append({**m, "users": n})
+    return {**marks, "merged": merged}, bad
+
+
+def export_after_count(view, job, now):
+    """The users of each merged bug are counted: from there the rank, as after `judge`."""
+    if not _reported(job):
+        return _review_failed(view, "count", _why(view, job))
+    marks, bad = _export_counted(view, _data(job))
+    if bad:
+        return _review_refused(view, "count", bad)
+    return _review_ranked(view, view.facts["numbers"], marks)
 
 
 # --- between a release review, a bug list and the tracker -------------------------------------------------------------
