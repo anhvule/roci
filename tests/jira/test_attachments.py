@@ -147,7 +147,7 @@ class CardTest(AttachCase):
     def test_a_path_that_is_no_file_is_refused_before_anything_is_sent(self):
         gone, link = os.path.join(self.dir, "gone.png"), os.path.join(self.dir, "link.png")
         os.symlink(self.shot, link)
-        for bad, word in ((gone, gone), (self.dir, self.dir), (link, link), ("shot.png", "shot.png"), ("", "attachments"),
+        for bad, word in ((gone, gone), (self.dir, self.dir), (link, link), ("shot.png", "shot.png"), (os.path.relpath(self.shot), "full path"), ("", "attachments"),
                           (7, "attachments"), (self.file('a"b.png'), 'a"b.png'), (self.file("a\nb.png"), "a\\nb.png")):
             for kind, payload in (("jira.create", {"tickets": [self.row(self.shot), self.row(self.shot, bad)]}),
                                   ("jira.comment", self.words(self.shot, bad))):
@@ -174,9 +174,9 @@ class FailedUploadTest(AttachCase):
 
     def test_a_second_request_with_the_result_uploads_only_what_is_missing(self):
         """What a workflow asks for after a refusal: the same payload and the result of the failed one."""
-        self.jira.answers = {"shot.png": [403, 403]}
         for kind, payload in (("jira.create", self.row(self.shot, self.film)), ("jira.comment", self.words(self.shot, self.film))):
             with self.subTest(kind=kind):
+                self.jira.answers = {"shot.png": [403]}
                 e = self.effect(kind, payload)
                 self.assertEqual(e["state"], "failed")
                 self.jira.asked.clear()
@@ -206,6 +206,12 @@ class FailedUploadTest(AttachCase):
         self.jira.answers, self.jira.lost = {"shot.png": [TimeoutError()]}, {"shot.png"}
         self.assertEqual(self.again(self.effect("jira.comment", self.words(self.shot)))["state"], "sent")
         self.assertEqual(self.jira.names("ABC-8"), ["shot.png"])
+
+    def test_of_two_files_that_look_the_same_the_missing_one_goes_up(self):
+        a, b = self.file("a/s.png", b"1"), self.file("b/s.png", b"2")
+        self.jira.files = {"ABC-8": [("s.png", b"1")]}
+        self.effect("jira.comment", self.words(a, b, comment=f"{SITE}/browse/ABC-8?focusedCommentId=7"))
+        self.assertEqual((self.jira.files["ABC-8"], self.jira.comments), ([("s.png", b"1"), ("s.png", b"2")], []))
 
     def test_what_exists_is_still_told_when_a_later_try_fails_in_another_way(self):
         def file_gone():
