@@ -378,12 +378,12 @@
   {
    "type": "Advance",
    "key": "G-1:keys:goto:1",
-   "to": "end.done"
+   "to": "turn"
   }
  ],
  "expect_goal": {
-  "state": "done",
-  "step": "end.done",
+  "state": "open",
+  "step": "build",
   "facts": {
    "tickets": [
     {

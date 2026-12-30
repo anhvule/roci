@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The `claude` of the feature rehearsal: it plays the feature pack's scout, griller, planner and writer
-with the pack's own workers, through the real `roci doc` and `roci result`, and calls nothing else.
+"""The `claude` of the feature rehearsal: it plays the feature pack's scout, griller, planner, writer,
+developer and reviewer with the pack's own workers, through the real `roci doc` and `roci result`. The
+developer also commits and pushes with the real git, and opens its pull request at the fake code host.
 
 It finds its part in the job's inputs (`role`, and what the workflow gave it), as an agent finds it
 in its prompt. The arguments, the prompt and the folder of each job are written to
@@ -10,6 +11,7 @@ Standard library only.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -63,6 +65,37 @@ def writer(inp):
                         {"id": "02", "title": "List the basket", "minutes": 25, "blocked_by": ["01"]}]})
 
 
+def sh(*argv):
+    p = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if p.returncode != 0:
+        sys.exit(f"{' '.join(argv)}: {p.stderr.strip()}")
+    return p.stdout.strip()
+
+
+def dev(inp):
+    """It starts in its worktree. The first review finds something, so ticket 01 comes here twice."""
+    assert sh("git", "branch", "--show-current") == inp["work_branch"]
+    n = inp["ticket"]
+    if n == "02":
+        assert os.path.exists("ticket-01.txt"), "ticket 02 starts from the merged ticket 01"
+    assert f"tickets/{n}-" in roci("doc", "list")
+    with open(f"ticket-{n}.txt", "a", encoding="utf-8") as f:
+        f.write(f"{inp['findings'] or 'built'}\n")
+    sh("git", "add", f"ticket-{n}.txt")
+    sh("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", inp["pr_title"])
+    sh("git", "push", "-q", "origin", "HEAD")
+    url = inp["pull_request"] or sh("gh", "pr", "create", "--draft", "--title", inp["pr_title"], "--head", inp["work_branch"])
+    report({"pull_request": url})
+
+
+def reviewer(inp):
+    with open(inp["diff_file"], encoding="utf-8") as f:
+        diff = f.read()
+    assert f"ticket-{inp['ticket']}.txt" in diff
+    ok = inp["ticket"] != "01" or "Say more." in diff
+    report({"passed": ok, "findings": [] if ok else ["Say more."]})
+
+
 def main(argv):
     if argv[:2] == ["auth", "status"]:
         print(json.dumps({"loggedIn": True}))
@@ -76,9 +109,9 @@ def main(argv):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, job + ".json"), "w", encoding="utf-8") as f:
         json.dump({"role": inp["role"], "args": argv[:-1], "prompt": argv[-1], "cwd": os.getcwd()}, f)
-    commit = subprocess.run(["sed", "-n", "s/^Commit: //p"], input=argv[-1], capture_output=True, text=True).stdout.split()
-    {"scout": scout, "griller": griller, "planner": planner, "writer": writer}[inp["role"]](
-        {**inp, "commit": commit[0] if commit else ""})
+    told = dict(re.findall(r"^(Commit|Diff): (\S+)", argv[-1], re.M))
+    {"scout": scout, "griller": griller, "planner": planner, "writer": writer, "dev": dev, "reviewer": reviewer}[inp["role"]](
+        {**inp, "commit": told.get("Commit", ""), "diff_file": told.get("Diff", "")})
     return 0
 
 

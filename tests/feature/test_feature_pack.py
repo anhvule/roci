@@ -18,8 +18,8 @@ from roci.runner.hosts import pinned_model
 
 CORE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CORE_PACK, PACK = (os.path.join(CORE, "packs", p) for p in ("core", "feature"))
-ROLES = ("scout", "griller", "planner", "writer")
-DECIDERS = ROLES[1:]
+ROLES = ("scout", "griller", "planner", "writer", "dev", "reviewer")
+DECIDERS = ROLES[1:4]
 UNTIL = "2026-01-01T00:01:30Z"
 SHOP = '[[pack.feature.repos]]\nname = "shop"\npath = "/work/shop"\n'
 
@@ -82,7 +82,7 @@ class LoadTest(unittest.TestCase):
     def test_a_role_with_a_model_runs_on_it_and_the_others_on_their_agents_default(self):
         reg = load('[pack.feature.models]\nscout = "cheap"\nplanner = "strong"')
         got = {r: pinned_model("claude", reg.worker(reg.pack("feature").roles[r], role=r).args) for r in ROLES}
-        self.assertEqual(got, {"scout": "cheap", "griller": None, "planner": "strong", "writer": None})
+        self.assertEqual(got, {**dict.fromkeys(ROLES), "scout": "cheap", "planner": "strong"})
 
     def test_the_pack_names_no_model(self):
         for name, w in load().workers.items():

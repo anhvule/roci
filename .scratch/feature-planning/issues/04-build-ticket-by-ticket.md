@@ -16,7 +16,7 @@
 
 **Blocked by:** 03, 05
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Scenario tests cover: three tickets through to done; a review sent back once; a dev job failing twice and Retry and Stop; a pull request closed unmerged; two features in one repo taking turns; two features in two repos building together
 - [ ] The trigger's tests fake the command line: merged, closed, still open, the command failing
