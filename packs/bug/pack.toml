@@ -1,0 +1,42 @@
+# Investigates one bug of an app: an analyst reads its evidence and the code of the build it was met on, and writes a
+# diagnosis with one verdict. The owner gets one card with a drafted bug report. The pack builds no app, runs none and
+# changes no code. Loaded only by an instance that lists this folder in `[packs] paths`. How to switch it on:
+# BUILD-WORKFLOWS.md, "Investigating a bug".
+name = "bug"
+title = "Bug"
+description = "Reads the evidence of a bug and the code it was met on, writes a diagnosis with one verdict, and drafts the bug report for you to approve."
+version = "0.1.0"
+space = "shared"
+
+# Every key may be set under [pack.bug] in the instance's config.
+[config]
+repos = []                    # { name, path, tag = "v{release}", build_ref = "<command with {build}>" }
+source_tools = []             # what the analyst may call to read the crash source and the tracker: reading tools only
+report_template = "templates/report.md"    # a text file the bug report follows (a path beside the instance's config, or absolute)
+tracker = {}                  # { project, type } of the bug report. Not set: what the tracker's own pack is set to
+spend_limit = 10              # in US dollars, as the usage ledger counts them: at this much for one bug you are asked before it goes on. 0: no limit
+remind_after = ["1d", "3d"]   # a question that waits for you is said again after each of these. []: never
+
+[config.workers]              # role -> a worker of your own, in place of the pack's
+[config.models]               # role -> the model it runs on; not set: the agent's own default
+
+[settings]
+check = "check_config"
+files = ["report_template"]
+
+[settings.roles]
+analyst = "bug-analyst"
+
+[[intake]]
+kind = "bug-investigation"
+workflow = "bug-investigation"
+describe = "one bug of an app, to be investigated from a crash link, a tracker issue or a description"
+fields = [
+  { name = "repo", label = "Repo", kind = "choice", options_from = "repos", required = true },
+  { name = "release", label = "Release (or a build number, a branch or a commit)", kind = "text", required = true },
+  { name = "crash", label = "Crash link", kind = "text" },
+  { name = "issue", label = "Tracker issue", kind = "text", watch = true },
+  { name = "description", label = "Description", kind = "long_text" },
+  { name = "good_release", label = "Last good release", kind = "text" },
+  { name = "attachments", label = "Attachments (paths on this machine, one per line)", kind = "long_text" },
+]

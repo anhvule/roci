@@ -38,7 +38,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/talk.py        the plan for where the owner's words to a goal go (pure)
   roci/keypress.py    a key press of the owner for a job's terminal: direct, or queued for its runner
 bin/                  the `roci` command and the start, stop and restart scripts
-packs/                the built-in packs: packs/core/, packs/feature/, packs/jira/, packs/news-digest/
+packs/                the built-in packs: packs/bug/, packs/core/, packs/feature/, packs/jira/, packs/news-digest/
 tests/                unittest packages, one folder per area: tests/store/, tests/engine/, tests/packs/, …
   tests/fixtures/pack_sample/   the sample pack the tests load
 ```
@@ -848,6 +848,29 @@ ticket a branch → a review → a pull request → its merge, and at the end a 
   turn back before that. A request from there has `by = "check"`: its texts are not the owner's words.
 - Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy, the worktrees, the triggers),
   `tests/rehearsal/test_feature.py` (a running instance with the fake agent and a fake `gh`), and `roci test packs/feature --with packs/core`.
+
+## The bug pack (`packs/bug`)
+
+One investigation: the build → a diagnosis → the owner's card → a bug report. Switching it on and its config:
+`BUILD-WORKFLOWS.md`, section 9. Spec and what comes later: `.scratch/bug/`. It builds and runs nothing (`docs/adr/0002-*`).
+
+- `workflows/bug-investigation.toml` has the steps, `hooks.py` decides (its facts are listed at the top). `manager = false`: a
+  step that fails runs once more, then the ask `stuck` is the owner's. `_failed` is the one place that counts, per step,
+  and a refused document counts for the step that wrote it.
+- A hook reads no document, so the script worker `bug-files` (`adapters/files.py`, no agent) does: `locate` finds the
+  commit, `check` accepts or refuses `diagnosis.md` and makes `report.md` from the template, `report` checks a changed one.
+  `check()` and `fill()` are plain functions with unit tests on fixed texts.
+- The shape of a diagnosis is in two places that belong together: `SHAPE` in `hooks.py` (what the analyst is told) and
+  `check()` (what is accepted). The checker looks each citation up: the document in the store, the line in the commit.
+- "Not verified" is added by the script, also after the owner's words changed the report, so no prompt can lose it.
+- The commit is looked up once and kept in the fact `code`. `adapters/jobs.py` gives the analyst a copy of it under
+  `<state>/packs/bug/repo/`, made by `roci/runner/repo_copy.py`, which the feature pack uses too.
+- The Stop button under the message about a crash is an `Ask` with `holds_goal: false`; `look_after` (`always`) sees its
+  answer. `look_after` also refuses a start without a source, and has the spend limit and the reminders.
+- `jira.create` is named only in `hooks.py`. The wait step `publish` requests it and follows it; without the Jira pack the
+  card offers "Keep it as a document" instead.
+- Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent), and
+  `roci test packs/bug --with packs/core`.
 
 ## The board (T6: `roci.board`)
 

@@ -131,6 +131,7 @@ ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml /path/to/<home>/core/bin/stop.
 Existing working examples already live in this repo:
 - `packs/news-digest/` — scheduled headless agent + Telegram delivery (`manager` omitted, default on).
 - `packs/feature/` — jobs that report data, `then` hooks, rounds of questions, documents and checked settings (section 8).
+- `packs/bug/` — a script job that checks what an agent wrote, one retry and then a question, without a manager (section 9).
 - `tests/fixtures/pack_sample/` — `wait`, `ask`, `fanout` with dependencies (`blocked_by`), custom `hooks.py`, custom effect adapter, and simulator tests.
 
 Below is a minimal, self-contained example pack (`packs/repo-check/`) that runs a headless agent to review a target repository or URL, asks you if it hits uncertainty, and notifies you when done.
@@ -722,7 +723,90 @@ A dev of your own needs `{happened}` in its prompt: what it came back to its pul
 
 ---
 
-## 9. Checklist for AI agents building a user's workflow
+## 9. Investigating a bug (the built-in pack `bug`)
+
+For one bug of an app that users or testers met. You fill in a form with the build it was met on and a crash link, a
+tracker issue or a description. An analyst reads that and the code of that build, and writes a diagnosis with one verdict.
+You get one card with a drafted bug report: create it, drop it, or say what should be different. Nothing is built or run
+and no code is changed, so every report says "not verified".
+
+It is off until an instance lists it:
+
+```toml
+[packs]
+paths = ["core/packs/core", "core/packs/jira", "core/packs/bug"]     # the Jira pack is optional
+
+[pack.bug]
+source_tools = ["mcp__<server>__<tool>"]    # reading tools of your crash source and your tracker
+
+[[pack.bug.repos]]
+name = "app"
+path = "~/code/app"
+tag = "v{release}"                          # optional, default "{release}"
+build_ref = "scripts/commit-of {build}"     # optional
+
+[pack.bug.tracker]
+project = "ABC"
+type = "Bug"
+```
+
+**Its workers ship with `live = false`**, as every new worker does: until `packs/bug/workers/*.toml` say `live = true`, an
+investigation waits at its first step.
+
+Then "Start goal" on the board has the form **Bug**.
+
+| Key under `[pack.bug]` | Default | Notes |
+|---|---|---|
+| `repos` | `[]` | The repos the form offers: `name`, `path`, and optional `tag` and `build_ref` (below). |
+| `source_tools` | `[]` | What the analyst may call to read the crash source and the tracker. List reading tools only. Empty: it reads the form, the attachments and the code, and opens no link. |
+| `tracker` | `{}` | `project` and `type` of the bug report. Not set: `project` and `issue_type` of `[pack.jira]`. |
+| `report_template` | the pack's own | A text file the bug report follows (below). A path is relative to the instance's config file. |
+| `spend_limit` | `10` | In US dollars, by the usage ledger, for one bug. When it is reached you are asked before an agent starts. `0`: no limit. |
+| `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
+| `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
+| `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. |
+
+A wrong value or an unknown key of `tracker` stops the load, with the key in the message.
+
+**From a build to code.** The field "Release" takes a release, a build number, a branch or a commit.
+
+1. A commit (7 to 40 hex digits) or a branch is used as it is, the branch as your remote has it.
+2. A number without dots is a build number when the repo has a `build_ref`: that command runs in your repo, with the number
+   in place of `{build}`, and prints the commit.
+3. Anything else is a release, and `tag` says what its tag is called.
+
+When there is none you are asked once, and your answer (a tag, a branch or a commit) counts for the whole investigation. A
+tag that is only close is never taken. Roci runs `git fetch` in your repo and nothing else; the analyst reads a copy.
+
+**The diagnosis.** A script refuses one that has no verdict or two, that names another build, or that makes a claim without
+a citation; it looks up whether the cited line or document is there. A refused diagnosis goes back once, then you are asked.
+
+| Verdict | What it means | How it ends |
+|---|---|---|
+| `fix` | The cause is in this repo. | The card with the bug report. |
+| `cannot-reproduce` | The evidence and the code lead to no cause. | The same card, with what was tried. |
+| `not-code`, `elsewhere` | Data or configuration; another repo, a service or a library. | A message with what you can do. |
+| `as-designed` | The behaviour is intended. | A message that cites what shows it. No bug report. |
+
+Before the card, a crash with steps gives you a message with a Stop button, and nothing waits for it. For any other bug,
+or when no steps were found, you are asked whether the diagnosis is right and what will count as reproduced; reply with what
+is different and it is written again.
+
+**The bug report.** "Create the bug report" asks for one more tap, on exactly what will be created. It needs `jira.create`
+in `[effects] live`; without that it is a dry run. Without the Jira pack the report stays a document of the goal. An e-mail
+address or a device id in the diagnosis or the report is refused; names and phone numbers only the analyst is told to leave
+out, so read the report before you tap.
+
+A template of your own may use `{title}`, `{build}`, `{reproduction}`, `{confidence}`, `{what}`, `{affected}`, `{steps}`,
+`{observation}`, `{cause}`, `{tried}` and `{source}`. Its first line, `# ...`, is the title. A line whose names are all empty
+is left out, and so is a `##` heading with nothing under it.
+
+**What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
+writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder.
+
+---
+
+## 10. Checklist for AI agents building a user's workflow
 
 When a user asks you to set up Roci or build a new workflow:
 

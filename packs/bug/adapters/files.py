@@ -1,0 +1,294 @@
+"""The worker `bug-files`: a script, no agent. As a job it runs this file, with one of three tasks:
+
+- `locate`: the commit of a release, a build number, a branch or a commit. It runs `git fetch` in the owner's repo and
+  changes nothing else there. What it does not find it says; it never takes a tag that is only close.
+- `check`: accepts or refuses `diagnosis.md` (`check`), and makes `report.md` from an accepted one.
+- `report`: the same for a `report.md` that the analyst changed on the owner's words.
+
+It reads and writes documents through `roci doc` only. Python 3.9 can run it: it starts with the `python3` of the
+session's PATH.
+"""
+
+import functools
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import urllib.request
+
+VERDICTS = ("fix", "not-code", "cannot-reproduce", "elsewhere", "as-designed")
+CONFIDENCE = ("high", "medium", "low")
+HEADS = {"what happens": "what", "who is affected": "affected", "steps": "steps", "observation": "observation", "cause": "cause",
+         "what was tried": "tried", "what you can do": "do", "why it is intended": "intended"}
+CLAIMS = ("affected", "cause", "intended")                  # each line of these is cited
+NEEDS = {"not-code": ("do",), "elsewhere": ("do",), "cannot-reproduce": ("tried",), "as-designed": ("intended",)}
+CITE = re.compile(r"\[([^\]\n]+)\](?!\()")                  # not a link
+PLACE = re.compile(r"((?:[^\s:]+|[^:]+\.\w+)):(\d+)(?:-(\d+))?")
+ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+\S")
+NONE = re.compile(r"(?:none|unknown|n/a|not known)\W*", re.I)
+URL = re.compile(r"https?://\S+")
+USER = re.compile(r"[\w.+-]+@(?!\d)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
+NOT_VERIFIED = "not verified: found by reading the evidence and the code, and nothing was run"
+FETCH_TIMEOUT_S = 120
+
+
+class BugFiles:
+    def __init__(self, worker=None):
+        self.worker = worker
+
+    def kickoff(self, job, worker):
+        return ""
+
+    def resume_text(self, job):
+        return ""
+
+    def cleanup_text(self, job):
+        return ""
+
+    def extra_args(self, job, worker, agent):
+        return [os.path.abspath(__file__)]
+
+    def observe(self, job, session, ctx):
+        return []
+
+
+# --- from a release or a build to a commit ----------------------------------------------------
+
+def _run(argv, cwd, timeout=60):
+    """`(exit code, output)` of a command in a folder; code None when it could not be run or took too long."""
+    try:
+        p = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def _commit(repo, name):
+    """The commit of a full ref name or of a commit id; empty when there is none."""
+    if name.startswith("refs/") and _run(["git", "show-ref", "--verify", "--quiet", name], repo)[0] != 0:
+        return ""       # `rev-parse` would also take `main~1`
+    code, out = _run(["git", "rev-parse", "--verify", "--quiet", "--end-of-options", name + "^{commit}"], repo)
+    return out.strip() if code == 0 else ""
+
+
+def locate(inputs):
+    repo, name = os.path.expanduser(inputs["repo_path"]), inputs["repo"]
+    if not os.path.isdir(repo) or _run(["git", "rev-parse", "--git-dir"], repo)[0] != 0:
+        raise RuntimeError("{} is not a git repo".format(repo))
+    note = ""
+    if "origin" in _run(["git", "remote"], repo)[1].split() and \
+            _run(["git", "fetch", "--quiet", "--tags", "origin"], repo, FETCH_TIMEOUT_S)[0] != 0:
+        note = "{} could not be fetched: this is what was there at the last fetch.".format(name)
+    found = _find(repo, name, inputs)
+    if "missing" in found:
+        return {"missing": " ".join(filter(None, [found["missing"], note]))}
+    return {**found, **({"note": note} if note else {})}
+
+
+def _find(repo, name, inputs):
+    said = inputs.get("answer", "").strip()
+    want = said or inputs["release"].strip()
+    number = want.isdigit()
+    if re.fullmatch(r"[0-9a-fA-F]{7,40}", want) and (len(want) == 40 or not number):
+        commit = _commit(repo, want)
+        if commit:
+            return {"commit": commit, "ref": "commit " + commit[:12]}
+    for ref in ("refs/remotes/origin/" + want, "refs/heads/" + want):
+        commit = _commit(repo, ref) if want != "HEAD" else ""
+        if commit:
+            return {"commit": commit, "ref": "branch " + want}
+    if number and inputs.get("build_ref"):
+        code, out = _run([a.replace("{build}", want) for a in shlex.split(inputs["build_ref"])], repo, FETCH_TIMEOUT_S)
+        out = out.strip()
+        commit = _commit(repo, out) if code == 0 and re.fullmatch(r"[0-9a-fA-F]{7,40}", out) else ""
+        if commit:
+            return {"commit": commit, "ref": "build " + want}
+        return {"missing": "The command `build_ref` of {} gave no commit for the build {}.".format(name, want)}
+    tags = [inputs["tag"].replace("{release}", want)] + ([want] if said else [])
+    for tag in tags:
+        commit = _commit(repo, "refs/tags/" + tag)
+        if commit:
+            return {"commit": commit, "ref": "tag " + tag}
+    return {"missing": "There is no tag {} in {}, and no branch or commit {}.".format(" or ".join(dict.fromkeys(tags)), name, want)}
+
+
+# --- the checker of a diagnosis -----------------------------------------------------------------
+
+def _sections(text):
+    """`(title, lines before the first section, {heading: text})` of a document."""
+    title, top, parts, now = "", [], {}, None
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## "):
+            now = line[3:].strip().lower()
+            parts.setdefault(now, [])
+        elif now is not None:
+            parts[now].append(line)
+        elif line.startswith("# ") and not title and not any(x.strip() for x in top):
+            title = line[2:].strip()
+        else:
+            top.append(line)
+    return title, top, {k: "\n".join(v).strip() for k, v in parts.items()}
+
+
+def _field(top, name):
+    """The values of the lines `**<name>:** <value>`."""
+    head = "**{}:**".format(name)
+    return [line.strip()[len(head):].strip() for line in top if line.strip().startswith(head)]
+
+
+def _claims(text):
+    """`(claims, lines that belong to none)`: a claim is a list item with the indented lines under it."""
+    claims, loose = [], []
+    for line in text.split("\n"):
+        if ITEM.match(line):
+            claims.append(line.strip())
+        elif line.strip() and line[0].isspace() and claims:
+            claims[-1] += " " + line.strip()
+        elif line.strip():
+            loose.append(line.strip())
+    return claims, loose
+
+
+def _cited(claim, lines_of, names):
+    """What is wrong with the citations of a claim."""
+    out, some = [], False
+    for c in (c.strip() for m in CITE.findall(claim) for c in m.split(",")):
+        place = PLACE.fullmatch(c)
+        if c.startswith("evidence/"):
+            some = True
+            if c not in names and not (place and place[1] in names):
+                out.append("There is no document {}.".format(c))
+        elif place:
+            some = True
+            path, first, last = place[1], int(place[2]), int(place[3] or place[2])
+            n = lines_of(path)
+            if n is None:
+                out.append("There is no file {} in this build.".format(path))
+            elif not 1 <= first <= last <= n:
+                out.append("[{}]: {} has {} lines.".format(c, path, n))
+    return out if some else ['"{}" has no citation: end it with [evidence/<name>.md] or [<file>:<line>].'.format(claim[:120])]
+
+
+def user_ids(text):
+    """The rule that no document that may leave names a user: what looks like one, outside of addresses."""
+    found = USER.search(URL.sub("", text))
+    return ["It holds what looks like an identifier of a user ({}...). Write \"a user\" instead.".format(found[0][:6])] if found else []
+
+
+def check(text, build, lines_of, names):
+    """`(diagnosis, problems)` of a diagnosis in its fixed shape. `build`: the build that was read; `lines_of(path)`: how many
+    lines a file of it has, or None; `names`: the documents that are there."""
+    title, top, parts = _sections(text)
+    d = {"title": title, **{key: parts.get(head, "") for head, key in HEADS.items()}}
+    d["steps"] = "" if NONE.fullmatch(d["steps"]) else d["steps"]
+    bad = [] if title else ["The first line must be `# <the bug in one line>`."]
+    if _field(top, "Build") != [build]:
+        bad.append("There must be the line `**Build:** {}`, once.".format(build))
+    said, crash, sure = ([v.strip("` ").lower() for v in _field(top, k) if v] for k in ("Verdict", "Crash", "Confidence"))
+    d["verdict"] = said[0] if len(said) == 1 and said[0] in VERDICTS else ""
+    if not said:
+        bad.append("There is no verdict: write `**Verdict:** <one of {}>`.".format(", ".join(VERDICTS)))
+    elif not d["verdict"]:
+        bad.append("There must be exactly one verdict, one of {}, and not: {}.".format(", ".join(VERDICTS), "; ".join(said)))
+    d.update(crash=crash == ["yes"], confidence=sure[0] if sure else "")
+    if crash not in (["yes"], ["no"]):
+        bad.append("There must be the line `**Crash:** yes` or `**Crash:** no`.")
+    if len(sure) != 1 or sure[0] not in CONFIDENCE:
+        bad.append("There must be the line `**Confidence:** <one of {}>`.".format(", ".join(CONFIDENCE)))
+    heads = {key: "## " + head.capitalize() for head, key in HEADS.items()}
+    needed = ["what", "observation", *(["cause"] if d["verdict"] != "cannot-reproduce" else []), *NEEDS.get(d["verdict"], ())]
+    bad += ["The part `{}` is missing or empty.".format(heads[k]) for k in needed if not d[k]]
+    for k in CLAIMS:
+        claims, loose = _claims(d[k])
+        bad += ['"{}" under `{}` must be a claim on a line of its own that starts with "- ".'.format(x[:120], heads[k]) for x in loose]
+        for c in claims:
+            bad += _cited(c, lines_of, names)
+    return d, bad + user_ids(text)
+
+
+# --- the bug report -------------------------------------------------------------------------------
+
+def fill(template, values):
+    """The template with its `{names}` filled in. A line whose names are all empty is left out, and so is a heading
+    with nothing under it. A name it does not know stays as it is."""
+    out = []
+    for line in template.split("\n"):
+        names = [n for n in re.findall(r"\{(\w+)\}", line) if n in values]
+        if not names or any(values[n] for n in names):
+            out.append(re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), line))
+    parts = re.split(r"(?m)^(?=## )", "\n".join(out))
+    return "".join(p for p in parts if not p.startswith("## ") or p.partition("\n")[2].strip()).strip()
+
+
+def finish(text, roci):
+    """Check a bug report, add that nothing verified it when it does not say so, and store it."""
+    title, _, body = text.strip().partition("\n")
+    title, body = title[2:].strip() if title.startswith("# ") else "", body.strip()
+    bad = [] if title else ["The first line of report.md must be `# <title>`."]
+    if len(title) > 255:
+        bad.append("The title is longer than 255 characters.")
+    if not body:
+        bad.append("The bug report is empty.")
+    bad += user_ids(text)
+    if bad:
+        return {"problems": bad}
+    if "not verified" not in body.lower():
+        body += "\n\nThis is {}.".format(NOT_VERIFIED)
+    roci("doc", "put", "report.md", text="# {}\n\n{}\n".format(title, body))
+    return {"report": {"title": title, "text": body}}
+
+
+def check_job(inputs, roci):
+    names = [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+    if "diagnosis.md" not in names:
+        return {"problems": ["There is no document diagnosis.md."]}
+    repo = os.path.expanduser(inputs["repo_path"])
+
+    def lines_of(path):
+        code, out = _run(["git", "cat-file", "blob", "{}:{}".format(inputs["commit"], path)], repo)
+        return len(out.splitlines()) if code == 0 else None
+    found, bad = check(roci("doc", "get", "diagnosis.md"), inputs["build"], lines_of, names)
+    if bad:
+        return {"problems": bad}
+    values = {k: v for k, v in found.items() if isinstance(v, str)}
+    text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], "reproduction": NOT_VERIFIED})
+    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found}
+
+
+def run(inputs, roci):
+    """The data to report. `roci(*args, text="")` runs a command and returns what it printed."""
+    if inputs["task"] == "locate":
+        return locate(inputs)
+    if inputs["task"] == "check":
+        return check_job(inputs, roci)
+    return finish(roci("doc", "get", "report.md"), roci)
+
+
+def _call(name, *args, text=""):
+    p = subprocess.run([name, *args], input=text.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError("{} {}: {}".format(name, " ".join(args[:3]), p.stderr.decode("utf-8", "replace").strip()))
+    return p.stdout.decode("utf-8")
+
+
+DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
+
+
+def main():
+    roci = functools.partial(_call, "roci")
+    with urllib.request.urlopen("{}/v1/jobs/{}".format(os.environ["ROCI_URL"], os.environ["ROCI_JOB"]), timeout=30) as r:
+        inputs = json.load(r)["job"]["inputs"]
+    try:
+        data = run(inputs, roci)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
+        roci("result", "--failed", "--summary", str(e)[:500])
+        return
+    said = " ".join(["Refused:", *data["problems"]]) if data.get("problems") else data.get("missing") or DONE[inputs["task"]]
+    roci("result", "--ok", "--summary", said[:500], "--data", "-", text=json.dumps(data))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

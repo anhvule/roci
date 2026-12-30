@@ -145,13 +145,22 @@
    }
   },
   {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
    "type": "effect.sent",
    "actor": "core",
    "body": {
     "effect": "E-1",
     "result": {
-     "dry_run": true
-    }
+     "would": {}
+    },
+    "dry_run": true
    }
   }
  ],

@@ -1,0 +1,136 @@
+# One bug, one goal: a script finds the commit of the build, the analyst reads the evidence and that code and writes
+# diagnosis.md, a script accepts or refuses it and makes the bug report, and the owner gets one card with it.
+# Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py). A step that fails is
+# tried once more, then the owner is asked (`stuck`). Before each step `look_after` (`always`) refuses a start without a
+# source, and looks at the Stop button, the spend limit and what waits for the owner too long.
+name = "bug-investigation"
+title = "Investigate a bug"
+description = "Reads the evidence of a bug and the code of the build it was met on, writes a diagnosis with one verdict, and drafts the bug report for you to approve."
+starts = "The form \"Bug\" on the board."
+handles = ["bug-investigation"]
+start = "locate"
+manager = false
+always = "look_after"
+
+[step.locate]
+type = "job"
+note = "Finds the commit of the release or build. It runs `git fetch` in your repo, and nothing else there."
+worker = "bug-files"
+more_inputs = "files_inputs"
+then = "after_locate"
+moves = { "which-build" = "there is no such tag, branch or commit", locate = "it failed once", stuck = "it failed twice", "end.dropped" = "the form names no bug" }
+on.ok = "diagnose"
+on.partial = "diagnose"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.which-build]
+type = "ask"
+note = "The build was not found: asks you which code it is. A nearby tag is never guessed."
+text = "{facts.missing}\nWhich tag, branch or commit is {goal.inputs.release}? Reply with its name."
+options = [{ id = "stop", label = "Stop" }]
+allow_text = true
+on.stop = "end.dropped"
+on.text = "locate"
+
+[step.diagnose]
+type = "job"
+note = "Reads the evidence and a copy of that code, without being able to change either, and writes diagnosis.md."
+worker = "@route"
+more_inputs = "analyst_inputs"
+then = "after_agent"
+moves = { diagnose = "it failed once", stuck = "it failed twice", spend = "the spend limit is reached" }
+on.ok = "check"
+on.partial = "check"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.check]
+type = "job"
+note = "A script refuses a diagnosis without exactly one verdict or with a claim that cites nothing, and makes report.md."
+worker = "bug-files"
+more_inputs = "files_inputs"
+then = "after_check"
+moves = { agree = "it is no crash, or there are no steps", card = "a crash with its steps", diagnose = "the diagnosis is refused", check = "it failed once", stuck = "it failed or was refused twice", "end.done" = "there is nothing to fix here, or it is intended" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.agree]
+type = "ask"
+note = "You read the diagnosis and agree what will count as reproduced, or say what is different."
+text = "{facts.agree}"
+options = [{ id = "agree", label = "That is right" }, { id = "stop", label = "Stop" }]
+allow_text = true
+on.agree = "card"
+on.stop = "end.dropped"
+on.text = "diagnose"
+
+[step.card]
+type = "ask"
+note = "The drafted bug report: you create it, drop it, or say what should be different."
+text = "{facts.card}"
+options = [{ id = "create", label = "Create the bug report" }, { id = "keep", label = "Keep it as a document" }, { id = "drop", label = "Drop" }]
+offer = "card_options"        # "keep" when no tracker's pack is loaded, else "create"
+allow_text = true
+on.create = "publish"
+on.keep = "publish"
+on.drop = "end.dropped"
+on.text = "reword"
+
+[step.reword]
+type = "job"
+note = "The analyst changes report.md as you said."
+worker = "@route"
+more_inputs = "analyst_inputs"
+then = "after_agent"
+moves = { reword = "it failed once", stuck = "it failed twice", spend = "the spend limit is reached" }
+on.ok = "check-report"
+on.partial = "check-report"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.check-report]
+type = "job"
+note = "A script checks the changed report: it has a title, names no user and says that it is not verified."
+worker = "bug-files"
+more_inputs = "files_inputs"
+then = "after_check_report"
+moves = { card = "it is right", reword = "it is refused", "check-report" = "it failed once", stuck = "it failed or was refused twice" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.publish]
+type = "wait"
+note = "The bug report is created in the tracker, after your tap on exactly what will be there."
+for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
+do = "publish"
+after = "60d -> publish"      # the timer also calls the hook right after the goal comes here
+moves = { "end.done" = "it is created, or stays a document", card = "you declined the tap", stuck = "the tracker refused it" }
+
+[step.stuck]
+type = "ask"
+note = "A step did not work: you try it again, or stop."
+text = "{facts.wait.text}"
+options = [{ id = "retry", label = "Try again" }, { id = "stop", label = "Stop" }]
+on.retry = "go-on"
+on.stop = "end.dropped"
+
+[step.spend]
+type = "ask"
+note = "The spend limit is reached: you raise it, or stop. No agent starts before that."
+text = "{facts.wait.text}"
+options = [{ id = "raise", label = "Raise the limit" }, { id = "stop", label = "Stop" }]
+on.raise = "go-on"
+on.stop = "end.dropped"
+
+[step.go-on]
+type = "wait"
+note = "Goes on at the step that waited."
+for = ["timer.set", "tick"]
+do = "go_on"
+after = "60d -> go-on"
+moves = { locate = "it goes on", diagnose = "it goes on", check = "it goes on", reword = "it goes on", "check-report" = "it goes on", publish = "it goes on" }

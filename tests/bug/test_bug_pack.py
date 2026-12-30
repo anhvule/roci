@@ -67,7 +67,7 @@ class LoadTest(unittest.TestCase):
 
     def test_a_wrong_value_fails_the_load_with_the_key_named(self):
         for text, key in (('[pack.bug]\nrepos = ["shop"]', "repos[0]"), ('[[pack.bug.repos]]\nname = "shop"', "repos[0].path"),
-                          (SHOP + SHOP, "repos[1].name"), (SHOP + "branch = 3", "repos[0].branch"),
+                          (SHOP + SHOP, "repos[1].name"),
                           (SHOP.replace("v{release}", "v1"), "repos[0].tag"), (SHOP + 'build_ref = "of"', "repos[0].build_ref"),
                           (SHOP + "build_ref = \"of '{build}\"", "repos[0].build_ref"),
                           ('[pack.bug]\nsource_tools = "x"', "source_tools"), ("[pack.bug]\nspend_limit = -1", "spend_limit"),
@@ -195,7 +195,8 @@ class FlowTest(unittest.TestCase):
         self.to_card()
         self.tap("create")
         e = self.effects("jira.create")[-1]["id"]
-        self.sim.feed({"type": "effect.sent", "actor": "core", "body": {"effect": e, "result": {"dry_run": True}}})
+        self.sim.feed({"type": "effect.approved", "actor": "you", "body": {"effect": e, "via": "board"}})
+        self.sim.feed({"type": "effect.sent", "actor": "core", "body": {"effect": e, "result": {"would": {}}, "dry_run": True}})
         self.assertEqual(self.sim.goal()["state"], "done")
         self.assertIn("[effects] live", self.facts()["progress"])
         self.assertNotIn("bug", self.facts())
@@ -234,9 +235,9 @@ class FlowTest(unittest.TestCase):
     def test_at_the_spend_limit_no_agent_starts_before_the_owner_says_so(self):
         self.to_card()
         self.spend(9.99)
-        self.tap(text="Shorter.")
-        self.spend(0.02)
+        self.assertEqual(self.tap(text="Shorter."), "reword")
         self.report()
+        self.spend(0.02)
         self.assertEqual(self.report({"report": REPORT}), "card", "a script costs nothing")
         self.assertEqual(self.tap(text="Shorter still."), "spend")
         self.assertIn("$10.01", self.questions()[-1]["text"])

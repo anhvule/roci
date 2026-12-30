@@ -114,6 +114,15 @@ class CheckTest(unittest.TestCase):
         self.refused(GOOD.replace("The app closes at checkout.\n", ""), "## What happens")
         self.refused("", "first line", "no verdict")
 
+    def test_capitals_and_code_marks_are_no_reason_to_refuse(self):
+        d, problems = self.check(GOOD.replace("** fix", "** `Fix`").replace("** yes", "** Yes").replace("** high", "** High"))
+        self.assertEqual((problems, d["verdict"], d["crash"], d["confidence"]), ([], "fix", True, "high"))
+
+    def test_the_name_of_a_picture_or_a_package_is_no_address(self):
+        for x in ("icon@2x.png", "lib@4.17.21", "@MainActor"):
+            with self.subTest(x):
+                self.assertEqual(self.check(GOOD.replace("at checkout.", f"at checkout, by {x}."))[1], [])
+
     def test_no_identifier_of_a_user(self):
         for x in ("ann@shop.example", "6F9619FF-8B86-D011-B42D-00CF4FC964FF"):
             with self.subTest(x):
@@ -163,6 +172,9 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(r["title"], "Bug: Checkout closes the app")
         self.assertIn("not verified", r["text"].lower())
         self.assertIn("{unknown}", r["text"])
+
+    def test_a_template_without_a_title_line_gets_the_title_of_the_diagnosis(self):
+        self.assertEqual(self.run_check(report_template="{cause}\n")["report"]["title"], "Checkout closes the app")
 
     def test_a_refused_diagnosis_gives_no_report(self):
         self.docs["diagnosis.md"] = GOOD.replace("**Verdict:** fix\n", "").replace("cart.py:2]", "cart.py:7]")
@@ -230,7 +242,7 @@ class LocateTest(unittest.TestCase):
         self.assertEqual(self.locate(self.old), {"commit": self.old, "ref": "commit " + self.old[:12]})
 
     def test_a_tag_that_is_not_there_is_said_and_no_nearby_one_taken(self):
-        for release in ("4.2", "4.2.1", "v4.2.0", "4.2.0~1", "--all", "HEAD"):
+        for release in ("4.2", "4.2.1", "v4.2.0", "main~1", "--all", "HEAD"):
             with self.subTest(release):
                 got = self.locate(release)
                 self.assertEqual(list(got), ["missing"])

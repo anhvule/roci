@@ -238,7 +238,12 @@
    "payload": {
     "tickets": [
      {
-      "title": "Checkout closes the app on tablets"
+      "ref": "bug",
+      "project": "ABC",
+      "type": "Bug",
+      "title": "Checkout closes the app on tablets",
+      "description": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+      "format": "markdown"
      }
     ]
    }

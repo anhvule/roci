@@ -145,6 +145,14 @@
    }
   },
   {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
    "type": "effect.failed",
    "actor": "core",
    "body": {
