@@ -31,11 +31,13 @@ Pass it when it does what the ticket asks, its tests would fail without the chan
 - a change the ticket does not need.
 Do not send it back for taste. It is sent back only once, so list everything you found the first time, each with its file and line and what has to change.
 
-Run each `roci` command alone: no pipes, no `&&`, no other command beside it. Give the JSON of a report in single quotes, as below, and write an apostrophe in it as \\u0027 (the owner\\u0027s basket), never by leaving it out or by other words.
+Run each `roci` command alone: no pipes, no `&&`, no other command beside it. If one with `<<'EOF'` is refused, give the text in single quotes instead: `roci result ... --data '<json>'`.
 
 When you are done, report once. Nobody reads what you print, and nobody can answer you here.
 
 roci result --ok --summary "<what you found, in one or two plain sentences>" --data '<json>'
+
+Keep the single quotes around the JSON; it may go over several lines. In that JSON write an apostrophe as `\\u0027`: a plain one would end the quotes. Do not send the JSON with `<<'EOF'`: that is refused.
 
 The JSON has this shape:
 {report_as}

@@ -310,15 +310,6 @@ class PromptTest(unittest.TestCase):
                 self.assertRegex(self.w[r].kickoff, "(?i)do not search the repo")
                 self.assertIn("report.md", self.w[r].kickoff)
 
-    def test_a_report_is_given_in_the_form_the_agent_may_run(self):
-        """Claude Code refuses JSON in a here-document under `dontAsk`. In single quotes an apostrophe is written as an escape."""
-        for r in ROLES:
-            if r != "dev":          # it may run any command
-                with self.subTest(r):
-                    self.assertIn("--data '<json>'", self.w[r].kickoff)
-                    self.assertNotIn("--data -", self.w[r].kickoff)
-                    self.assertIn("(the owner\\u0027s basket)", self.w[r].kickoff)
-
     def test_the_writer_knows_the_ticket_rule(self):
         for part in ("one pull request", "30 minutes", "{cap}", "phases"):
             self.assertIn(part, self.w["writer"].kickoff)
@@ -379,6 +370,17 @@ class AllowedTest(unittest.TestCase):
         return [*w.args, *ad.extra_args(job, w, reg.agents["claude"])]
 
     COPY = property(lambda self: os.path.join(self.state, "packs", "feature", "repo", "feature-g1"))
+
+    def test_no_agent_is_told_to_report_its_json_in_a_heredoc(self):
+        """Claude Code refuses a heredoc that holds a JSON object, whatever `--allowedTools` says."""
+        reg = load()
+        for role, name in reg.pack("feature").roles.items():
+            with self.subTest(role):
+                kickoff = reg.worker(name, role=role).kickoff
+                if "roci result --ok" in kickoff:
+                    self.assertNotIn("--data -", kickoff)
+                    self.assertIn("--data '<json>'", kickoff)
+                    self.assertIn("`\\u0027`", kickoff, "the backslash reaches the agent")
 
     def test_the_scout_reads_and_writes_only_documents(self):
         args = self.prepare(source_tools=["mcp__notes__fetch"], links=["https://docs.example/a?b=1", "http://x.example:80/"])
