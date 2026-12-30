@@ -393,7 +393,7 @@
    "type": "Ask",
    "key": "G-1:approve-tickets:ask:1",
    "question": {
-    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nDocuments and code: no differences found.\nNot read: nothing was left out.\nAssumed:\n- Guests cannot share."
+    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nWhat you approved with the plan is not listed again."
    }
   },
   {

@@ -188,6 +188,89 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.report("failed"), "approve-plan")
         self.assertIn("The plan was not compared with the code", self.sim.store.list_questions(goal="G-1")[-1]["text"])
 
+    def card(self):
+        return self.sim.store.list_questions(goal="G-1")[-1]["text"]
+
+    def test_the_card_of_the_tickets_names_only_what_the_owner_did_not_approve_with_the_plan(self):
+        self.start()
+        self.report(not_read=["The chat"])
+        self.report(assumptions=["Guests cannot share."])
+        self.report(assumptions=['"Guests" cannot share'])
+        self.assertEqual(self.report(), "approve-plan")
+        self.assertEqual(self.card().count("cannot share"), 1, "said twice in other marks, listed once")
+        self.assertIn("- The chat", self.card())
+        self.tap("approve")
+        self.report(tickets=[self.TICKET], assumptions=["Guests cannot share.", "The link never ends."])
+        self.assertIn("- The link never ends.", self.card())
+        self.assertIn("What you approved with the plan is not listed again.", self.card())
+        self.assertNotIn("cannot share", self.card())
+        self.assertNotIn("The chat", self.card())
+
+    def test_what_did_not_fit_on_the_card_of_the_plan_is_on_that_of_the_tickets(self):
+        self.start()
+        self.report()
+        self.report(assumptions=[f"Thing {n} holds." for n in range(15)])
+        self.report()
+        self.report()
+        self.assertIn("- and 3 more, in plan.md", self.card())
+        self.tap("approve")
+        self.report(tickets=[self.TICKET])
+        self.assertIn("- Thing 14 holds.", self.card(), "the owner has not seen it yet")
+        self.assertNotIn("Thing 11 ", self.card())
+
+    def test_a_long_line_of_a_card_ends_between_two_words(self):
+        self.start()
+        self.report()
+        self.report(assumptions=["sharing " * 60])
+        self.report()
+        self.report()
+        self.assertRegex(self.card(), r"sharing \.\.\.$")
+
+    def test_a_long_line_without_a_space_is_cut_and_not_lost(self):
+        self.start()
+        self.report(not_read=["https://chat.example/" + "a" * 400])
+        for _ in range(3):
+            self.report()
+        self.assertRegex(self.card(), r"- https://chat\.example/a{200,} \.\.\.")
+
+    def test_a_long_line_that_only_begins_like_an_approved_one_is_shown(self):
+        same = "The basket is shared with everyone who has the link " * 6
+        self.start()
+        self.report()
+        self.report(assumptions=[same + "and guests may read it."])
+        self.report()
+        self.report()
+        self.tap("approve")
+        self.report(tickets=[self.TICKET], assumptions=[same + "and guests may delete it."])
+        self.assertIn("Assumed:\n- The basket is shared", self.card())
+
+    def test_an_agent_that_runs_again_is_told_what_it_assumed_itself(self):
+        """Its new report takes the place of the old one, so it has to say again what still holds."""
+        self.start()
+        self.report()
+        self.report(assumptions=["From the griller"])
+        self.report(assumptions=["From the planner"])
+        self.assertEqual(self.report(differences=[{"what": "x", "where": "a.py"}]), "plan", "the code has something new")
+        others, _, own = self.job()["inputs"]["assumptions"].partition("By you, in your last report.")
+        self.assertIn("From the griller", others)
+        self.assertNotIn("From the planner", others)
+        self.assertIn("From the planner", own)
+
+    def test_the_connectors_are_only_for_a_look_at_the_sources(self):
+        for inputs, there in (({}, False), ({"jira": "SHOP-1"}, True), ({"notes": "See SHOP-12 and the thread in #baskets"}, True)):
+            with self.subTest(inputs):
+                self.start(**inputs)
+                self.assertEqual(bool(self.job()["inputs"]["source_tools"]), there)
+                for _ in range(3):
+                    self.report()
+                self.assertEqual((self.job()["step"], self.job()["inputs"]["source_tools"]), ("compare", []))
+
+    def test_one_more_look_can_open_a_source_that_only_its_question_names(self):
+        self.start()
+        self.report()
+        self.assertEqual(self.report(scout="What does SHOP-9 say about guests?"), "look")
+        self.assertTrue(self.job()["inputs"]["source_tools"])
+
     def test_the_only_repo_needs_no_choice_and_an_unknown_one_parks_with_the_reason(self):
         self.start(repo="")
         self.assertEqual(self.job()["inputs"]["repo_path"], "/work/shop")
@@ -325,7 +408,7 @@ class AllowedTest(unittest.TestCase):
 
     def test_the_scout_reads_and_writes_only_documents(self):
         args = self.prepare(source_tools=["mcp__notes__fetch"], links=["https://docs.example/a?b=1", "http://x.example:80/"])
-        self.assertEqual(words("--tools", args), ["Bash", "Read", "Grep", "Glob", "WebFetch"])
+        self.assertEqual(words("--tools", args), ["Bash", "Read", "Grep", "Glob", "WebFetch", "ToolSearch"])
         self.assertEqual(sorted(words("--allowedTools", args)), sorted([
             "Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{self.COPY}/**)", "mcp__notes__fetch",
             "WebFetch(domain:docs.example)", "WebFetch(domain:x.example)"]))
@@ -333,6 +416,17 @@ class AllowedTest(unittest.TestCase):
         self.assertEqual(words("--setting-sources", args), ["local"], "the owner's own allow rules do not hold here")
         self.assertNotIn("--strict-mcp-config", args)
         self.assertEqual(self.copy, self.COPY)
+
+    def test_the_scout_starts_no_connector_when_it_has_nothing_to_open(self):
+        """Every connected tool is described in full in each turn when there is no tool search."""
+        args = self.prepare()
+        self.assertIn("--strict-mcp-config", args)
+        self.assertNotIn("ToolSearch", words("--tools", args))
+        for inp in ({"source_tools": ["mcp__notes__fetch"]}, {"user_settings": True}, {"browser_tool": "mcp__browser__*", "figma": True}):
+            with self.subTest(inp):
+                args = self.prepare(**inp)
+                self.assertNotIn("--strict-mcp-config", args)
+                self.assertIn("ToolSearch", words("--tools", args))
 
     def test_the_owners_settings_are_loaded_only_when_the_config_says_so(self):
         self.assertEqual(words("--setting-sources", self.prepare(user_settings=True)), ["user"])

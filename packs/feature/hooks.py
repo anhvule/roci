@@ -117,10 +117,10 @@ OWN_TASK = ("\n\nThe owner has these documents already: {docs}. Store each one w
             "another way or does not allow belongs under `differences`.\n- under `contradictions`, list where another source says "
             "something else than they do, with both.")
 _OWN_REPORT = ', "documents": {"plan" | "spec": {"complete": true | false, "missing": ["<what is missing>"]}}, "contradictions": ["<one line>"]}'
-_SCOUTED = '"not_read": ["<what you did not read, and why>"], "differences": [{"what": "<one line>", "where": "<file:line>"}]'
+_SCOUTED = '"not_read": ["<what you did not read, and why>"], "differences": [{"what": "<one short sentence>", "where": "<file:line>"}]'
 _SORTED = ('"sorted": [{"id": "D1", "kind": "already built" | "no longer possible", "settled": "<how the plan deals with it>"}, '
            '{"id": "D2", "kind": "built differently", "documents": "<what they say>", "code": "<what it does>"}]')
-_COMMON = '"assumptions": ["<what you took as given>"], "scout": "<a question for the scout, only if you need one more look>"'
+_COMMON = '"assumptions": ["<one short sentence: what you took as given, and nobody before you did>"], "scout": "<a question for the scout, only if you need one more look>"'
 _JIRA = '"jira": {"type": "<the issue type of the Jira ticket>", "level": <its hierarchyLevel: 1 for an epic, 0 for a story or task, -1 for a subtask>}'
 REPORTS = {
     "scout": '{"commit": "<the commit>", "read": ["<source>"], "failed": [{"source": "<link>", "kind": "jira" | "figma" | "slack" | '
@@ -277,13 +277,32 @@ def _rounds(view) -> int:
 # --- facts as text ----------------------------------------------------------------------------
 
 def _lines(items, more="report.md", most=LIST_MAX) -> str:
-    items = [" ".join(str(x).split())[:300] for x in items]
+    items = [_short(x) for x in items]
     left = len(items) - most
     return "\n".join([f"- {x}" for x in items[:most]] + ([f"- and {left} more, in {more}"] if left > 0 else []))
 
 
+def _short(text, most=300) -> str:
+    """The text on one line, cut when it is too long: between two words, or in a word that fills the line."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= most else (text[:most].rpartition(" ")[0].rstrip(",;:") or text[:most]) + " ..."
+
+
 def _flat(groups) -> list:
-    return list(dict.fromkeys(x for xs in (groups or {}).values() for x in xs))
+    """What all steps named, each thing once: quotation marks, capitals and a full stop make no difference."""
+    out = {}
+    for x in (x for xs in (groups or {}).values() for x in xs):
+        out.setdefault(" ".join(re.sub("[\"'`\u2018\u2019\u201c\u201d]", "", x).casefold().split()).rstrip("."), x)
+    return list(out.values())
+
+
+def _assumed(view) -> str:
+    """What a decider is told was assumed so far. What it assumed itself in an earlier run it has to say again: its
+    new report takes the place of the old one."""
+    groups = view.facts.get("assumptions") or {}
+    mine, rest = groups.get(view.step) or [], _flat({k: v for k, v in groups.items() if k != view.step})
+    return "\n".join([_lines(rest) or "none",
+                      *(["By you, in your last report. Report each one that still holds again:\n" + _lines(mine)] if mine else [])])
 
 
 def _settled(view, d) -> str:
@@ -302,15 +321,24 @@ def _settled(view, d) -> str:
 
 def _card(view, head, facts, known=None) -> str:
     """The text of an approval: `head`, what the code and the documents differ in, what was not read, what was assumed.
+    What the owner read on the plan's card and approved is not said again.
     `known` (of a change request): the differences an older card listed; then only what this request found is named."""
     facts = {**view.facts, **facts}
     mine = {k: {x: v for x, v in (facts.get(k) or {}).items() if known is None or x in OF_A_CHANGE} for k in ("unread", "assumptions")}
-    diffs = [f"{d['what']}: {d.get('kind')}. {_settled(view, d)}" for d in facts.get("differences") or [] if d["id"] not in (known or ())]
+    diffs = [f"{d['what'].rstrip('.')}: {d.get('kind')}." + ("" if d.get("kind") == "already built" else f" {_settled(view, d)}")
+             for d in facts.get("differences") or [] if d["id"] not in (known or ())]
     unread, assumed = _flat(mine["unread"]), _flat(mine["assumptions"])
+    plan = [q for _, q in _asked(view, "approve-plan")][-1:] if known is None else []
+    seen = set(str(plan[0].get("text") or "").splitlines()) if plan and plan[0].get("option") == "approve" else set()
+    old = len(diffs) + len(unread) + len(assumed)
+    diffs, unread, assumed = ([x for x in xs if "- " + " ".join(x.split()) not in seen] for xs in (diffs, unread, assumed))
+    # Whole lines only: of one that was cut the owner saw no more than its beginning, so it is shown again.
+    same = old > len(diffs) + len(unread) + len(assumed)        # the owner approved those with the plan
     return "\n".join([head,
-                      "Documents and code:\n" + _lines(diffs) if diffs else "Documents and code: no differences found.",
-                      "Not read:\n" + _lines(unread) if unread else "Not read: nothing was left out.",
-                      *(["Assumed:\n" + _lines(assumed, "plan.md")] if assumed else [])])
+                      *(["Documents and code:\n" + _lines(diffs)] if diffs else [] if same else ["Documents and code: no differences found."]),
+                      *(["Not read:\n" + _lines(unread)] if unread else [] if same else ["Not read: nothing was left out."]),
+                      *(["Assumed:\n" + _lines(assumed, "plan.md")] if assumed else []),
+                      *(["What you approved with the plan is not listed again."] if same else [])])
 
 
 # --- the jobs -----------------------------------------------------------------------------------
@@ -361,14 +389,16 @@ def job_inputs(view) -> dict:
             out["report_as"] = REPORTS[step][:-1] + _OWN_REPORT
         more = OWN_TASK.format(docs=", ".join(f"the {k} at {v}" for k, v in own.items()), names=" and ".join(f"{k}.md" for k in own)) \
             if own and step == "scout" else ""
+        # The compare step reads no sources. The notes, or the question of one more look, may name one that has no field.
+        opens = step == "look" or (step == "scout" and bool(rows or inp.get("notes")))
         return {**out, "task_text": TASKS[step] + more, "question": (f.get("look") or {}).get("question") or "none",
                 "sources": "\n".join(f"- {r}" for r in rows) or "none: there are only the notes and the repo",
-                "given": "\n".join(given), "links": links, "figma": bool(lists["figma"]),
-                "browser_tool": c["browser_tool"], "source_tools": c["source_tools"], "user_settings": c["user_settings"]}
+                "given": "\n".join(given), "links": links, "figma": opens and bool(lists["figma"]), "browser_tool": c["browser_tool"],
+                "source_tools": c["source_tools"] if opens else [], "user_settings": c["user_settings"] and opens}
     skills = ", ".join(c["skills"])
     out.update({"decided": _decided(view) or "nothing yet", "change": _change(view),
                 "problem": problem.get("text") if problem.get("step") == step else "",
-                "assumptions": _lines(_flat(f.get("assumptions"))) or "none",
+                "assumptions": _assumed(view),
                 "may_ask_scout": "no" if step in (f.get("looked") or []) else "yes", "skills": c["skills"],
                 "skills_text": f"If they are installed, use these skills for the work: {skills}." if skills else ""})
     if step == "end-check":

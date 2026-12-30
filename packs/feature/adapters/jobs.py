@@ -158,13 +158,18 @@ class FeatureJob(NativeAdapter):
         allowed, tools = [*DOCS, f"Read(/{inp['repo_dir']}/**)"], ["Bash", "Read"]
         if inp["role"] == "scout":
             tools += ["Grep", "Glob", "WebFetch"]
+            browser = inp["browser_tool"] if inp.get("figma") and inp.get("browser_tool") else ""
+            if inp.get("source_tools") or browser or inp.get("user_settings"):
+                tools.append("ToolSearch")      # without it every tool of every connector is described in full at the start
+                denied = []
+            else:
+                denied = ["--strict-mcp-config"]        # nothing to open: no connector is started
             allowed += named_files(inp.get("given") or "") + list(inp.get("source_tools") or [])
             allowed += [f"Read(/{inp['diff_file']})"] if os.path.isabs(inp.get("diff_file") or "") else []
             hosts = [urlsplit(u).hostname for u in inp.get("links") or [] if isinstance(u, str)]
             allowed += [f"WebFetch(domain:{h})" for h in dict.fromkeys(hosts) if h]
-            if inp.get("figma") and inp.get("browser_tool"):
-                allowed.append(inp["browser_tool"])
-            own, denied = bool(inp.get("user_settings")), []
+            allowed += [browser] if browser else []
+            own = bool(inp.get("user_settings"))
         else:
             skills = list(inp.get("skills") or [])
             tools += ["Skill"] if skills else []

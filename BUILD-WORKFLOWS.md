@@ -573,7 +573,7 @@ Then "Start goal" on the board has the form **Feature**.
 | `round_cap` | `4` | At most so many rounds of questions for a plan. What is open after that is written down as an assumption. A change you ask for at the plan's approval starts a new count. |
 | `skills` | `[]` | Skills the griller, planner, writer and replanner use when they are installed. |
 | `ticket_template` | the pack's own | A text file the tickets follow. A path is relative to the instance's config file. |
-| `source_tools` | reading tools of hosted connectors | What the scout may call to read sources. List reading tools only. When your connectors have other names, set your own list. |
+| `source_tools` | reading tools of hosted connectors | What the scout may call to read sources. List reading tools only. When your connectors have other names, set your own list. A run that has no source to open starts no connector. |
 | `browser_tool` | `""` | A tool that reads a Figma page when its connector refuses because of its limit. Without one you are asked for screenshots or a PDF. |
 | `user_settings` | `false` | `true` lets the scout load your own agent settings, for MCP servers you set up yourself. **What you allowed there, the scout may then do too.** |
 | `subtask_type` | `"Sub-task"` | What your Jira calls the issues under a story or task. In some projects it is `"Subtask"`. |
@@ -595,7 +595,7 @@ A wrong value, an unknown role or a template that is not there stops the load, w
 sources and searches the repo. It works in a copy of the default branch, so work that is not merged is
 not read; to make the copy, Roci runs `git fetch` in your repo and touches nothing else there. The
 other three planners get the scout's report, the documents, and may open a file the report names. The approval
-cards say what was not read and where the documents and the code differ. What is built differently from
+cards say what was not read and where the documents and the code differ; the second one leaves out what you approved with the first. What is built differently from
 the documents is always your question, never decided by an agent.
 
 **The tickets in Jira.** List the Jira pack too, and `jira.create` in `[effects] live` (without that it is a

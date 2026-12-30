@@ -283,7 +283,7 @@
    "type": "Ask",
    "key": "G-1:approve-tickets:ask:1",
    "question": {
-    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nDocuments and code:\n- A basket can be named already: already built. The spec names it as there.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
+    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nDocuments and code:\n- A basket can be named already: already built.\n- The limit is 20, the spec says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. The mail was removed from the plan.\nNot read: nothing was left out."
    }
   }
  ],
