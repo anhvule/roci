@@ -1,0 +1,44 @@
+{
+ "workflow": "bug-investigation",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Checkout",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0",
+   "crash": "",
+   "issue": "",
+   "description": "",
+   "good_release": "",
+   "attachments": ""
+  },
+  "links": {}
+ },
+ "events": [],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Advance",
+   "to": "end.dropped"
+  }
+ ],
+ "expect_goal": {
+  "state": "dropped",
+  "step": "end.dropped"
+ }
+}

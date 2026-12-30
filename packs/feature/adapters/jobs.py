@@ -18,31 +18,17 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
-import tempfile
 from urllib.parse import urlsplit
 
 from roci.runner.native import NativeAdapter, render_text
+from roci.runner.repo_copy import ARCHIVE_TIMEOUT_S, OVER, copy_tree, drop_old_copies, git as _git, named_files
 
 FETCH_TIMEOUT_S = 60
-ARCHIVE_TIMEOUT_S = 300
 DOCS = ["Bash(roci doc:*)", "Bash(roci result:*)"]
 SEARCH = ("ls", "cat", "head", "tail", "grep", "rg", "find", "sed", "awk", "diff", "git")
-NOT_COPIED = (".claude/settings.local.json", "CLAUDE.local.md")     # an agent would load them as its own settings
-OVER = ("done", "dropped")
 WORK = os.path.join("packs", "feature", "work")
 NOT_FOR_DEV = ("gh pr merge", "gh pr ready",       # both are for later, and the merge is the owner's
                "gh pr comment", "gh pr review")    # it answers with its work, not in the owner's name
-
-
-def _git(repo: str, *args, timeout: int = 30) -> str | None:
-    """The output of a git command in `repo`; None when it failed."""
-    try:
-        p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                           timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return p.stdout.strip() if p.returncode == 0 else None
 
 
 def find_commit(repo: str, branch: str) -> tuple[str, str]:
@@ -61,47 +47,6 @@ def find_commit(repo: str, branch: str) -> tuple[str, str]:
     raise RuntimeError(f"{repo} has no branch {branch!r}")
 
 
-def copy_tree(repo: str, commit: str, dest: str) -> None:
-    """Put the files of `commit` in `dest`, in place of what is there. Links are left out: they could lead
-    out of the copy."""
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = tempfile.mkdtemp(prefix=".new-", dir=os.path.dirname(dest))
-    try:
-        with tempfile.TemporaryFile() as f:
-            subprocess.run(["git", "-C", repo, "archive", "--format=tar", commit], stdout=f, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, timeout=ARCHIVE_TIMEOUT_S, check=True)
-            f.seek(0)
-            with tarfile.open(fileobj=f, mode="r:") as tar:
-                for m in tar:
-                    path = os.path.join(tmp, m.name)
-                    if m.isdir():
-                        os.makedirs(path, exist_ok=True)
-                    elif m.isfile() and m.name not in NOT_COPIED:
-                        os.makedirs(os.path.dirname(path), exist_ok=True)
-                        with tar.extractfile(m) as src, open(path, "wb") as out:
-                            shutil.copyfileobj(src, out)
-        shutil.rmtree(dest, ignore_errors=True)
-        os.rename(tmp, dest)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-def named_files(text: str) -> list:
-    """The files and folders the owner named in an answer, as `Read` rules. A whole line may be a path with
-    spaces. A folder that holds the home folder is not opened."""
-    home, out = os.path.expanduser("~"), []
-    for line in text.splitlines():
-        whole = os.path.expanduser(line.strip())
-        found = [whole] if os.path.isabs(whole) and os.path.exists(whole) else \
-            [os.path.expanduser(w) for w in re.findall(r"(?<!\S)(?:~|/)\S*", line)]
-        for p in map(os.path.normpath, found):
-            if os.path.isfile(p):
-                out.append(f"Read(/{p})")
-            elif os.path.isdir(p) and os.path.commonpath([p, home]) != p:
-                out.append(f"Read(/{p}/**)")
-    return list(dict.fromkeys(out))
-
-
 class FeatureJob(NativeAdapter):
     def __init__(self, worker=None):
         super().__init__(worker)
@@ -114,7 +59,7 @@ class FeatureJob(NativeAdapter):
         self.repos = {job["id"]: {"repo_dir": dest, "commit": "", "repo_note": ""}}
         if inp["role"] != "scout":
             return
-        self._drop_old(root, ctx)
+        drop_old_copies(root, "feature", ctx.client.get_goal)
         repo = os.path.expanduser(inp["repo_path"])
         commit, note = find_commit(repo, inp["branch"])
         copy_tree(repo, commit, dest)
@@ -132,14 +77,6 @@ class FeatureJob(NativeAdapter):
         done = _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", "--end-of-options", old, new, "--",
                     timeout=ARCHIVE_TIMEOUT_S)
         return path if done is not None else ""
-
-    @staticmethod
-    def _drop_old(root: str, ctx) -> None:
-        """Remove the copies of features that are over."""
-        for name in os.listdir(root) if os.path.isdir(root) else []:
-            m = re.fullmatch(r"feature-g(\d+)", name)
-            if m and (ctx.client.get_goal(f"G-{m.group(1)}") or {}).get("state") in OVER:
-                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
     def job_inputs(self, job) -> dict:
         return {"happened": "", **(job.get("inputs") or {}), **self.repos.get(job["id"], {})}      # a job of an older core has none

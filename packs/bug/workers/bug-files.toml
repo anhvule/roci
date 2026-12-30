@@ -1,0 +1,12 @@
+# A script, no agent: it finds the commit of a build in the owner's repo, checks the diagnosis against its fixed shape,
+# and makes the bug report from it. Its adapter adds the path of the script (adapters/files.py).
+name = "bug-files"
+title = "Bug files"
+role = "Finds the commit of a build, checks the diagnosis, and makes the bug report from it."
+icon = "FIL"
+backend = "headless"
+host = "none"
+cap = 2
+live = false
+adapter = "adapters.files.BugFiles"
+args = ["python3"]
