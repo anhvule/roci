@@ -422,14 +422,6 @@
    }
   },
   {
-   "type": "goal.said",
-   "goal": "G-1",
-   "actor": "you",
-   "body": {
-    "text": "Mail the link too."
-   }
-  },
-  {
    "type": "job.leased",
    "job": "J-12",
    "body": {
@@ -453,7 +445,9 @@
     "outputs": [
      {
       "name": "data",
-      "data": {}
+      "data": {
+       "commit": "abc123"
+      }
      }
     ]
    }
@@ -483,14 +477,24 @@
      {
       "name": "data",
       "data": {
-       "commit": "def456",
-       "changed": [
-        "src/basket.py",
-        "src/limits.py"
+       "stories": [
+        {
+         "story": "Share a basket by link",
+         "state": "met",
+         "where": "src/share.py:12"
+        }
        ]
       }
      }
     ]
+   }
+  },
+  {
+   "type": "goal.said",
+   "goal": "G-1",
+   "actor": "you",
+   "body": {
+    "text": "Mail the link too."
    }
   },
   {
@@ -511,6 +515,70 @@
   {
    "type": "job.result",
    "job": "J-14",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-15",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-15",
+   "body": {
+    "session": "S-15"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-15",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "def456",
+       "changed": [
+        "src/basket.py",
+        "src/limits.py"
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-16",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-16",
+   "body": {
+    "session": "S-16"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-16",
    "body": {
     "verdict": "ok",
     "summary": "done",
@@ -541,7 +609,7 @@
   },
   {
    "type": "job.leased",
-   "job": "J-15",
+   "job": "J-17",
    "body": {
     "runner": "r1",
     "until": "2026-01-01T00:01:30Z"
@@ -549,14 +617,14 @@
   },
   {
    "type": "job.started",
-   "job": "J-15",
+   "job": "J-17",
    "body": {
-    "session": "S-15"
+    "session": "S-17"
    }
   },
   {
    "type": "job.result",
-   "job": "J-15",
+   "job": "J-17",
    "body": {
     "verdict": "ok",
     "summary": "done",
@@ -603,7 +671,7 @@
   },
   {
    "type": "job.leased",
-   "job": "J-16",
+   "job": "J-18",
    "body": {
     "runner": "r1",
     "until": "2026-01-01T00:01:30Z"
@@ -611,14 +679,14 @@
   },
   {
    "type": "job.started",
-   "job": "J-16",
+   "job": "J-18",
    "body": {
-    "session": "S-16"
+    "session": "S-18"
    }
   },
   {
    "type": "job.result",
-   "job": "J-16",
+   "job": "J-18",
    "body": {
     "verdict": "ok",
     "summary": "done",
@@ -651,7 +719,7 @@
   },
   {
    "type": "job.leased",
-   "job": "J-17",
+   "job": "J-19",
    "body": {
     "runner": "r1",
     "until": "2026-01-01T00:01:30Z"
@@ -659,14 +727,14 @@
   },
   {
    "type": "job.started",
-   "job": "J-17",
+   "job": "J-19",
    "body": {
-    "session": "S-17"
+    "session": "S-19"
    }
   },
   {
    "type": "job.result",
-   "job": "J-17",
+   "job": "J-19",
    "body": {
     "verdict": "ok",
     "summary": "done",
@@ -701,66 +769,6 @@
   },
   {
    "type": "job.leased",
-   "job": "J-18",
-   "body": {
-    "runner": "r1",
-    "until": "2026-01-01T00:01:30Z"
-   }
-  },
-  {
-   "type": "job.started",
-   "job": "J-18",
-   "body": {
-    "session": "S-18"
-   }
-  },
-  {
-   "type": "job.result",
-   "job": "J-18",
-   "body": {
-    "verdict": "ok",
-    "summary": "done",
-    "outputs": [
-     {
-      "name": "data",
-      "data": {}
-     }
-    ]
-   }
-  },
-  {
-   "type": "job.leased",
-   "job": "J-19",
-   "body": {
-    "runner": "r1",
-    "until": "2026-01-01T00:01:30Z"
-   }
-  },
-  {
-   "type": "job.started",
-   "job": "J-19",
-   "body": {
-    "session": "S-19"
-   }
-  },
-  {
-   "type": "job.result",
-   "job": "J-19",
-   "body": {
-    "verdict": "ok",
-    "summary": "done",
-    "outputs": [
-     {
-      "name": "data",
-      "data": {
-       "pull_request": "https://git.example/o/shop/pull/3"
-      }
-     }
-    ]
-   }
-  },
-  {
-   "type": "job.leased",
    "job": "J-20",
    "body": {
     "runner": "r1",
@@ -783,9 +791,7 @@
     "outputs": [
      {
       "name": "data",
-      "data": {
-       "passed": true
-      }
+      "data": {}
      }
     ]
    }
@@ -814,6 +820,68 @@
     "outputs": [
      {
       "name": "data",
+      "data": {
+       "pull_request": "https://git.example/o/shop/pull/3"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-22",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-22",
+   "body": {
+    "session": "S-22"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-22",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "passed": true
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-23",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-23",
+   "body": {
+    "session": "S-23"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-23",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
       "data": {}
      }
     ]
@@ -823,6 +891,74 @@
    "type": "github.pr.merged",
    "body": {
     "url": "https://git.example/o/shop/pull/3"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-24",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-24",
+   "body": {
+    "session": "S-24"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-24",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-25",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-25",
+   "body": {
+    "session": "S-25"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-25",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stories": [
+        {
+         "story": "Share a basket by link",
+         "state": "met",
+         "where": "src/share.py:12"
+        }
+       ]
+      }
+     }
+    ]
    }
   }
  ],
@@ -909,6 +1045,16 @@
   {
    "type": "Advance",
    "key": "G-2:merge:goto:1",
+   "to": "end-read"
+  },
+  {
+   "type": "StartJob",
+   "step": "end-check",
+   "worker": "feature-checker"
+  },
+  {
+   "type": "Advance",
+   "key": "G-2:end-check:goto:1",
    "to": "end.done"
   }
  ],

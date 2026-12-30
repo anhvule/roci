@@ -31,7 +31,8 @@ SEARCH = ("ls", "cat", "head", "tail", "grep", "rg", "find", "sed", "awk", "diff
 NOT_COPIED = (".claude/settings.local.json", "CLAUDE.local.md")     # an agent would load them as its own settings
 OVER = ("done", "dropped")
 WORK = os.path.join("packs", "feature", "work")
-NOT_FOR_DEV = ("gh pr merge", "gh pr ready")       # both are for later, and the merge is the owner's
+NOT_FOR_DEV = ("gh pr merge", "gh pr ready",       # both are for later, and the merge is the owner's
+               "gh pr comment", "gh pr review")    # it answers with its work, not in the owner's name
 
 
 def _git(repo: str, *args, timeout: int = 30) -> str | None:
@@ -141,7 +142,7 @@ class FeatureJob(NativeAdapter):
                 shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
     def job_inputs(self, job) -> dict:
-        return {**(job.get("inputs") or {}), **self.repos.get(job["id"], {})}
+        return {"happened": "", **(job.get("inputs") or {}), **self.repos.get(job["id"], {})}      # a job of an older core has none
 
     def kickoff(self, job, worker) -> str:
         return render_text(worker.kickoff, {**job, "inputs": self.job_inputs(job)})

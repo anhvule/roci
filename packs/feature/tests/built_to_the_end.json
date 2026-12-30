@@ -523,6 +523,75 @@
    "body": {
     "url": "https://git.example/o/shop/pull/3"
    }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-15",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-15",
+   "body": {
+    "session": "S-15"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-15",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-16",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-16",
+   "body": {
+    "session": "S-16"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-16",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stories": [
+        {
+         "story": "Share a basket by link",
+         "state": "met",
+         "where": "src/share.py:12"
+        }
+       ]
+      }
+     }
+    ]
+   }
   }
  ],
  "match": "subset",
@@ -602,6 +671,28 @@
   {
    "type": "Advance",
    "key": "G-1:merge:goto:3",
+   "to": "end-read"
+  },
+  {
+   "type": "StartJob",
+   "step": "end-read",
+   "worker": "feature-scout",
+   "inputs": {
+    "role": "scout",
+    "sources": "- Figma: https://figma.example/f1"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "end-check",
+   "worker": "feature-checker",
+   "inputs": {
+    "role": "checker"
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:end-check:goto:1",
    "to": "end.done"
   }
  ],

@@ -43,6 +43,10 @@ workflow decides when they start).
 
 and `<goal>:cancel:<job>` cancels the active jobs of a goal that is done or dropped. Hooks
 may build their own keys with `view.key("<what>")`.
+
+A workflow's `always` hook (`(view, now)`) is called on every pass of an open goal at a step of its own, before
+the step: at least once a minute. It may set facts (the step's hooks see them), send, ask, or move the goal; then
+the step is not looked at. A command without a key gets `<goal>:<step>:always:<i>:<visit>`.
 """
 
 from __future__ import annotations
@@ -178,6 +182,12 @@ class _Eval:
         step = self.wf.step(v.step)
         if step is None:
             raise EngineError(f"{self.wf.name}: goal {self.gid} is at unknown step {v.step!r}")
+        if self.wf.always and not self.out:         # after the owner's words the goal is evaluated again at once
+            self._add(self.wf.always, self.hook(self.wf.always)(v, self.now), "always")
+            self._note_facts(self.out)
+            self._check_asks(self.wf.always)
+            if self._went():
+                return self.out
         self.enter_effects(step)
         getattr(self, "_" + step.type)(step)
         self._check_asks(step.do or (step.questions if isinstance(step.questions, str) else None), step)
@@ -347,6 +357,13 @@ class _Eval:
     def _went(self) -> bool:
         return any(isinstance(c, Advance) and c.key == self.k("goto") for c in self.out)
 
+    def _note_facts(self, commands) -> None:
+        """Put the facts that a hook set into the view, so the hooks after it see them."""
+        for c in commands:
+            if isinstance(c, SetFact) and c.goal == self.gid:
+                facts = {k: v for k, v in self.v.facts.items() if k != c.name}
+                self.v.goal = {**self.v.goal, "facts": facts if c.value is None else {**facts, c.name: c.value}}
+
     def _said(self) -> bool:
         """Hand each of the owner's new messages to the workflow's `said.do` hook, before the step looks at
         anything. True when that moved the goal on. A fact the hook sets is in the view from then on, so the
@@ -356,10 +373,7 @@ class _Eval:
                 continue
             first = len(self.out)
             self._add(self.wf.said["do"], self.hook(self.wf.said["do"])(self.v, ev, self.now), f"said:{ev.seq}")
-            for c in self.out[first:]:
-                if isinstance(c, SetFact) and c.goal == self.gid:
-                    facts = {k: v for k, v in self.v.facts.items() if k != c.name}
-                    self.v.goal = {**self.v.goal, "facts": facts if c.value is None else {**facts, c.name: c.value}}
+            self._note_facts(self.out[first:])
             if self._went():
                 return True
         return False

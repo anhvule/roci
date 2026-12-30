@@ -1,0 +1,215 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "@advance",
+   "by": "25h"
+  },
+  {
+   "type": "tick"
+  },
+  {
+   "type": "@advance",
+   "by": "48h"
+  },
+  {
+   "type": "tick"
+  },
+  {
+   "type": "@advance",
+   "by": "30d"
+  },
+  {
+   "type": "tick"
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:approve-plan:ask:1"
+  },
+  {
+   "type": "RequestEffect",
+   "key": "G-1:remind:Q-1:1",
+   "kind": "telegram.send",
+   "payload": {
+    "title": "Reminder",
+    "text": "Shared baskets still waits for you, since 1 day:\nThe plan for Shared baskets is written (plan.md): done\nDocuments and code: no differences found.\nNot read: nothing was left out."
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "key": "G-1:remind:Q-1:2",
+   "kind": "telegram.send",
+   "payload": {
+    "title": "Reminder",
+    "text": "Shared baskets still waits for you, since 3 days:\nThe plan for Shared baskets is written (plan.md): done\nDocuments and code: no differences found.\nNot read: nothing was left out."
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "approve-plan"
+ }
+}

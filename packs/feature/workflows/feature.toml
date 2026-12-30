@@ -2,9 +2,11 @@
 # compares it with the code, the owner approves, the writer writes the spec and the tickets, the owner approves.
 # With a Jira ticket on the form (and the Jira pack loaded) the tickets can be created under it.
 # Then the tickets are built one by one, each as one pull request the owner merges: by the pack's dev and
-# reviewer, or by a goal kind of the home ([pack.feature.builder]).
+# reviewer, or by a goal kind of the home ([pack.feature.builder]). A review, failed checks or a conflict bring the pack's
+# dev back to the pull request. After the last merge what was built is compared with the spec.
 # Words of the owner after the first approval are a change request ([said]): no new ticket starts, the documents and
 # the tickets not started are adapted, and the owner approves the difference. A finished feature goes on as a new goal.
+# Before each step `look_after` (`always`) looks at the limits, and at what waits for the owner too long.
 # Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py).
 name = "feature"
 title = "Plan and build a feature"
@@ -14,6 +16,7 @@ handles = ["feature"]
 start = "scout"
 manager_may = ["scout", "grill", "plan", "compare", "write", "texts", "keys", "turn", "since", "rescan", "replan", "adopt", "take-over"]
 peers = "turn_links"
+always = "look_after"
 said = { take = "take_words", do = "on_words", label = "Change request" }
 
 [step.scout]
@@ -242,7 +245,8 @@ note = "One feature builds in a repo at a time. The one that has waited longest 
 for = ["timer.set", "tick", "goal.state", "goal.step", "goal.fact"]
 do = "take_turn"
 after = "60d -> turn"         # the timer also calls the hook right after the goal comes here
-moves = { build = "its turn: the next ticket is built", review = "you retry its review", ready = "you retry to mark it ready", hand = "its turn, and your own builder builds it", outside = "its builder works again", merge = "its pull request is there", "end.done" = "all tickets are merged", since = "a change request comes first" }
+# Not among the moves, for the picture on the board: "end.done", when no ticket is left at all, or in a feature from before the end check.
+moves = { build = "its turn: the next ticket is built", review = "you retry its review", ready = "you retry to mark it ready", hand = "its turn, and your own builder builds it", outside = "its builder works again", merge = "its pull request is there", stuck = "it had all its builder runs", "end-read" = "all tickets are merged", since = "a change request comes first" }
 
 [step.build]
 type = "job"
@@ -251,7 +255,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 do = "while_busy"             # you asked for a change: it finishes first, or is paused
 then = "after_build"
-moves = { review = "there is a pull request", build = "it failed once", stuck = "it failed twice", since = "you asked for a change, or the ticket cannot be built as it is written" }
+moves = { review = "there is a pull request", build = "it failed once", stuck = "it failed twice, or had all its runs", since = "you asked for a change, or the ticket cannot be built as it is written", turn = "its pull request was merged meanwhile", spend = "the spend limit is reached" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -264,7 +268,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 do = "while_busy"
 then = "after_review"
-moves = { ready = "it passed", build = "it is sent back, once", review = "the review failed once", stuck = "it did not pass again, or failed twice", since = "you asked for a change" }
+moves = { ready = "it passed", build = "it is sent back, once", review = "the review failed once", stuck = "it did not pass again, failed twice, or had all its runs", since = "you asked for a change", spend = "the spend limit is reached" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -312,11 +316,11 @@ moves = { merge = "it is done, with a pull request", stuck = "it is parked or dr
 
 [step.merge]
 type = "wait"
-note = "The pull request is yours: the next ticket starts when it is merged."
-for = ["timer.set", "tick", "github.pr.merged", "github.pr.closed"]
+note = "The pull request is yours: the next ticket starts when it is merged. A review, failed checks or a conflict bring its builder back."
+for = ["timer.set", "tick", "github.pr.changed", "github.pr.merged", "github.pr.closed"]
 do = "after_pr"
 after = "60d -> merge"
-moves = { build = "merged: the next ticket", hand = "merged: the next ticket, with your own builder", "end.done" = "merged, and it was the last one", stuck = "closed without a merge", since = "you asked for a change" }
+moves = { build = "merged: the next ticket. Or its builder comes back to it", hand = "merged: the next ticket, with your own builder", turn = "you let the turn go, and it waits for it again", "end-read" = "merged, and it was the last one", "end.done" = "the same, in a feature from before the end check", stuck = "closed without a merge, or it had all its builder runs", since = "you asked for a change" }
 
 [step.stuck]
 type = "ask"
@@ -327,6 +331,56 @@ on.retry = "turn"
 on.skip = "request"
 on.change = "request-words"
 on.stop = "end.dropped"
+
+[step.spend]
+type = "ask"
+note = "The spend limit is reached: you raise it, or stop the feature. No agent starts before that."
+text = "{facts.over.text}"
+options = [{ id = "raise", label = "Raise the limit" }, { id = "stop", label = "Stop" }]
+on.raise = "raise"
+on.stop = "end.dropped"
+
+[step.raise]
+type = "wait"
+note = "Goes on where the spend limit stopped it."
+for = ["timer.set", "tick"]
+do = "raise_limit"
+after = "60d -> raise"
+moves = { scout = "it goes on", look = "it goes on", grill = "it goes on", plan = "it goes on", compare = "it goes on", write = "it goes on", parent-read = "it goes on", rescan = "it goes on", replan = "it goes on", build = "it goes on", review = "it goes on", hand = "it goes on", turn = "you let the turn go, and it waits for it again" }
+
+[step.end-read]
+type = "job"
+note = "All is merged: the scout looks up in the default branch what there is for each user story, and in the design."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_end_read"
+moves = { "end-check" = "it wrote down what there is", since = "you asked for a change", "end.done" = "it could not be done" }
+on.ok = "end-check"
+on.partial = "end-check"
+on.failed = "end.done"
+on.lost = "end.done"
+
+[step.end-check]
+type = "job"
+note = "Another agent says of each user story whether it is met, partly met or not met."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_end_check"
+moves = { gaps = "not every story is met", "end-check" = "its report was not right", since = "you asked for a change" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.done"
+on.lost = "end.done"
+
+[step.gaps]
+type = "ask"
+note = "Not every user story is met: you raise that as a change request, or leave it."
+text = "{facts.end.text}"
+options = [{ id = "raise", label = "Raise as a change request" }, { id = "done", label = "Finish" }]
+on.raise = "request"
+on.done = "end.done"
 
 [step.aside]
 type = "wait"
@@ -349,7 +403,7 @@ note = "Starts the change request, or drops it and goes back to where the featur
 for = ["timer.set", "tick"]
 do = "route_request"
 after = "60d -> request"
-moves = { since = "it starts", turn = "dropped: the build goes on", stuck = "dropped: back to the ticket that is stuck", "end.parked" = "dropped: it was parked", "end.dropped" = "dropped, and it was all this goal was for" }
+moves = { since = "it starts", turn = "dropped: the build goes on", stuck = "dropped: back to the ticket that is stuck", gaps = "dropped: back to what is not met", "end-read" = "dropped: the end check starts again", "end.parked" = "dropped: it was parked", "end.dropped" = "dropped, and it was all this goal was for" }
 
 [step.take-over]
 type = "job"

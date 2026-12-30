@@ -98,7 +98,7 @@ class PullRequestTest(AfterCase):
     def test_words_in_the_same_batch_come_first_and_nothing_is_lost(self):
         self.send("Mail it too.", "a")
         self.assertEqual(self.happens(review=[("r1", "Rename it.")]), "since")
-        self.replan(ONE, TWO, THREE)
+        self.replan(TWO, THREE)
         self.assertEqual(self.tap("drop"), "build")
         self.assertEqual(self.job()["inputs"]["happened"], "review:\n- Rename it.")
 
@@ -139,6 +139,75 @@ class PullRequestTest(AfterCase):
         self.pull("merged", 1)
         self.assertEqual((self.at(), self.job()["inputs"]["ticket"]), ("build", "02"))
         self.assertEqual(self.question()["state"], "withdrawn")
+
+    def test_to_skip_the_ticket_closes_its_open_pull_request_with_your_yes(self):
+        self.happens(checks=[("h1:lint", "lint")])
+        self.report("failed")
+        self.report("failed")
+        self.assertEqual(self.tap("skip"), "since")
+        self.report(commit="abc", changed=[])
+        self.assertEqual(self.report(tickets=[{**TWO, "blocked_by": []}, THREE], changed=[{"id": "02", "what": "It stands alone"}]), "approve-change")
+        for part in ("Dropped:\n- 01 Share a basket", f"Closed when you approve: {PR(1)}"):
+            self.assertIn(part, self.question()["text"])
+        self.assertEqual(self.tap("approve"), "adopt")
+        self.assertEqual(self.job()["inputs"]["close"], [PR(1)])
+        self.assertEqual((self.report(), self.job()["inputs"]["ticket"]), ("build", "02"))
+
+    def test_a_job_that_an_older_core_put_in_the_line_still_starts(self):
+        w = self.reg.worker("feature-dev", role="dev")
+        ad = self.reg.load_class(w.adapter, "feature")(w)
+        j = self.jobs("build")[0]
+        j = {**j, "inputs": {k: v for k, v in j["inputs"].items() if k != "happened"}}
+        ad.repos = {j["id"]: {"work_dir": "/w"}}
+        self.assertIn("ticket 01", ad.kickoff(j, w))
+
+    def feed_later(self, *events):
+        """Into the store, for the batch of the next event."""
+        for e in events:
+            self.sim.store.record(e)
+
+    def report_later(self, **data):
+        """The job that runs is over, for the batch of the next event."""
+        job = self.job()["id"]
+        self.feed_later(Event("job.leased", {"runner": "r", "until": "2026-01-01T00:01:30Z"}, job=job), Event("job.started", {"session": "S-1"}, job=job),
+                        Event("job.result", {"verdict": "ok", "summary": "s", "outputs": [{"name": "data", "data": data}]}, job=job))
+
+    def test_your_answer_counts_when_the_merge_comes_in_the_same_batch(self):
+        self.happens(checks=[("h1:lint", "lint")])
+        self.report("failed")
+        self.report("failed")
+        self.feed_later(Event("github.pr.merged", {"url": PR(1)}))
+        self.assertEqual(self.tap("stop"), "end.dropped")
+
+    def test_what_the_builder_raised_is_kept_when_the_merge_comes_in_the_same_batch(self):
+        self.happens(review=[("r1", "Use mail.")])
+        self.report_later(pull_request=PR(1), change_request="Mail in place of a link.")
+        self.pull("merged", 1)
+        self.assertEqual((self.at(), self.facts()["tickets"][0]["state"]), ("since", "open"))
+        self.assertIn("Mail in place of a link.", self.facts()["request"]["texts"][0])
+        self.replan(TWO, THREE)
+        self.assertIn("01 Share a basket (merged)", self.question()["text"])
+        self.assertEqual((self.tap("drop"), self.job()["inputs"]["ticket"]), ("build", "02"))
+
+    def test_merged_or_closed_when_the_last_job_is_over_in_the_same_batch(self):
+        for what, then in (("merged", "build"), ("closed", "stuck")):
+            with self.subTest(what):
+                self.setUp()
+                self.happens(checks=[("h1:lint", "lint")])
+                self.report(pull_request=PR(1))
+                self.report(passed=True)
+                told = len(self.told())
+                self.report_later()
+                self.pull(what, 1)
+                self.assertEqual((self.at(), len(self.told())), (then, told), "nobody is told that it is ready to merge")
+                self.assertEqual(self.facts()["tickets"][0]["state"], what)
+
+    def test_words_and_the_merge_in_the_same_batch_while_the_builder_is_back(self):
+        self.happens(checks=[("h1:lint", "lint")])
+        self.send("Mail it too.", "a")
+        self.pull("merged", 1)
+        self.assertEqual((self.at(), self.facts()["request"]["own"]), ("since", ["Mail it too."]))
+        self.assertEqual(self.sim.store.list_questions(goal="G-1", state="open"), [], "nothing is asked about a job that is over")
 
     def test_a_retry_still_knows_what_happened(self):
         self.happens(checks=[("h1:lint", "lint")])
@@ -400,6 +469,7 @@ class KeepTheTurnTest(AfterCase):
         self.wait(0.1)
         self.assertEqual([[o["id"] for o in q["options"]] for q in self.asked()], [["keep", "let"]])
         self.assertIn("B", self.asked()[0]["text"])
+        self.assertFalse(self.asked()[0]["allow_text"], "words are no answer to it")
         self.wait(30)
         self.assertEqual((self.at(self.a), self.at(self.b), len(self.asked())), ("merge", "turn", 1))
         self.pull("merged", 1)
@@ -500,7 +570,7 @@ class EndCheckTest(AfterCase):
         self.assertIn("The dark screens", self.job()["inputs"]["unread"])
         self.assertEqual(self.report(stories=[STORY]), "end.done")
         self.assertEqual(self.reason(), "its ticket is merged")
-        self.assertEqual(self.facts()["progress"], "Its ticket is merged. The end check: all of the 1 user stories are met.\n"
+        self.assertEqual(self.facts()["progress"], "Its ticket is merged. User stories that are met: 1 of 1.\n"
                          "- Met: Share a basket (src/share.py:4)\nNot read:\n- The dark screens")
 
     def gap(self):
@@ -605,8 +675,8 @@ class OutsideTest(build.OutsideBuilderTest, AfterCase):
         self.assertEqual(len(self.sim.store.list_goals(parent="G-1")), 1)
 
     def test_what_its_goal_used_counts(self):
-        self.reg = base.load(self.text.replace("[pack.feature.builder]", "[pack.feature]\nspend_limit = 10\n[pack.feature.builder]", 1),
-                             packs=(base.CORE_PACK, base.PACK, *self.more_packs()))
+        self.reg = base.load(self.text.replace("[[pack", "[pack.feature]\nspend_limit = 10\n[[pack", 1) if "[pack.feature]" not in self.text
+                             else self.text.replace("[pack.feature]", "[pack.feature]\nspend_limit = 10", 1), packs=(base.CORE_PACK, base.PACK, *self.more_packs()))
         self.sim = build.Simulator(self.reg)
         self.addCleanup(self.sim.store.close)
         self.approve()
@@ -703,6 +773,14 @@ class WatcherTest(build.WatchTest):
             with self.subTest(change):
                 self.assertIsNone(self.look(g, reviews=[{**self.REVIEW, **change}]))
 
+    def test_an_approval_settles_what_its_author_asked_for_before(self):
+        self.watch()
+        g = self.feature()
+        ann, bob = {**self.REVIEW, "state": "CHANGES_REQUESTED"}, {**self.REVIEW, "id": "R2", "author": {"login": "bob"}}
+        yes = {**self.REVIEW, "id": "R3", "state": "APPROVED"}
+        self.assertEqual([r["id"] for r in self.look(g, reviews=[ann, bob, yes])["review"]], ["R2"])
+        self.assertEqual([r["id"] for r in self.look(g, reviews=[yes, ann])["review"]], ["R1"], "asked for after it")
+
     def test_checks_that_failed(self):
         self.watch()
         g = self.feature()
@@ -711,7 +789,8 @@ class WatcherTest(build.WatchTest):
         for rows, want in (([{**run, "conclusion": "SUCCESS"}, {**run, "name": "lint", "status": "IN_PROGRESS", "conclusion": ""}], None),
                            ([{**run, "conclusion": "FAILURE"}, old, {**run, "name": "slow", "conclusion": "CANCELLED"}], ("h1:CI / test,deploy", "The check CI / test failed. The check deploy failed.")),
                            ([{**run, "conclusion": "TIMED_OUT"}], ("h1:CI / test", "The check CI / test failed.")),
-                           ([{**run, "conclusion": "FAILURE"}, {**run, "conclusion": "SUCCESS", "startedAt": "2026-01-01T01:00:00Z"}], {})):
+                           ([{**run, "conclusion": "FAILURE"}, {**run, "conclusion": "SUCCESS", "startedAt": "2026-01-01T01:00:00Z"}], {}),
+                           ([{**run, "conclusion": "FAILURE", "startedAt": "2026-01-01T01:00:00Z"}, {**run, "conclusion": "SUCCESS"}], ("h1:CI / test", "The check CI / test failed."))):
             with self.subTest(want):
                 got = self.look(g, statusCheckRollup=rows)
                 self.assertEqual(got, {"checks": [{"id": want[0], "text": want[1]}]} if isinstance(want, tuple) else want)
@@ -721,6 +800,9 @@ class WatcherTest(build.WatchTest):
         g = self.feature()
         self.assertIsNone(self.look(g, mergeable="UNKNOWN"))
         self.assertEqual(self.look(g, mergeable="CONFLICTING"), {"conflict": [{"id": "h1", "text": "It conflicts with the branch it goes into."}]})
+        self.assertTrue(self.look(g, mergeable="UNKNOWN"), "the host is only working it out again")
+        self.assertEqual(self.look(g, mergeable="UNKNOWN", headRefOid="h2"), {})
+        self.look(g, mergeable="CONFLICTING")
         self.assertEqual(self.look(g, mergeable="MERGEABLE"), {}, "and that it is gone")
         self.assertEqual(self.look(g, mergeable="CONFLICTING", headRefOid="h2")["conflict"][0]["id"], "h2")
 

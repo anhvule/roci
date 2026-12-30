@@ -838,6 +838,13 @@ class Store:
             sql += f" LIMIT {int(limit)}"
         return self._rows("usage_ledger", sql, args)
 
+    def spent(self, goals) -> dict:
+        """What the jobs of these goals cost by the ledger: `{goal: USD}`, without those that have no entry."""
+        goals = list(goals)
+        with self._lock:
+            return dict(self.conn.execute(
+                f"SELECT goal, SUM(cost_usd) FROM usage_ledger WHERE goal IN ({','.join('?' for _ in goals)}) GROUP BY goal", goals).fetchall())
+
     def add_quota_reading(self, account: str, agent: str, bucket: str, ts: str, used_pct: float,
                           resets_at: str | None, window_minutes: int | None, *, min_gap_s: int = 240) -> bool:
         """Keep one provider window reading (the history pace and per-job burn are measured from).

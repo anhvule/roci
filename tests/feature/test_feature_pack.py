@@ -18,7 +18,7 @@ from roci.runner.hosts import pinned_model
 
 CORE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CORE_PACK, PACK = (os.path.join(CORE, "packs", p) for p in ("core", "feature"))
-ROLES = ("scout", "griller", "planner", "writer", "replanner", "dev", "reviewer")
+ROLES = ("scout", "griller", "planner", "writer", "replanner", "dev", "reviewer", "checker")
 DECIDERS = ROLES[1:5]
 UNTIL = "2026-01-01T00:01:30Z"
 SHOP = '[[pack.feature.repos]]\nname = "shop"\npath = "/work/shop"\n'
