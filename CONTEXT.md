@@ -51,3 +51,7 @@ _Avoid_: Interview, discovery, Q&A
 **Change request**:
 A wish to alter a feature after its plan was approved, which rewrites the plan, the spec and the tickets not yet started.
 _Avoid_: Amendment, scope change, replan
+
+**End check**:
+The comparison of what was merged with the user stories of the spec, after the last ticket of a feature.
+_Avoid_: Acceptance test, final review, QA

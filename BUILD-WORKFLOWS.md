@@ -336,6 +336,7 @@ Top-level keys:
 - `close_after`: list of step ids whose completion into `end.done` cleans up open sessions.
 - `announce`: `false` or a template string (`{goal.*}` / `{facts.*}`) for start announcements.
 - `peers`: optional hook name in `hooks.py` returning link values to watch on peer goals.
+- `always = "<hook>"`: `hook(view, now) -> list[Command | dict]`, called each time an open goal is looked at (at least once a minute), before its step. For limits, reminders and anything else that may happen at every step. The facts it sets are seen by the step's hooks; when it moves the goal, the step is not looked at. Give what it sends or asks a key of its own (`f"{view.id}:remind:1"`), so it goes out once. With this key `view.spent` holds what the jobs of the goal and of its children cost by the usage ledger, `{goal: US dollars}`.
 - `said = { take = "<hook>", do = "<hook>", label = "Change request" }`: messages of the owner to a goal go to its workflow instead of a session; see "Words to a goal" below.
 - `title`, `description`, `starts`: human-readable metadata for the board.
 
@@ -542,7 +543,8 @@ For a feature that is too big for one change. You fill in a form with its source
 and the repo, you are asked in rounds what is still open, and you approve first a plan, then a spec and
 a few tickets. The documents are kept in the instance's state folder and linked from the goal, not in the
 repo. The tickets can also be created in Jira. Then the tickets are built one by one: each is one pull
-request, and the next one starts when you have merged it. Roci merges nothing.
+request, and the next one starts when you have merged it. After the last merge the result is compared with
+the spec. Roci merges nothing.
 
 It is off until an instance lists it:
 
@@ -578,14 +580,18 @@ Then "Start goal" on the board has the form **Feature**.
 | `builder_reads_jira` | `false` | `true` when what builds your tickets reads them from Jira (below). |
 | `ready_marker` | `""` | The words that tell such a builder that a ticket may be built. No ticket is created with them. |
 | `builder` | `{}` | A goal kind of your own that builds one ticket, and its inputs (below). Empty: the pack's dev and reviewer build. |
-| `watch_pull_requests` | `true` | Asks `gh` every minute how the open pull requests of the features stand. `false` when a pack of yours already reports `github.pr.merged` and `github.pr.closed`. |
+| `watch_pull_requests` | `true` | Asks `gh` every minute how the open pull requests of the features stand. `false` when a pack of yours already reports `github.pr.merged` and `github.pr.closed`; a review, failed checks or a conflict then bring no builder back. |
+| `builder_runs` | `5` | At most so many runs of the pack's dev for one ticket: first tries, retries, and returns to its pull request. Then you are asked. |
+| `spend_limit` | `0` | In US dollars, by the usage ledger, for one feature. When it is reached you are asked before another agent starts. `0`: no limit. |
+| `remind_after` | `["1d", "3d"]` | A question or a pull request that waits for you is said again after each of these times. `[]`: never. |
+| `turn_after` | `"7d"` | When a feature has waited for you so long and another one waits for the repo, you are asked whether it keeps its turn. |
 | `models.<role>` | not set | The model of a role. Not set: the agent's own default. |
 | `workers.<role>` | the pack's own | A worker of your own for a role. |
 
 A wrong value, an unknown role or a template that is not there stops the load, with the key in the message.
 
 **Who may do what.** Five roles plan: `scout`, `griller`, `planner`, `writer`, and `replanner` for change requests. Two build: `dev` and
-`reviewer` (below). Only the scout opens the
+`reviewer` (below). The `checker` says at the end what is met. Only the scout opens the
 sources and searches the repo. It works in a copy of the default branch, so work that is not merged is
 not read; to make the copy, Roci runs `git fetch` in your repo and touches nothing else there. The
 other three planners get the scout's report, the documents, and may open a file the report names. The approval
@@ -609,7 +615,7 @@ you merge it, the worktree is removed and the next ticket starts from the new de
 checkout is never changed; Roci runs `git fetch` in it and adds the branch and the worktree.
 
 - It needs `git push` and `gh` (logged in) on the machine of the runner, and `gh` on that of the core.
-- The dev may run any command, as you would, but not `gh pr merge` or `gh pr ready`. That is a rule on
+- The dev may run any command, as you would, but not `gh pr merge`, `gh pr ready`, `gh pr comment` or `gh pr review`. That is a rule on
   the command's words, not a wall: protect your default branch as you would for any contributor.
 - One feature builds in a repo at a time. Others wait for their turn, the one that has waited longest
   first. A parked feature keeps its turn until you resume or drop it. Two repos build side by side.
@@ -618,6 +624,34 @@ checkout is never changed; Roci runs `git fetch` in it and adds the branch and t
 - A job of the `headless` backend is stopped after an hour. For longer builds set
   `[runner.headless] timeout_s = 7200`.
 - The goal's page shows which ticket the feature is on, and what each role has used.
+
+**After the pull request.** While a pull request waits for you, Roci asks `gh` about it every minute. The dev
+comes back to the same branch and pull request, once for each of these:
+
+| What | When |
+|---|---|
+| review | Someone who may write to the repo asks for changes or leaves a review with comments. An approval brings nobody back, and settles what its author asked for before. |
+| checks | A check failed on the newest commit. |
+| conflict | It conflicts with the branch it goes into. |
+
+A plain comment in the conversation, and a review by anyone else, start nothing. What the dev changed is reviewed
+again, and you are told when the pull request is ready. When a review asks for something that would alter the
+ticket, the dev leaves it alone and it becomes a change request for you to approve. When you merge or close the
+pull request while the dev is at it, the dev is stopped. With your own `builder` none of this runs: it watches its own pull requests.
+
+**Limits and reminders.** A ticket that had all its `builder_runs` asks you as after two failures; Retry allows
+as many again. At the `spend_limit` you raise it by the same amount, or stop the feature. An agent that is running then is
+not cut off, and the ledger gets a job's cost only when the job is over, so a feature can go over the limit by a job. A
+child goal of your own builder counts as far as the ledger has its jobs. No reminder answers or drops anything. When
+you let the next feature go first, this one stays where it waits for you, and builds on when it has the turn again.
+
+**The end check.** After the last merge the scout looks up in the default branch what there is for each user story
+of the spec, and in the Figma links of the form what the design shows. It writes `end-check.md`. The `checker` calls each
+story met, partly met or not met, with the place it looked at, and the last message has the list. When
+something is not met you are asked first: "Raise as a change request" starts one with those stories as its text, "Finish" leaves it.
+The next feature does not wait for this. When the check fails, or the spend limit is reached, the feature is done without it and says so.
+
+A feature that started before your core had these goes on without them, also without the end check.
 
 **Changing a feature.** From the first approval on, write what should be different: in the box **Change
 request** on the goal's page, or as a reply to one of its messages in Telegram. Before that approval the box
@@ -678,12 +712,13 @@ builder after that. This needs `jira.update` in `[effects] live`; without it the
 
 **Which model for which role.** The scout reads a lot and decides nothing: a cheap model will do. The
 griller, planner, writer and replanner read little and decide a lot: give them a strong one. The dev and the
-reviewer write and judge code: a strong one too.
+reviewer write and judge code: a strong one too. The checker reads two documents and judges.
 
 **Your own worker for a role.** Name it under `[pack.feature.workers]`. It gets the same inputs as the
 pack's own (`packs/feature/workers/feature-<role>.toml` shows them in use), reads and writes the
 documents with `roci doc`, and reports with `roci result --data`; its input `report_as` holds the shape
 of the report. What it may do is up to its own `args`: the limits above are the pack's workers' own.
+A dev of your own needs `{happened}` in its prompt: what it came back to its pull request for.
 
 ---
 
