@@ -1,6 +1,6 @@
 # Plans a feature that is too big for one change: reads its sources, grills the owner in rounds, and writes
 # a plan, a spec and a few tickets, each approved by the owner. Then it builds the tickets one by one, each as
-# a pull request the owner merges. The owner can change it at any time after the plan is approved. Loaded only by an instance that lists this
+# a pull request the owner merges, and compares what was built with the spec. The owner can change it at any time after the plan is approved. Loaded only by an instance that lists this
 # folder in `[packs] paths`. How to switch it on: BUILD-WORKFLOWS.md, "Planning and building a feature".
 name = "feature"
 title = "Feature"
@@ -33,6 +33,11 @@ watch_pull_requests = true    # false: something else in your home reports merge
 builder = {}                  # empty: the pack's dev and reviewer build. Else a goal kind of your own that builds one ticket, and what it gets:
                               # { kind = "<goal kind>", inputs = { <name> = "text with {id} {jira} {title} {repo} {repo_path} {branch} {file} {feature}" } }
 
+builder_runs = 5              # at most so many runs of the pack's dev for one ticket, retries and returns to its pull request included; then you are asked
+spend_limit = 0               # in US dollars, as the usage ledger counts them: at this much for one feature you are asked before it goes on. 0: no limit
+remind_after = ["1d", "3d"]   # a question or a pull request that waits for you is said again after each of these. []: never
+turn_after = "7d"             # when a feature has waited for you so long and another waits for the repo, you are asked whether it keeps its turn
+
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
 
@@ -48,6 +53,7 @@ writer = "feature-writer"
 replanner = "feature-replanner"
 dev = "feature-dev"
 reviewer = "feature-reviewer"
+checker = "feature-checker"
 
 [[trigger]]
 name = "pull-requests"        # asks `gh` how the pull requests of the features stand, every minute

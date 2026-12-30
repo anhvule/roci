@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The `claude` of the feature rehearsal: it plays the feature pack's scout, griller, planner, writer,
-replanner, developer and reviewer with the pack's own workers, through the real `roci doc` and `roci result`. The
+replanner, developer, reviewer and checker with the pack's own workers, through the real `roci doc` and `roci result`. The
 developer also commits and pushes with the real git, and opens its pull request at the fake code host.
 
 It finds its part in the job's inputs (`role`, and what the workflow gave it), as an agent finds it
@@ -46,6 +46,11 @@ def scout(inp):
         return report({"commit": commit, "read": ["the repo"], "failed": [], "not_read": ["docs/old.md"],
                        **({"jira": {"type": "Story", "level": 0}} if "Jira ticket" in inp["sources"] else {}),
                        "differences": [{"what": "A basket can be shared", "where": "README.md:1"}]})
+    if inp["task"] == "end-read":
+        assert roci("doc", "get", "spec.md").startswith("#")
+        there = sorted(x for x in os.listdir(".") if x.startswith("ticket-"))       # what is merged, in the copy of the default branch
+        roci("doc", "put", "end-check.md", text="".join(f"# {x}\n\nIt is there: {x}:1\n" for x in there))
+        return report({"commit": commit, "not_read": []})
     roci("doc", "get", "plan.md")
     if inp["task"] == "rescan":
         with open(re.search(r"as a diff|: (/\S+since\.diff)", inp["prompt"])[1], encoding="utf-8") as f:
@@ -101,7 +106,7 @@ def dev(inp):
         assert os.path.exists("ticket-01.txt"), "ticket 02 starts from the merged ticket 01"
     assert f"tickets/{n}-" in roci("doc", "list")
     with open(f"ticket-{n}.txt", "a", encoding="utf-8") as f:
-        f.write(f"{inp['findings'] or 'built'}\n")
+        f.write(f"{inp['findings'] or inp['happened'] or 'built'}\n")
     sh("git", "add", f"ticket-{n}.txt")
     sh("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", inp["pr_title"])
     sh("git", "push", "-q", "origin", "HEAD")
@@ -115,6 +120,11 @@ def reviewer(inp):
     assert f"ticket-{inp['ticket']}.txt" in diff
     ok = inp["ticket"] != "01" or "Say more." in diff
     report({"passed": ok, "findings": [] if ok else ["Say more."]})
+
+
+def checker(inp):
+    found = re.findall(r"^# (.*)$", roci("doc", "get", "end-check.md"), re.M)
+    report({"stories": [{"story": f"Have {x}", "state": "met", "where": f"{x}:1"} for x in found]})
 
 
 def main(argv):
@@ -133,7 +143,7 @@ def main(argv):
     inp["prompt"] = argv[-1]
     told = dict(re.findall(r"^(Commit|Diff): (\S+)", argv[-1], re.M))
     {"scout": scout, "griller": griller, "planner": planner, "writer": writer, "replanner": replanner, "dev": dev,
-     "reviewer": reviewer}[inp["role"]](
+     "reviewer": reviewer, "checker": checker}[inp["role"]](
         {**inp, "commit": told.get("Commit", ""), "diff_file": told.get("Diff", "")})
     return 0
 

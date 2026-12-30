@@ -70,7 +70,7 @@ _REQUIRED_ON = {
     "fanout": ("all_done", "any_dropped"),
 }
 _WORKFLOW_KEYS = {"name", "handles", "start", "manager_may", "step", "description", "peers", "announce",
-                  "manager", "title", "starts", "close_after", "allow_auto_merge", "allow_edit_words", "said"}
+                  "manager", "title", "starts", "close_after", "allow_auto_merge", "allow_edit_words", "said", "always"}
 _HOSTS = ("claude", "codex", "agy", "none")
 _SESSION_KINDS = ("assign", "lookup", "none")
 _AGENT_NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
@@ -292,6 +292,9 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
     peers = _str(data, "peers", path, "peers", required=False)
     if peers and check_hooks and not callable(getattr(hooks, peers, None)):
         raise _err(path, "peers", f"hook {peers!r} is not in hooks.py")
+    always = _str(data, "always", path, "always", required=False)
+    if always and check_hooks and not callable(getattr(hooks, always, None)):
+        raise _err(path, "always", f"hook {always!r} is not in hooks.py")
     said = data.get("said")
     if said is not None:
         if not isinstance(said, dict):
@@ -378,7 +381,7 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
         raise _err(path, "allow_edit_words", "must be true or false")
     words = {k: _str(data, k, path, k, required=False) for k in ("title", "description", "starts")}
     return Workflow(name=name, handles=handles, start=start, steps=steps, manager_may=may,
-                    peers=peers, said=said, announce=announce, manager=manager, close_after=close_after,
+                    peers=peers, said=said, always=always, announce=announce, manager=manager, close_after=close_after,
                     allow_auto_merge=allow_auto_merge, allow_edit_words=allow_edit_words,
                     pack=pack, path=path, raw=data, **words)
 

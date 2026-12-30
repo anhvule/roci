@@ -18,9 +18,11 @@ object. What outlives a job is in the goal's facts:
     parent       {key, level} or {key, why}: the Jira ticket to create under, as the scout found it
     parent_ask, under              why another one is asked for; the line on the card that says where they go
     turn         {since, has}: since when the feature waits to build in its repo, and whether it has its turn
-    build        {ticket, at, n, branch, pr, failed, sent_back, findings, problem, file?, goal_key?}: the ticket at
-                 hand, the step a retry goes to, and what came of it so far. `n` counts its pull requests
-    pr           {url, state}: the newest pull request, as the core folds what happens to it
+    build        {ticket, at, n, branch, pr, failed, sent_back, findings, problem, file?, goal_key?, happened?, seen?,
+                 allowed?}: the ticket at hand, the step a retry goes to, and what came of it so far. `n` counts its pull
+                 requests. `happened`: what the builder came back for; `seen`: the ids of all it came back for. `allowed`:
+                 the builder runs the ticket may have, once the owner gave it more than the config does
+    pr           {url, state, found?}: the newest pull request, as the core folds what happens to it. `found`: see adapters/pulls.py
     progress     one line for the board: which ticket the feature is on
     stuck        the text of the question after two failures
     plan_given, given    the owner's own documents: {docs: [plan | spec], gaps: [...], other: [...]}; `plan_given`: the
@@ -43,15 +45,24 @@ A change request (the owner's words after the first approval, or a dev that cann
     gone         Jira keys of dropped tickets that were not told yet. A ticket whose issue is older than its file: `behind`
     jira_work    {create?: effect key, asked?: {effect key: what}}: the requests to Jira this step waits for
     take_over    true until the documents of the older goal are here
+
+Only in a feature that started with a core that has all of these (`watched`): one from before goes on as it did.
+
+    watched      true: its pull requests bring the builder back, it has limits and reminders, and an end check
+    over         {back, to, text}: the question at the spend limit, the step it stopped at, and the limit a yes gives
+    limit        the spend limit after the owner raised it
+    end          {unread, gaps, text}: the end check: what the scout did not read, the stories that are not met, the message
 """
 
 import re
 
+from roci.ids import parse_duration, seconds_between
 from roci.model import (GOAL_FINAL, JOB_ACTIVE, Advance, Ask, CancelJob, CreateGoal, MessageGoal, RequestEffect, SetFact, SetGoalState,
                         SetLink, WithdrawQuestion, goal_docs_namespace, validate_question)
 
 ROLE = {"scout": "scout", "look": "scout", "compare": "scout", "parent-read": "scout", "rescan": "scout",
-        "replan": "replanner", "grill": "griller", "plan": "planner", "write": "writer", "build": "dev", "review": "reviewer"}
+        "replan": "replanner", "grill": "griller", "plan": "planner", "write": "writer", "build": "dev", "review": "reviewer",
+        "end-read": "scout", "end-check": "checker"}
 ASKED = "The owner asked for a change: "
 OF_A_CHANGE = ("rescan", "look:replan", "replan")      # where a change request notes what was not read and what was assumed
 KINDS = ("already built", "built differently", "no longer possible")
@@ -64,6 +75,10 @@ CREATE, UPDATE = "jira.create", "jira.update"
 PULL = re.compile(r"https://\S+?/pull/\d+")
 BUILDER_FIELDS = ("id", "jira", "title", "repo", "repo_path", "branch", "file", "feature")
 FAILED_MAX = 2          # so many failures of one ticket, and the owner is asked
+BUILDING = ("build", "review", "ready", "hand")        # they go on only while the feature has its turn
+ENDING = ("end-read", "end-check")
+STATES = ("not met", "partly met", "met")
+STORIES_MAX = 40        # lines of the finish message
 LINK = re.compile(r"https?://[^\s<>\"')\]]+")
 COMMIT = re.compile(r"[0-9a-fA-F]{1,64}")
 PATH = re.compile(r"(?<!\S)(?:~/|/[^\s/]+/)\S+")
@@ -88,6 +103,11 @@ TASKS = {
               "below when there are any. List each thing the plan or the spec says that the code by now already does, does in "
               "another way, or no longer allows. Leave out the differences that are known already, and what the merged tickets of "
               "this feature built as their tickets say. Read nothing else. Bring report.md up to date, its commit too.",
+    "end-read": "Every ticket of this feature is merged. Read spec.md first (`roci doc get spec.md`), above all its user stories. Then look "
+                "up in the repo what there is now for each of them, and in the sources below, when there are any, what the design shows "
+                "for it. Write end-check.md: a heading for each user story, in the words of the spec, and under it what the code does, "
+                "with the file and line, and what you looked for and did not find. Another agent decides from it whether the story is "
+                "met. Leave report.md and the other documents as they are.",
 }
 OWN_TASK = ("\n\nThe owner has these documents already: {docs}. Store each one word for word as {names}, in full, before anything else. "
             "The owner's own file or page is only read, never changed. Then, besides the report:\n- under `documents`, say of each "
@@ -121,7 +141,12 @@ REPORTS = {
               + _SORTED + ", " + _COMMON + "}",
     "build": '{"pull_request": "<the address of the draft pull request>"}, or {"cannot_build": "<why the ticket cannot be built as it is written>"}',
     "review": '{"passed": true | false, "findings": ["<what has to change, with its file and line>"]}',
+    "end-read": '{"commit": "<the commit>", "failed": [{"source": "<link>", "kind": "figma", "why": "<why>"}], "not_read": ["<what you did not read, and why>"]}',
+    "end-check": '{"stories": [{"story": "<the user story, in a few words>", "state": "met" | "partly met" | "not met", '
+                 '"where": "<the file and line that do it, or what is missing and where you would expect it>"}]}',
 }
+CAME_BACK = REPORTS["build"] + (', or the first with "change_request": "<what was asked for that would alter what the ticket does, and by whom>" '
+                                "beside it; that one alone, with --failed, when you changed nothing")
 
 
 # --- config ---------------------------------------------------------------------------------
@@ -140,6 +165,14 @@ def check_config(config) -> list:
         out.append("ready_marker: must be text")
     if not isinstance(config.get("subtask_type"), str) or not config["subtask_type"].strip():
         out.append("subtask_type: must be the name of an issue type")
+    if type(config.get("builder_runs")) is not int or config["builder_runs"] < 1:
+        out.append("builder_runs: must be a whole number of at least 1")
+    if type(config.get("spend_limit")) not in (int, float) or config["spend_limit"] < 0:
+        out.append("spend_limit: must be an amount in US dollars, or 0 for no limit")
+    if not isinstance(config.get("remind_after"), list) or not all(map(_is_time, config["remind_after"])):
+        out.append('remind_after: must be a list of times like ["1d", "3d"]')
+    if not _is_time(config.get("turn_after")):
+        out.append('turn_after: must be a time like "7d"')
     out += _check_builder(config.get("builder"))
     repos, seen = config.get("repos"), set()
     if not isinstance(repos, list):
@@ -158,6 +191,13 @@ def check_config(config) -> list:
             out.append(f"repos[{i}].name: {r['name']!r} is there twice")
         seen.add(r.get("name"))
     return out
+
+
+def _is_time(v) -> bool:
+    try:
+        return isinstance(v, str) and parse_duration(v) > 0
+    except ValueError:
+        return False
 
 
 def _check_builder(b) -> list:
@@ -236,10 +276,10 @@ def _rounds(view) -> int:
 
 # --- facts as text ----------------------------------------------------------------------------
 
-def _lines(items, more="report.md") -> str:
+def _lines(items, more="report.md", most=LIST_MAX) -> str:
     items = [" ".join(str(x).split())[:300] for x in items]
-    left = len(items) - LIST_MAX
-    return "\n".join([f"- {x}" for x in items[:LIST_MAX]] + ([f"- and {left} more, in {more}"] if left > 0 else []))
+    left = len(items) - most
+    return "\n".join([f"- {x}" for x in items[:most]] + ([f"- and {left} more, in {more}"] if left > 0 else []))
 
 
 def _flat(groups) -> list:
@@ -307,6 +347,12 @@ def job_inputs(view) -> dict:
                     "figma": False, "browser_tool": "", "source_tools": c["source_tools"], "user_settings": c["user_settings"]}
         if step == "rescan":
             return {**out, **_rescan_inputs(view, c)}
+        if step == "end-read":      # of the sources only the design: what was said elsewhere is settled in the spec
+            given = "\n".join(_words(q) for _, q in _asked(view, "figma") if _words(q))
+            return {**out, "task_text": TASKS[step], "question": "none", "given": given, "links": [],
+                    "sources": "\n".join(f"- Figma: {u}" for u in lists["figma"]) or "none: there are only the spec and the repo",
+                    "figma": bool(lists["figma"]), "browser_tool": c["browser_tool"], "source_tools": c["source_tools"] if lists["figma"] else [],
+                    "user_settings": c["user_settings"] and bool(lists["figma"])}
         own = {k: str(inp[k]).strip() for k in OWN if str(inp.get(k) or "").strip()}
         rows += [f"The owner's own {k}: {v}" for k, v in own.items()]
         given = [v for v in own.values() if not LINK.match(v)] + [_words(q) for _, q in _asked(view, "figma") if _words(q)]
@@ -325,11 +371,13 @@ def job_inputs(view) -> dict:
                 "assumptions": _lines(_flat(f.get("assumptions"))) or "none",
                 "may_ask_scout": "no" if step in (f.get("looked") or []) else "yes", "skills": c["skills"],
                 "skills_text": f"If they are installed, use these skills for the work: {skills}." if skills else ""})
+    if step == "end-check":
+        out["unread"] = _lines((f.get("end") or {}).get("unread") or []) or "nothing was left out"
     if step != "replan":
         out["own_documents"] = _own_documents(view)
     else:
         r = f["request"]
-        out.update(request=_lines(r["texts"], "the request"), drafts=f"change-{r['n']}", states=_states(view),
+        out.update(request="\n".join(f"- {' '.join(x.split())}" for x in r["texts"]), drafts=f"change-{r['n']}", states=_states(view),
                    may_ask_owner="no" if r.get("asked") else "yes", cap=str(_cap(view)),
                    ticket_template=_pack(view).files["ticket_template"])
     if step == "grill":
@@ -397,11 +445,13 @@ def _over(job) -> bool:
     return job["state"] == "done" or (job["state"] == "cleaned" and bool(job.get("result")))
 
 
-def _send_back(view, job, problem, **facts) -> list:
-    """Give the job its report back with what is wrong; one that stays wrong is for the manager."""
+def _send_back(view, job, problem, last=None, **facts) -> list:
+    """Give the job its report back with what is wrong; one that stays wrong is for the manager, or leads to `last`."""
     old = view.facts.get("problem") or {}
     step = job["step"]        # not the goal's: a job the manager retried reports while the goal is there
     jobs = [j for j in (old.get("jobs") or [] if old.get("step") == step else []) if j != job["id"]]
+    if len(jobs) >= SENT_BACK_MAX and last:
+        return last
     if len(jobs) >= SENT_BACK_MAX:
         return _go(view, "manager", f"the report of {job['id']} is not right after {SENT_BACK_MAX} tries: {problem}", problem=None)
     return _go(view, step, f"sent back: {problem}", problem={"step": step, "text": problem, "jobs": jobs + [job["id"]]}, **facts)
@@ -869,8 +919,17 @@ def after_jira(view, event, now):
 # --- building: one ticket at a time, one feature at a time in a repo ----------------------------------
 
 def turn_links(view) -> list:
-    """`peers`: while it waits for its turn, the features of the same repo (they carry its name as a link)."""
-    return [_repo(view)["name"]] if view.step == "turn" else []
+    """`peers`: while it waits for its turn or has it, the features of the same repo (they carry its name as a link)."""
+    return [_repo(view)["name"]] if view.step == "turn" or (_watched(view) and _has_turn(view)) else []
+
+
+def _watched(view) -> bool:
+    """The feature started with a core that does what came after its first pull request; an older one goes on without."""
+    return view.facts.get("watched") is True
+
+
+def _has_turn(view) -> bool:
+    return bool((view.facts.get("turn") or {}).get("has"))
 
 
 def take_turn(view, event, now):
@@ -926,8 +985,11 @@ def _next(view, event, why, **facts) -> list:
     drop = [SetGoalState(goal=child["id"], state="dropped", reason="the ticket is built again" if t and t["id"] == b["ticket"]
                          else "its ticket is not built now", key=view.key("drop"))] if child and child["state"] == "parked" else []
     if not t:
-        done = f"all {len(tickets)} tickets are merged" if len(tickets) > 1 else "its ticket is merged"
-        return drop + _go(view, "end.done", done, event, tickets=tickets, progress=done[0].upper() + done[1:] + ".", **facts)
+        done = _all_merged(tickets)
+        if _watched(view) and tickets:      # the repo is free for the next feature
+            return drop + _go(view, "end-read", done, event, **{**facts, "tickets": tickets, "end": None, "turn": {
+                "since": (view.facts.get("turn") or {}).get("since"), "has": False}, "progress": _sentence(done) + " It is compared with the spec."})
+        return drop + _go(view, "end.done", done, event, tickets=tickets, progress=_sentence(done), **facts)
     if b.get("ticket") != t["id"] or (b["at"] != "merge" and (b["at"] == "hand") != outside):
         if b.get("ticket") != t["id"]:      # one that was begun and comes later starts anew then, on another branch
             tickets = [{**x, "n": b["n"] + 1} if x["id"] == b.get("ticket") and x.get("state") != "merged" else x for x in tickets]
@@ -945,7 +1007,36 @@ def _next(view, event, why, **facts) -> list:
     if child and child["state"] == "parked" and b.pop("paused", None):
         return [SetGoalState(goal=child["id"], state="open", reason="it goes on", key=view.key("go-on"))] + _go(
             view, "outside", "its builder goes on", event, build=b, **facts)
-    return drop + _go(view, b["at"], why, event, build=b, **facts)
+    return drop + (_run_builder(view, b, why, event, **facts) if b["at"] == "build" else _go(view, b["at"], why, event, build=b, **facts))
+
+
+def _all_merged(tickets) -> str:
+    return f"all {len(tickets)} tickets are merged" if len(tickets) > 1 else "its ticket is merged"
+
+
+def _sentence(text) -> str:
+    return text[0].upper() + text[1:] + "."
+
+
+def _runs(view, b) -> tuple:
+    """`(the builder runs this ticket had, how many it may have)`; None: an outside builder keeps its own limits."""
+    limit = None if not _watched(view) or _pack(view).config["builder"] else _pack(view).config["builder_runs"]
+    return sum(j.get("attempt") or 1 for j in view.jobs if j["step"] == "build" and j["inputs"].get("ticket") == b["ticket"]), \
+        max(b.get("allowed") or 0, limit) if limit else None
+
+
+def _more_runs(view, b) -> dict:
+    """The build after the owner said how it goes on: as many runs again, when the ticket had all it may have."""
+    ran, allowed = _runs(view, b)
+    return {**b, "allowed": ran + _pack(view).config["builder_runs"]} if allowed and ran >= allowed else b
+
+
+def _run_builder(view, b, why, event=None, to="build", **facts) -> list:
+    """Every run of the pack's dev starts here, or the owner is asked because the ticket had all its runs."""
+    ran, allowed = _runs(view, b)
+    if allowed and ran >= allowed:
+        return _stuck(view, b, b["problem"] or _sentence(why), event, **facts)
+    return _go(view, to, why, event, build=b, **facts)
 
 
 def _build_inputs(view, repo) -> dict:
@@ -953,10 +1044,11 @@ def _build_inputs(view, repo) -> dict:
     b, step = view.facts["build"], view.step
     t = _ticket(view, b)
     return {"role": ROLE[step], "task": step, "title": view.goal.get("title") or "", "docs": goal_docs_namespace(view.goal),
-            "report_as": REPORTS[step], "repo": repo["name"], "repo_path": repo["path"], "branch": repo.get("branch") or "main",
+            "report_as": CAME_BACK if b.get("happened") and step == "build" else REPORTS[step],
+            "repo": repo["name"], "repo_path": repo["path"], "branch": repo.get("branch") or "main",
             "ticket": t["id"], "ticket_title": t["title"], "pr_title": _pr_title(t), "pull_request": b["pr"],
             "work_branch": b["branch"], "check": repo.get("check") or "", "findings": _lines(b["findings"], "the pull request"),
-            "problem": b["problem"]}
+            "problem": b["problem"], "happened": b.get("happened") or ""}
 
 
 def _why(view, job) -> str:
@@ -973,13 +1065,22 @@ def _failed(view, why, **more) -> list:
     """The first failure of a ticket is tried again at the same step; the second asks the owner."""
     b = {**view.facts["build"], "problem": why, **more}
     b.update(at=view.step if view.step != "outside" else "hand", failed=b["failed"] + 1)
-    if b["failed"] < FAILED_MAX:
-        return _go(view, b["at"], f"tried again: {why}"[:300], build=b)
-    return _stuck(view, b, why)
+    if b["failed"] >= FAILED_MAX:
+        return _stuck(view, b, why)
+    again = f"tried again: {why}"[:300]
+    return _run_builder(view, b, again) if b["at"] == "build" else _go(view, b["at"], again, build=b)
 
 
 def _stuck(view, b, why, event=None, **facts) -> list:
-    text = f"{_place(view, b)}, of {view.goal.get('title')}, is not built.\n{why}"
+    more, happened = _more_runs(view, b), b.get("happened")
+    text = f"{_place(view, b)}, of {view.goal.get('title')}, is not {'finished' if happened else 'built'}.\n{why}"
+    if more is not b:
+        ran = _runs(view, b)[0]
+        text += (f"\nIt had {ran} builder run{'' if ran == 1 else 's'}, and more start only with your yes: Retry allows "
+                 f"{_pack(view).config['builder_runs']} more.")
+        b = more
+    if happened:
+        text += f"\nWhat happened to its pull request:\n{happened}"
     if b["findings"]:
         text += f"\nThe review found:\n{_lines(b['findings'], 'the pull request')}"
     if b["pr"]:
@@ -989,7 +1090,9 @@ def _stuck(view, b, why, event=None, **facts) -> list:
 
 
 def after_build(view, job, now):
-    why = _data(job).get("cannot_build")
+    why, asked = _data(job).get("cannot_build"), _data(job).get("change_request")
+    if view.facts["build"].get("happened") and any(isinstance(x, str) and x.strip() for x in (why, asked)):
+        return _raised(view, job, asked if isinstance(asked, str) and asked.strip() else why)
     if isinstance(why, str) and why.strip():
         b, why = view.facts["build"], " ".join(why.split())[:600]
         out = _stuck(view, {**b, "problem": why}, why)
@@ -998,6 +1101,19 @@ def after_build(view, job, now):
     if not _reported(job) or not url:
         return _failed(view, "It reported no pull request." if _reported(job) else _why(view, job))
     return _go(view, "review", "the pull request is there", build={**view.facts["build"], "at": "review", "pr": url[0], "problem": ""})
+
+
+def _raised(view, job, what) -> list:
+    """The dev came back to its pull request and was asked for something that alters the ticket: that is a change request.
+    What it did besides goes through the review first; when it did nothing, the pull request waits as before."""
+    b, url = view.facts["build"], PULL.fullmatch(str(_data(job).get("pull_request") or "").strip().rstrip("/"))
+    b = {**b, "at": "review", "pr": url[0], "problem": ""} if url and _reported(job) else {**_settled_pull(b), "at": "merge", "problem": ""}
+    return _begin(view, [f"The dev of ticket {b['ticket']} was asked for this at its pull request, and it would alter the ticket: "
+                         f"{' '.join(what.split())[:1500]}"], "turn", by="dev", build=b)
+
+
+def _settled_pull(b) -> dict:
+    return {k: v for k, v in b.items() if k != "happened"}
 
 
 def after_review(view, job, now):
@@ -1013,7 +1129,7 @@ def after_review(view, job, now):
     b = {**b, "at": "build", "findings": found, "problem": "", "sent_back": b["sent_back"] + 1}
     if b["sent_back"] > 1:
         return _stuck(view, b, "The review did not pass it a second time.")
-    return _go(view, "build", "the review sent it back", build=b)
+    return _run_builder(view, b, "the review sent it back")
 
 
 def after_ready(view, job, now):
@@ -1022,27 +1138,58 @@ def after_ready(view, job, now):
 
 def _deliver(view, b, url, event=None, **facts) -> list:
     """The pull request is the owner's now: a card with its link, and the wait for its merge."""
-    tickets = [{**t, "pr": url, "state": "open"} if t["id"] == b["ticket"] else t for t in facts.pop("tickets", view.facts["tickets"])]
+    pull = view.facts.get("pr") or {}
+    over = ("merged", "closed") if view.step == "ready" else ("merged",)        # while its builder was back; an outside one may reopen it
+    state = pull["state"] if pull.get("url") == url and pull.get("state") in over else "open"
+    tickets = [{**t, "pr": url, "state": state} if t["id"] == b["ticket"] else t for t in facts.pop("tickets", view.facts["tickets"])]
     outside = bool(_pack(view).config["builder"])
     word = "is there. It is yours to mark ready and merge" if outside else "is ready for you to review and merge"
     return _or_change(view, [SetLink(goal=view.id, name="pr", value=url, key=view.key("link:pr")),
-            RequestEffect(goal=view.id, kind="telegram.send", key=view.key("told"), payload={
+            *([RequestEffect(goal=view.id, kind="telegram.send", key=view.key("told"), payload={
                 "kind": "result", "text": f"{_place(view, b)}, of {view.goal.get('title')}: the pull request {word}.\n{url}",
-                "links": [{"label": "Pull request", "url": url}]})] + _go(
+                "links": [{"label": "Pull request", "url": url}]})] if state == "open" else [])] + _go(
         view, "merge", "the pull request waits for you", event,
-        **{**facts, "tickets": tickets, "pr": {"url": url, "state": "open"}, "build": {**b, "at": "merge", "pr": url, "problem": ""},
+        **{**facts, "tickets": tickets, "pr": {"url": url, "state": state}, "build": {**_settled_pull(b), "at": "merge", "pr": url, "problem": ""},
            "progress": _place(view, b) + ". Its pull request waits for your merge."}), "turn", event)
 
 
 def after_pr(view, event, now):
-    state, b = (view.facts.get("pr") or {}).get("state"), view.facts["build"]
-    if state == "merged":
-        return _next(view, event, "the pull request is merged")
-    if state != "closed":
+    """At the pull request that waits for the owner: merged, closed, or something that needs its builder again. The facts say it,
+    whichever event this is."""
+    pull, b = view.facts.get("pr") or {}, view.facts["build"]
+    if pull.get("state") == "merged":
+        return _merged(view, event)
+    if pull.get("state") == "closed":
+        return _closed(view, event)
+    return _come_back(view, pull.get("found") or {}, b, event)
+
+
+def _merged(view, event=None) -> list:
+    """The next ticket. A feature that let its turn go waits for it again."""
+    if _watched(view) and not _has_turn(view) and any(t.get("state") != "merged" for t in _tickets_now(view)):
+        return _go(view, "turn", "the pull request is merged, and the next ticket waits for its turn", event, tickets=_tickets_now(view))
+    return _next(view, event, "the pull request is merged")
+
+
+def _come_back(view, found, b, event) -> list:
+    """The pack's own builder goes back to its pull request, once for each thing that happened there."""
+    if not _watched(view) or _pack(view).config["builder"]:
         return []
+    new = {kind: [x for x in _dicts(found.get(kind)) if x.get("id") and x["id"] not in (b.get("seen") or [])] for kind in ("review", "checks", "conflict")}
+    if not any(new.values()):
+        return []
+    happened = "\n".join([f"{kind}:\n" + "\n".join(f"- {' '.join(str(x.get('text')).split())}" for x in xs) for kind, xs in new.items() if xs])
+    b = {**b, "at": "build", "happened": happened, "seen": [*(b.get("seen") or []), *(x["id"] for xs in new.values() for x in xs)],
+         "findings": [], "problem": "", "failed": 0, "sent_back": 0}
+    return _run_builder(view, b, f"something happened to its pull request: {', '.join(k for k, xs in new.items() if xs)}", event,
+                        "build" if _has_turn(view) else "turn", progress=_place(view, b) + ". Its builder is back at its pull request.")
+
+
+def _closed(view, event=None) -> list:
+    b = view.facts["build"]
     why = f"The pull request {b['pr']} was closed without a merge."
     again = {"ticket": b["ticket"], "at": "hand" if _pack(view).config["builder"] else "build", "n": b["n"] + 1, "branch": b["branch"],
-             "pr": "", "findings": [], "problem": why, "failed": 0, "sent_back": 0}
+             "pr": "", "findings": [], "problem": why, "failed": 0, "sent_back": 0, **({"allowed": b["allowed"]} if b.get("allowed") else {})}
     return _stuck(view, again, why, event, tickets=[
         {**t, "state": "closed"} if t["id"] == b["ticket"] else t for t in view.facts["tickets"]])
 
@@ -1127,12 +1274,165 @@ def follow(view, event, now):
     return _stuck(view, {**b, "at": "hand"}, f"Its builder {child['id']} is {child['state']}: {said or 'its own page says why'}.", event)
 
 
+# --- at any step (`always`) -------------------------------------------------------------------------------------
+
+def look_after(view, now):
+    """Before the step is looked at: a merge nobody waited for, the spend limit, and what waits for the owner too long."""
+    if not _watched(view):      # a feature that has a job already started before all this
+        return [] if view.jobs else [SetFact(goal=view.id, name="watched", value=True, key=f"{view.id}:watched")]
+    return _over_meanwhile(view) or _over_limit(view) or [*_remind(view, now), *_ask_turn(view, now)]
+
+
+def _over_meanwhile(view) -> list:
+    """The pull request was merged or closed while its builder was back at it, or while the feature asked about it. What a job
+    has reported by then, or the owner has answered, is looked at first: the step after it comes here again."""
+    b, pull = view.facts.get("build") or {}, view.facts.get("pr") or {}
+    job, q = view.job_by_key(view.key("job")), view.question_by_key(view.key("ask"))
+    if (job and job["state"] not in JOB_ACTIVE) or (q and q["state"] == "answered"):
+        return []
+    if view.step not in ("build", "review", "ready", "stuck") or not any(t["id"] == b.get("ticket") for t in _tickets_now(view)):
+        return []
+    t = next(t for t in _tickets_now(view) if t["id"] == b["ticket"])
+    if t.get("state") == "merged":
+        out = _or_change(view, _merged(view), "turn")
+    elif view.step != "stuck" and pull.get("state") == "closed" and b["pr"] == pull.get("url"):
+        out = _closed(view)
+    else:
+        return []
+    stop = [CancelJob(job=j["id"], reason="its pull request is over") for j in view.jobs if j["state"] in JOB_ACTIVE and j["step"] == view.step]
+    asked = [c.question for c in out if isinstance(c, WithdrawQuestion)]
+    return stop + [c for c in _withdraw(view, "its pull request is over") if c.question not in asked] + out
+
+
+def _money(usd) -> str:
+    return f"${usd:.2f}"
+
+
+def _over_limit(view) -> list:
+    """Before an agent starts: at the spend limit the owner is asked. A job that runs is never cut."""
+    step = _pack(view).config["spend_limit"]
+    limit = max(step, view.facts.get("limit") or 0) if step else 0
+    if not limit or not (view.step in ROLE or view.step == "hand") or view.job_by_key(view.key("job")):
+        return []
+    own = [view.id, *(c["id"] for c in view.children if c["kind"] != view.kind)]      # not the goal that goes on with a finished feature
+    spent = sum(view.spent.get(g, 0) for g in own)
+    if spent < limit:
+        return []
+    if view.step in ENDING:
+        return _finish(view, f"It was not compared with the spec: it used {_money(spent)}, and its spend limit is {_money(limit)}.")
+    to = (spent // step + 1) * step
+    text = (f"{view.goal.get('title')} has used {_money(spent)} by the usage ledger, and its limit is {_money(limit)}. Nothing more of it "
+            f"starts. Raise the limit to {_money(to)}, or stop the feature?")
+    return _go(view, "spend", f"it used {_money(spent)} of {_money(limit)}", over={"back": view.step, "to": to, "text": text})
+
+
+def raise_limit(view, event, now):
+    """The owner raised the limit: on with the job it stopped before, when the feature still has its turn."""
+    over = view.facts["over"]
+    to = "turn" if over["back"] in BUILDING and not _has_turn(view) else over["back"]
+    return _go(view, to, f"you raised the limit to {_money(over['to'])}", event, limit=over["to"], over=None)
+
+
+def _for_owner(view) -> list:
+    return [q for q in view.questions if q["state"] == "open" and q.get("asked_of") == "you"]
+
+
+def _since(seconds) -> str:
+    n, unit = (int(seconds // 86400), "day") if seconds >= 86400 else (max(1, int(seconds // 3600)), "hour")
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
+def _remind(view, now) -> list:
+    """What waits for the owner is said again after each of the times in the config, once. Nothing is answered or dropped."""
+    after, title, out = sorted(map(parse_duration, _pack(view).config["remind_after"])), view.goal.get("title"), []
+    waits = [(q["id"], q["created"], q["text"], []) for q in _for_owner(view)]
+    if view.step == "merge":
+        url = view.facts["build"]["pr"]
+        waits.append((f"merge:{view.visit}", view.entered_ts, f"{_place(view, view.facts['build'])}. Its pull request: {url}",
+                      [{"label": "Pull request", "url": url}]))
+    for what, since, text, links in waits:
+        waited = seconds_between(now, since)
+        n = sum(waited >= s for s in after)
+        key = f"{view.id}:remind:{what}:{n}"
+        if n and not view.effect_by_key(key):
+            text = text if len(text) <= 600 else text[:600].rstrip() + " …"
+            out.append(RequestEffect(goal=view.id, kind="telegram.send", key=key, payload={
+                "kind": "result", "status": "progress", "title": "Reminder", "goal": view.id, "links": links,
+                "text": f"{title} still waits for you, since {_since(waited)}:\n{text}"}))
+    return out
+
+
+def _ask_turn(view, now) -> list:
+    """The feature that builds in a repo waits for the owner, and another one waits for the repo: does it keep its turn?
+    Asked once for each wait. No answer keeps it. One that let it go stays where it waits, and builds on when it has the turn again."""
+    key, turn = f"{view.id}:keep-turn:{view.step}:{view.visit}", view.facts.get("turn") or {}
+    old = [WithdrawQuestion(question=q["id"], reason="the feature goes on") for _, q in _asked(view, "keep-turn")
+           if q["state"] == "open" and q["key"] != key]
+    q = view.question_by_key(key)
+    if q or not turn.get("has"):
+        let = q and turn.get("has") and q["state"] == "answered" and q.get("option") == "let"
+        return old + ([SetFact(goal=view.id, name="turn", value={"since": now, "has": False}, key=f"{key}:let")] if let else [])
+    asks = view.step == "merge" or any(x["key"] == view.key("ask") for x in _for_owner(view))
+    if not asks or seconds_between(now, view.entered_ts) < parse_duration(_pack(view).config["turn_after"]):
+        return old
+    repo, title = _repo(view)["name"], view.goal.get("title")
+    behind = [p for p in view.peers if p["workflow"] == view.goal["workflow"] and p["step"] == "turn" and p["state"] == "open"
+              and (p.get("links") or {}).get("repo") == repo]
+    if not behind:
+        return old
+    p = min(behind, key=lambda p: (((p.get("facts") or {}).get("turn") or {}).get("since") or now, int(p["id"].partition("-")[2])))
+    return old + [Ask(goal=view.id, key=key, question={
+        "text": f"{title} has waited for you for {_since(seconds_between(now, view.entered_ts))}, and {p['id']} ({p.get('title')}) waits to build in "
+                f"{repo}. Does {title} keep the turn, or does the next one go first? Without an answer it keeps it.",
+        "options": [{"id": "keep", "label": "Keep the turn"}, {"id": "let", "label": "Let the next one go"}], "blocking": True, "allow_text": False})]
+
+
+# --- the end check ----------------------------------------------------------------------------------------------
+
+def after_end_read(view, job, now):
+    """The scout wrote down what there is for each user story; another agent says whether that meets it."""
+    if view.facts.get("said"):
+        return _begin(view, [], "end-read")
+    if not _over(job):
+        return _finish(view, f"It could not be compared with the spec: {_why(view, job)}")
+    return _go(view, "end-check", "the scout looked", end={"unread": _found(view, job, _data(job), "end")["unread"]["end"]}, problem=None)
+
+
+def after_end_check(view, job, now):
+    if view.facts.get("said"):
+        return _begin(view, [], "end-read")
+    if not _over(job):
+        return _finish(view, f"It could not be compared with the spec: {_why(view, job)}")
+    rows, problem = _dicts(_data(job).get("stories")), ""
+    for r in rows:
+        if str(r.get("state")).lower() not in STATES or not all(isinstance(r.get(k), str) and r[k].strip() for k in ("story", "where")):
+            problem = f"Every user story needs its text, a state ({', '.join(STATES)}) and where you looked. This one is not right: {r}"[:600]
+    if problem or not rows:
+        return _send_back(view, job, problem or "The report lists no user story.", _finish(view, "The end check could not be made: its report was not right."))
+    rows = sorted(rows, key=lambda r: STATES.index(r["state"].lower()))
+    lines = [" ".join(f"{r['state'].capitalize()}: {r['story']} ({r['where']})".split()) for r in rows]
+    gaps = lines[:sum(r["state"].lower() != "met" for r in rows)]
+    unread = (view.facts.get("end") or {}).get("unread") or []
+    text = "\n".join([f"{_sentence(_all_merged(view.facts['tickets']))} User stories that are met: {len(rows) - len(gaps)} of {len(rows)}.", _lines(lines, "end-check.md", STORIES_MAX),
+                      *(["Not read:\n" + _lines(unread)] if unread else [])])
+    end = {"unread": unread, "gaps": gaps, "text": text}
+    if gaps:
+        return _go(view, "gaps", "not every user story is met", end=end, progress=text, problem=None)
+    return _go(view, "end.done", _all_merged(view.facts["tickets"]), end=end, progress=text, problem=None)
+
+
+def _finish(view, note) -> list:
+    """The feature is done without an end check: its tickets are merged, and nothing waits for that."""
+    done = _all_merged(view.facts["tickets"])
+    return _go(view, "end.done", done, progress=f"{_sentence(done)} {note}", problem=None)
+
+
 # --- a change request -------------------------------------------------------------------------------------------
 
 EARLY = ("scout", "figma", "grill", "round", "plan", "compare", "approve-plan", "plan-words")
 WRITING = ("write", "parent", "parent-needed", "parent-read", "tickets-words")
 CHANGING = ("since", "rescan", "replan", "change-round", "change-words")
-LATER = ("texts", "jira", "keys", "adopt", "take-over", "request", "ready", "hand", "mark")
+LATER = ("texts", "jira", "keys", "adopt", "take-over", "request", "ready", "hand", "mark", *ENDING)
 BUSY = ("build", "review", "outside")
 JOBS_OF_A_CHANGE = ("since", "rescan", "replan", "look")
 
@@ -1142,6 +1442,10 @@ def _stage(view) -> str:
     writer (`writing`), for the request that is worked on (`changing`), for `later`, or a new request: at once
     (`now`), or after a question because a job runs (`busy`)."""
     f, step = view.facts, view.step
+    if step in ("spend", "raise"):      # it waits before a job: what counts is which
+        step = f["over"]["back"]
+        if step in BUSY:
+            return "now"
     if step == "look":
         step = (f.get("look") or {}).get("step")
     if step in (*APPROVALS, "approve-change"):
@@ -1203,7 +1507,7 @@ def on_words(view, event, now):
     stage, said = _stage(view), [*(f.get("said") or []), text]
     if stage == "answer":
         stage = "changing" if view.step == "approve-change" else "writing"
-    if stage == "later" or view.step in ("write", "parent-read", "look", *JOBS_OF_A_CHANGE):
+    if stage == "later" or view.step in ("write", "parent-read", "look", "raise", *JOBS_OF_A_CHANGE):
         return _go(view, None, "", event, said=said)
     if stage == "writing":
         return _to_writer(view, said, event)
@@ -1217,12 +1521,12 @@ def on_words(view, event, now):
             "text": f"You asked for a change while {place} is being built. Let it finish first, or pause it? It goes on until you answer.",
             "options": [{"id": "finish", "label": "Let it finish"}, {"id": "pause", "label": "Pause it"}], "blocking": True})]
         return ask + _go(view, None, "", event, said=said, busy=busy)
-    back = view.step if view.step in ("stuck", "end.parked") else "stuck" if view.step == "request-words" else "turn"
+    back = view.step if view.step in ("stuck", "end.parked", "gaps") else "stuck" if view.step == "request-words" else "turn"
     return _begin(view, [text], back, event)
 
 
-def _withdraw(view) -> list:
-    return [WithdrawQuestion(question=q["id"], reason="you asked for a change") for q in view.questions if q["state"] == "open"]
+def _withdraw(view, why="you asked for a change") -> list:
+    return [WithdrawQuestion(question=q["id"], reason=why) for q in view.questions if q["state"] == "open"]
 
 
 def _to_writer(view, said, event=None, **facts) -> list:
@@ -1240,7 +1544,7 @@ def _begin(view, texts, back, event=None, by="owner", **more) -> list:
                "known": [d["id"] for d in f.get("differences") or [] if d.get("kind")]}
     request.update({k: more.pop(k) for k in ("skip",) if k in more})
     return _withdraw(view) + _go(view, "since", "a change is asked for", event, **{
-        "requests": n, "request": request, "said": None, "busy": None, "problem": None, "change": None,
+        "requests": n, "request": request, "said": None, "busy": None, "problem": None, "change": None, "over": None,
         "looked": [x for x in f.get("looked") or [] if x != "replan"], **mine,
         "progress": "A change request is worked on. No new ticket starts until you approved or dropped it.", **more})
 
@@ -1288,9 +1592,11 @@ def while_busy(view, job, now):
 
 def route_request(view, event, now):
     """Skip or Change the plan at a ticket that is stuck starts a request; Drop ends the one that is worked on."""
-    step, q = _asked(view, "stuck", "request-words", "approve-change")[-1]
+    step, q = _asked(view, "stuck", "request-words", "approve-change", "gaps")[-1]
     if step == "approve-change":
         return _drop_request(view, event)
+    if step == "gaps":
+        return _begin(view, view.facts["end"]["gaps"], "gaps", event, by="check")
     if q.get("option") == "skip":
         t = _ticket(view, view.facts["build"])
         return _begin(view, [f"Skip ticket {t['id']} ({t['title']}): leave it out, and rewrite the tickets that need it."], "stuck",
@@ -1306,8 +1612,10 @@ def _drop_request(view, event) -> list:
     facts = {"request": None, "change": None, "change_card": None, "problem": None, "differences": diffs}
     if f.get("said"):
         return _with(_go(view, None, "", event, **facts), _begin(view, [], r["back"], event))
-    return _go(view, r["back"], "you dropped the change request", event, **facts,
-               progress=_place(view, b) + "." if b and any(t["id"] == b["ticket"] for t in f["tickets"]) else None)
+    progress = _place(view, b) + "." if b and any(t["id"] == b["ticket"] for t in f["tickets"]) else None
+    if r["back"] in ("gaps", *ENDING):
+        progress = (f.get("end") or {}).get("text") or _sentence(_all_merged(f["tickets"]))
+    return _go(view, r["back"], "you dropped the change request", event, **facts, progress=progress)
 
 
 # --- what a request may touch
@@ -1321,9 +1629,10 @@ def _tickets_now(view) -> list:
 
 def _fixed(view) -> dict:
     """`{id: why}`: the tickets a request leaves as they are."""
-    redo = (view.facts.get("request") or {}).get("redo")
+    r = view.facts.get("request") or {}
+    again = (r.get("redo"), r.get("skip"))
     return {t["id"]: "is merged" if t["state"] == "merged" else "has an open pull request" for t in _tickets_now(view)
-            if t.get("state") == "merged" or (t.get("state") == "open" and t["id"] != redo)}
+            if t.get("state") == "merged" or (t.get("state") == "open" and t["id"] not in again)}
 
 
 def _taken(view) -> str:
@@ -1530,6 +1839,8 @@ def after_adopt(view, job, now):
     elif b and b["ticket"] in c["changed"]:
         b = {**{k: v for k, v in b.items() if k != "paused"}, "at": "hand" if _pack(view).config["builder"] else "build", "findings": [],
              "problem": "The ticket was changed after its work began: read it again, and change what is there where it needs it."}
+    if b and b["ticket"] in (r.get("redo"), *c["changed"]):
+        b = _more_runs(view, {**b, **({"allowed": f["build"]["allowed"]} if f["build"].get("allowed") else {})})
     line = ASKED if r["by"] == "owner" else "A change was made: "
     facts = {"tickets": [t for t in _tickets_now(view) if t["id"] in c["fixed"]] + c["tickets"], "phases": c["phases"], "gone": c["gone"] or None,
              "build": b, "changes": [*(f.get("changes") or []), *(line + x for x in r["texts"])],
@@ -1546,7 +1857,8 @@ def _reopen(view, text) -> CreateGoal:
     keep = {k: f[k] for k in ("commit", "unread", "assumptions", "parent", "phases", "named", "gone") if f.get(k)}
     return CreateGoal(kind=view.kind, title=view.goal.get("title") or "", parent=view.id, inputs=view.inputs, words=text, by="you", step="take-over",
                       facts={**keep, "tickets": _tickets_now(view), "differences": diffs, "before": _decided(view), "plan_given": True,
-                             "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "own": [text], "by": "owner", "back": "end.dropped",
+                             # `look_after` is not called in a pass that takes words, and the first one may: another message can be there
+                             "watched": True, "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "own": [text], "by": "owner", "back": "end.dropped",
                                                                           "known": [d["id"] for d in diffs if d.get("kind")]},
                              "progress": f"Goes on from {view.id}. A change request is worked on."})
 

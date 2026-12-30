@@ -284,6 +284,9 @@ goals are in the core:
   no session. A `take` that fails, or answers when no question is open, refuses the words. When several messages
   came in one batch, `Core._goal` evaluates the goal once for each (`_to_second_message`), because the first may move it. A Telegram reply about such a goal gets there in any state (`Facts.goal_hears`), unless a
   question takes it. `GET /v1/goals/<id>` has `said {label, refused}`, a row of `/v1/workflows` has `said`.
+- Workflow key `always = "<hook>"`: `hook(view, now)` runs in `_Eval.run` before the step of an open goal, on every pass
+  (a tick is one). Not in a pass where the owner's words did something: the goal is looked at again at once. Commands
+  without a key get `<goal>:<step>:always:<i>:<visit>`. `view.spent` (`Store.spent`, from the usage ledger) is filled only for such a workflow.
 - `CreateGoal` and `goal.created` take `step` (not set: the workflow's start) and `facts`.
 - Ask step `offer = "<hook>"`: `hook(view) -> option ids`; the question gets only those.
 - `usage` of `GET /v1/goals/<id>` has `roles`: `[{role, cost_usd, input_tokens, output_tokens, turns}]`, the
@@ -782,7 +785,7 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
 ## The feature pack (`packs/feature`)
 
 Plans a feature: sources → report → rounds of questions → plan → spec and tickets. Then builds it: per
-ticket a branch → a review → a pull request → its merge. Switching it on and its config: `BUILD-WORKFLOWS.md`, section 8.
+ticket a branch → a review → a pull request → its merge, and at the end a comparison with the spec. Switching it on and its config: `BUILD-WORKFLOWS.md`, section 8.
 
 - `workflows/feature.toml` has the steps; where a finished job leads is decided by its `then` hook in
   `hooks.py`, from what the job reported (`roci result --data`; `REPORTS` has each shape, and is put in
@@ -829,7 +832,18 @@ ticket a branch → a review → a pull request → its merge. Switching it on a
   (`<state>/results/<job>/change.diff`). `sweep` removes worktrees that are not needed any more; the trigger
   `worktrees` calls it every minute on the core's machine, and each dev job does before it starts. A branch
   goes with its worktree only when the remote has its commits. Never `git worktree prune` there.
-- The trigger `pull-requests` (`adapters/pulls.py`) reports merged and closed pull requests from `gh`.
+- The trigger `pull-requests` (`adapters/pulls.py`) reports merged and closed pull requests from `gh`, and for the pack's own
+  builder what is found there (`github.pr.changed`, folded into the fact `pr.found`). It compares with the fact, not with
+  what it said before: `_deliver` writes a new fact `pr`, and the next poll says again what still holds.
+- What needs the dev again: `after_pr` looks at `pr.found` on every pass and takes the ids that are not in `build.seen`. So it
+  does not matter which event the pass is for, or how many came at once. `_run_builder` is the one place a dev job starts from, and holds the round limit.
+- `look_after` (`always`) has what may happen at any step: a merge while the dev is back (`_over_meanwhile`), the spend limit
+  (`_over_limit`, before an agent's job starts), the reminders and the question about the turn. A question of its own has a key
+  with the step in the third place, so `_asked` does not take it for one of that step.
+- All of it needs the fact `watched`, which `look_after` sets before a feature's first job. A feature from before has none and
+  goes on as it did. Put what changes a running feature behind it, or behind a fact like it.
+- The end: `end-read` (scout, `end-check.md`) → `end-check` (checker) → `end.done`, or the ask `gaps`. The feature gives its
+  turn back before that. A request from there has `by = "check"`: its texts are not the owner's words.
 - Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy, the worktrees, the triggers),
   `tests/rehearsal/test_feature.py` (a running instance with the fake agent and a fake `gh`), and `roci test packs/feature --with packs/core`.
 

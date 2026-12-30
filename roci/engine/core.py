@@ -584,6 +584,8 @@ class Core:
                     break
                 values |= got
                 view.peers = self.store.peer_goals(values, exclude=gid)
+        if wf.always and view.state not in GOAL_FINAL:
+            view.spent = self.store.spent([gid, *(c["id"] for c in view.children)])
         self.store.set_watch(gid, values)
         view.watchers = [self.store._peer_row(g) for g in
                          (self.store.get_goal(w) for w in self.store.watchers_of(gid, view.links))

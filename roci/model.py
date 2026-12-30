@@ -306,6 +306,9 @@ class GoalView:
     asleep: list = field(default_factory=list)           # jobs whose newest session is asleep (`roci.sleep`)
     active_talk: bool = False                            # true while a talk job of this goal is active
     workers: dict = field(default_factory=dict)
+    # What the jobs of this goal and of its children cost by the usage ledger: `{goal: USD}`, filled only for a
+    # workflow with an `always` hook.
+    spent: dict = field(default_factory=dict)
     # The loaded packs (`packs.Registry`): read-only data the engine and hooks consult for agents
     # (`pick_agent`, `resolve`, `canonical`). None in a bare unit test: then no agent is picked.
     registry: Any = None
@@ -447,6 +450,7 @@ class Workflow:
     manager_may: list = field(default_factory=list)
     peers: str | None = None                         # hook (view) -> link values this goal waits on
     said: dict | None = None                         # {take, do, label}: the owner's words to a goal go to its workflow
+    always: str | None = None                        # hook (view, now) -> commands, on every pass of an open goal, before its step
     announce: object = None                          # None = default, False = none, str = template
     manager: bool = True                             # False: no manager; manager targets end dropped
     close_after: list = field(default_factory=list)  # a goal done from one of these steps closes its sessions

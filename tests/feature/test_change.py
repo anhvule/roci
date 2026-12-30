@@ -105,7 +105,9 @@ class WhenTest(ChangeCase):
         self.pull("merged", 1)
         self.replan(gid=a)
         self.approve_change(gid=a)
-        self.assertEqual((self.goal(a)["state"], self.at(c)), ("done", "build"), "B is not held up, and holds up nobody")
+        self.assertEqual((self.at(a), self.at(c)), ("end-read", "build"), "B is not held up, and holds up nobody")
+        self.checked(a)
+        self.assertEqual(self.goal(a)["state"], "done")
 
     def test_while_the_review_runs_and_a_second_message(self):
         self.approve()
@@ -520,6 +522,7 @@ class FinishedTest(ChangeCase):
     def finish(self, gid="G-1", n=1):
         self.built(n, gid)
         self.pull("merged", n)
+        self.checked(gid)
         self.assertEqual(self.goal(gid)["state"], "done")
 
     def test_it_waits_for_the_turn_of_its_repo_and_only_one_goes_on(self):
@@ -563,6 +566,7 @@ class FinishedTest(ChangeCase):
             return record(ev, *a, **k)
         with mock.patch.object(st, "record", late):
             self.pull("merged", 1)
+            self.checked()
         self.assertEqual((plans[0].how, self.goal()["state"]), ("flow", "done"))
         self.assertEqual(self.facts("G-2")["request"]["texts"], ["Add mail."])
 

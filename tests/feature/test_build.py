@@ -105,6 +105,12 @@ class BuildCase(unittest.TestCase):
         self.assertEqual(self.report(gid=gid, passed=True), "ready")
         self.assertEqual(self.report(gid=gid), "merge")
 
+    def checked(self, gid="G-1"):
+        """All is merged: what was built is compared with the spec, and every story is met."""
+        self.assertEqual(self.at(gid), "end-read")
+        self.assertEqual(self.report(gid=gid), "end-check")
+        self.assertEqual(self.report(gid=gid, stories=[{"story": "Share a basket", "state": "met", "where": "a.py:1"}]), "end.done")
+
     def pull(self, what, n):
         self.sim.feed({"type": f"github.pr.{what}", "body": {"url": PR(n)}})
 
@@ -169,12 +175,14 @@ class OwnBuilderTest(BuildCase):
             self.assertEqual((self.at(), len(self.sim.store.list_jobs(goal="G-1"))), ("merge", jobs))
             self.assertIn(f"Ticket {n} of 3", self.goal()["facts"]["progress"])
             self.pull("merged", n)
+        self.assertEqual(self.reason(), "all 3 tickets are merged")
+        self.checked()
         self.assertEqual((self.goal()["state"], self.reason()), ("done", "all 3 tickets are merged"))
         self.assertEqual([(t["state"], t["pr"]) for t in self.goal()["facts"]["tickets"]], [("merged", PR(n)) for n in (1, 2, 3)])
         told = self.told()
         self.assertEqual(len(told), 3, "that the goal is done is told by the core")
         self.assertIn(PR(2), told[1])
-        self.assertEqual(self.goal()["facts"]["progress"], "All 3 tickets are merged.")
+        self.assertIn("All 3 tickets are merged.", self.goal()["facts"]["progress"])
 
     def test_it_requests_no_merge_and_nothing_else_outside(self):
         self.approve(tickets=[ONE])
@@ -307,6 +315,7 @@ class TurnTest(BuildCase):
     def finish(self, gid, n):
         self.built(n, gid)
         self.pull("merged", n)
+        self.checked(gid)
         self.assertEqual(self.goal(gid)["state"], "done")
 
     def test_the_second_feature_of_a_repo_waits_and_the_oldest_waiting_goes_first(self):
@@ -404,6 +413,7 @@ class OutsideBuilderTest(BuildCase):
             self.assertEqual(self.end("done", PR(n)), "merge")
             self.assertIn("yours to mark ready", self.told()[-1])
             self.pull("merged", n)
+        self.checked()
         self.assertEqual(self.goal()["state"], "done")
         self.assertEqual({j["worker"] for j in self.sim.store.list_jobs(goal="G-1")} & {"feature-dev", "feature-reviewer"}, set())
         self.assertNotIn("ready", {j["step"] for j in self.sim.store.list_jobs(goal="G-1")})
@@ -496,6 +506,7 @@ class JiraBuilderTest(OutsideBuilderTest):
             self.assertEqual(self.child()["inputs"]["ticket"], f"ABC-{n + 10}")
             self.end("done", PR(n))
             self.pull("merged", n)
+        self.checked()
         self.assertEqual(self.goal()["state"], "done")
 
     def test_the_builder_starts_only_after_the_marker_is_there(self):
