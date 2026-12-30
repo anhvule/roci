@@ -255,7 +255,8 @@ class PromptTest(unittest.TestCase):
             self.assertIn(part, self.w["writer"].kickoff)
 
     def test_no_skill_is_named_in_the_pack(self):
-        for d, _, files in os.walk(PACK):
+        for d, dirs, files in os.walk(PACK):
+            dirs[:] = [x for x in dirs if x != "__pycache__"]    # compiled files are no text
             for f in files:
                 with open(os.path.join(d, f), encoding="utf-8") as fh:
                     self.assertIsNone(re.search(r"\bgrill-me\b|\bto-spec\b|\bto-tickets\b|\btdd\b|\bmattpocock\b|/Users/|@\w+\.com",
