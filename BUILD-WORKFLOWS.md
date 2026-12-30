@@ -491,6 +491,8 @@ For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch
 4. In your workflows, use the effects `jira.create`, `jira.comment` and `jira.update` (it changes the
    title, the description or the assignee of an issue, and can add a comment). Each waits for a tap, and is a dry run until you add it
    to `[effects] live`. Only `jira.update` may go without a tap, when a workflow asks for that.
+   `jira.create` and `jira.comment` can attach files: `attachments`, a list of full paths on the machine
+   the core runs on. The card names each file and its size.
 
 To have mentions answered too, set `mentions = true` under `[pack.jira]`: a comment that mentions you
 starts a goal that drafts a reply and asks you before posting it (posting needs `jira.comment` in
