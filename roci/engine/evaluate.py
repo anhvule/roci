@@ -145,7 +145,7 @@ class _Eval:
                 if j["state"] in JOB_ACTIVE:
                     self.out.append(CancelJob(key=f"{self.gid}:cancel:{j['id']}", job=j["id"],
                                               reason=f"goal {v.state}"))
-            if v.state == "done" and self.wf.said:
+            if self.wf.said:
                 self._said()
             return self.out
         if v.state == "parked":
@@ -170,7 +170,7 @@ class _Eval:
             if want != "parked" or v.state == "open":
                 self.out.append(SetGoalState(key=self.k("state"), goal=self.gid, state=want,
                                              reason=v.entered_reason or v.step))
-                if want == "done" and self.wf.said:     # words that were taken just before are for the done goal
+                if want != "parked" and self.wf.said:   # words that were taken just before are for the goal that is over
                     now_open, v.goal = v.goal, {**v.goal, "state": want}
                     self._said()
                     v.goal = now_open

@@ -101,3 +101,8 @@ A review found ten things on this branch. Each has a test that failed first, and
 The review's probes were run again on this version. The check with the 25 older scenarios was repeated: each still ends at the same step with the same jobs, questions and messages.
 
 All 3,014 tests pass with the leak check, none skipped, and ruff finds nothing.
+
+A second review looked at these fixes and found two gaps, each fixed with a test that failed first:
+
+- The card of the second approval also names the issues a comment is posted on when no ticket of the new list has an issue. Before, a second rewrite left that line out.
+- Words taken just before a feature is dropped are answered: a dropped feature is not taken up again. Before, nobody was told.

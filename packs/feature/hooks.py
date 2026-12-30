@@ -629,7 +629,7 @@ def after_write(view, job, now):
     there = {t["id"]: t["jira"] for t in f.get("tickets") or [] if t.get("jira")}      # their issues get the new text
     tickets = [{**t, **({"jira": there[t["id"]], "behind": True} if t["id"] in there else {})} for t in tickets]
     gone = [*(f.get("gone") or []), *(k for i, k in there.items() if i not in [t["id"] for t in tickets])]
-    if there and view.registry.effect_def(UPDATE):
+    if (there or gone) and view.registry.effect_def(UPDATE):
         head += "\n" + _jira_line(tickets, gone)
     to, more = _approval(view, f.get("parent") or {})
     return _go(view, to, "the tickets are written", problem=None, tickets=tickets, phases=phases, write_words=None, gone=gone or None,

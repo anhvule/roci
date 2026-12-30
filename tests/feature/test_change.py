@@ -566,6 +566,20 @@ class FinishedTest(ChangeCase):
         self.assertEqual((plans[0].how, self.goal()["state"]), ("flow", "done"))
         self.assertEqual(self.facts("G-2")["request"]["texts"], ["Add mail."])
 
+    def test_words_that_were_taken_just_before_a_drop_are_answered(self):
+        drops = {"the step": {"type": "goal.step", "body": {"to": "end.dropped", "reason": "dropped"}},
+                 "the goal": {"type": "goal.state", "body": {"state": "dropped"}}}
+        for what, drop in drops.items():
+            with self.subTest(what):
+                self.setUp()
+                self.approve()
+                self.built(1)
+                self.assertEqual(self.send("Add mail.", "a").how, "flow")
+                n = len(self.told())
+                self.sim.feed({**drop, "goal": "G-1", "actor": "you"})
+                self.assertEqual((self.goal()["state"], self.sim.store.list_goals(parent="G-1")), ("dropped", []))
+                self.assertEqual(["is not taken up again" in x for x in self.told()[n:]], [True])
+
     def test_a_dropped_request_leaves_the_finished_feature_as_it_was(self):
         a = self.approve()
         self.finish(a)
@@ -812,6 +826,22 @@ class JiraKeysTest(jira.JiraFlowTest):
         a, b = self.sim.store.list_effects(goal="G-1", kind="jira.update")
         self.assertEqual((a["payload"]["ticket"], a["payload"]["title"]), ("ABC-8", "01: Share all"))
         self.assertEqual((b["payload"]["ticket"], sorted(b["payload"])), ("ABC-9", ["comment", "ticket"]))
+
+    def test_the_card_names_the_issues_of_dropped_tickets_when_no_ticket_has_one_any_more(self):
+        self.to_jira()
+        self.outcome("failed", error="x", attempt=1, retryable=False, result={"created": self.MADE})
+        self.sim.feed({"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "open"}})
+        self.sim.feed({"type": "goal.step", "goal": "G-1", "body": {"to": "write"}})
+        self.n = len(self.sim.store.list_jobs(goal="G-1")) - 1
+        other = {"id": "05", "title": "Mail a basket", "minutes": 10, "blocked_by": []}
+        for again in (False, True):         # the second card is written when the dropped tickets are gone from the facts
+            self.assertEqual(self.report(tickets=[other]), "approve-jira")
+            self.assertIn("1 new issue is created. A comment is posted on ABC-8, ABC-9: “", self.question()["text"])
+            if not again:
+                self.tap("change")
+                self.sim.feed({"type": "question.answered", "question": self.question()["id"], "actor": "you",
+                               "body": {"by": "you", "answers": {"change": {"text": "Say it shorter."}}}})
+                self.n = len(self.sim.store.list_jobs(goal="G-1")) - 1
 
 
 class JiraReaderTest(JiraChangeCase):
