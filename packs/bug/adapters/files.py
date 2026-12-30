@@ -4,6 +4,7 @@
   changes nothing else there. What it does not find it says; it never takes a tag that is only close.
 - `check`: accepts or refuses `diagnosis.md` (`check`), and makes `report.md` from an accepted one.
 - `report`: the same for a `report.md` that the analyst changed on the owner's words.
+- `review`: stores the text of a release review, which a hook made, as a document.
 - `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
 - `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
 
@@ -94,7 +95,17 @@ def locate(inputs):
     found = _find(repo, name, inputs)
     if "missing" in found:
         return {"missing": " ".join(filter(None, [found["missing"], note]))}
-    return {**found, **({"note": note} if note else {})}
+    return {**found, **_branch(repo, name, inputs.get("branch")), **({"note": note} if note else {})}
+
+
+def _branch(repo, name, branch):
+    """For a release review: the commit of the default branch as the remote has it, beside that of the release."""
+    if not branch:
+        return {}
+    commit = _commit(repo, "refs/remotes/origin/" + branch) or _commit(repo, "refs/heads/" + branch)
+    if not commit:
+        raise RuntimeError("{} has no branch {}: set `branch` of that repo to its default branch".format(name, branch))
+    return {"branch_commit": commit}
 
 
 def _find(repo, name, inputs):
@@ -410,6 +421,9 @@ def run(inputs, roci, store=""):
         return check_job(inputs, roci, store)
     if inputs["task"] == "list":
         return list_job(roci)
+    if inputs["task"] == "review":
+        roci("doc", "put", inputs["name"], text=inputs["text"].rstrip() + "\n")
+        return {"stored": inputs["name"]}
     if inputs["task"] == "summary":
         roci("doc", "put", "summary.md", text=inputs["text"])
         return {"stored": "summary.md"}
@@ -426,6 +440,7 @@ def _call(name, *args, text=""):
 
 DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
 DONE.update(list="The list is read.", summary="The summary is stored.")
+DONE.update(review="The review is stored.")
 
 
 def main():

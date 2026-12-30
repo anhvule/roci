@@ -1,0 +1,488 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Checkout closes the app",
+         "link": "https://crashes.example/c1",
+         "users": 412,
+         "events": 1236,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Search hangs up on an empty word",
+         "link": "https://crashes.example/c2",
+         "users": 130,
+         "events": 390,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "leave"
+     },
+     "b2": {
+      "option": "leave"
+     }
+    }
+   }
+  },
+  {
+   "type": "@goal",
+   "workflow": "release-review",
+   "title": "Release 4.2.0, a day later",
+   "inputs": {
+    "repo": "shop",
+    "release": "4.2.0"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Checkout closes the app",
+         "link": "https://crashes.example/c1",
+         "users": 420,
+         "events": 1260,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Search hangs up on an empty word",
+         "link": "https://crashes.example/c2",
+         "users": 210,
+         "events": 630,
+         "new": false,
+         "startup": true,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c4",
+         "title": "The map stays white",
+         "link": "https://crashes.example/c4",
+         "users": 150,
+         "events": 450,
+         "new": true,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "leave"
+     },
+     "b2": {
+      "option": "leave"
+     }
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.done"
+  },
+  {
+   "type": "StartJob",
+   "key": "G-2:locate:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-2:judge:job:1",
+   "worker": "bug-analyst"
+  },
+  {
+   "type": "Ask",
+   "key": "G-2:card:ask:1",
+   "question": {
+    "text": "Release 4.2.0 of shop: 20,000 users, 99.10 % of them met no crash, and your target is 99.50 %. 3 crashes of it were read.\n\nA bug is P1 from 1 % of the users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher for each of: new in this release, at startup, rising. The numbers are as they were read from the crash source. What the analyst judged has its reason beside it: one cause, an open bug report, a fix on the default branch, an SDK.\n\nRanked (2). The top 5 are ticked.\n1. [x] P1 Search hangs up on an empty word: 210 users (1.05 %), 630 events. P1 by its share, and it is at startup. It was P2 in G-1. https://crashes.example/c2\n2. [x] P1 The map stays white: 150 users (0.75 %), 450 events. P2 by its share, one band up for each of: new in this release. https://crashes.example/c4\n\nAs in an earlier review, and not raised again (1):\n- P1 Checkout closes the app: 420 users (2.1 %), 1,260 events. P1 by its share. It was P1 in G-1. https://crashes.example/c1\n\nTick below what is to be investigated. The list is kept as review.md.",
+    "questions": [
+     {
+      "id": "b1",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P1 Search hangs up on an empty word: 210 users (1.05 %), 630 events. P1 by its share, and it is at startup. It was P2 in G-1. https://crashes.example/c2"
+     },
+     {
+      "id": "b2",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P1 The map stays white: 150 users (0.75 %), 450 events. P2 by its share, one band up for each of: new in this release. https://crashes.example/c4"
+     }
+    ]
+   }
+  },
+  {
+   "type": "Advance",
+   "goal": "G-2",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ },
+ "expect_goals": {
+  "G-2": {
+   "state": "done",
+   "step": "end.done"
+  }
+ }
+}

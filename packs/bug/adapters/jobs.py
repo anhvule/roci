@@ -5,6 +5,8 @@ repo. Nobody answers it, so what is not in `--allowedTools` is refused. For a ta
 list) there is no code to read: its folder is empty, and its prompt is the worker's `kickoff_<task>`.
 
 Writes: `<state>/packs/bug/repo/<namespace>/` (the copy), and nothing in the owner's repo.
+
+For a release review it gets two copies there, `release/` and `branch/`: the default branch shows what is fixed since.
 """
 
 from __future__ import annotations
@@ -25,17 +27,28 @@ class AnalystJob(NativeAdapter):
         inp = job["inputs"]
         root = os.path.join(os.path.abspath(ctx.state_dir), "packs", "bug", "repo")
         drop_old_copies(root, "bug", ctx.client.get_goal)
-        dest = os.path.join(root, inp["docs"])
-        if inp.get("commit"):
-            copy_tree(os.path.expanduser(inp["repo_path"]), inp["commit"], dest)
-        else:                       # no code is read: a folder of its own, with nothing in it
+        dest, repo = os.path.join(root, inp["docs"]), os.path.expanduser(inp["repo_path"])
+        if not inp.get("commit"):   # no code is read: a folder of its own, with nothing in it
             shutil.rmtree(dest, ignore_errors=True)
             os.makedirs(dest)
+        else:
+            if inp.get("branch_commit"):
+                copy_tree(repo, inp["branch_commit"], os.path.join(dest, "branch"))
+                dest = os.path.join(dest, "release")
+            copy_tree(repo, inp["commit"], dest)
         self.copies = {job["id"]: dest}
 
+    def _top(self, job) -> str:
+        """The folder the job may read: its copy, or the one that holds both copies of a release review."""
+        copy = self.copies[job["id"]]
+        return os.path.dirname(copy) if job["inputs"].get("branch_commit") else copy
+
     def kickoff(self, job, worker) -> str:
-        text = worker.raw.get(f"kickoff_{job['inputs'].get('task')}") or worker.kickoff
-        return render_text(text, {**job, "inputs": {**job["inputs"], "repo_dir": self.copies[job["id"]]}})
+        """The worker's own prompt. A task that is not about one bug brings its prompt as the input `kickoff`, or has
+        one in the worker's key `kickoff_<task>`."""
+        inp = {**job["inputs"], "repo_dir": self.copies[job["id"]], "branch_dir": os.path.join(self._top(job), "branch")}
+        text = inp.get("kickoff") or worker.raw.get(f"kickoff_{inp.get('task')}") or worker.kickoff
+        return render_text(text, {**job, "inputs": inp})
 
     def session_cwd(self, job, worker) -> str | None:
         return self.copies.get(job["id"])
@@ -45,7 +58,7 @@ class AnalystJob(NativeAdapter):
             return []
         inp = job["inputs"]
         sources = list(inp.get("source_tools") or [])
-        allowed = ["Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{self.copies[job['id']]}/**)",
+        allowed = ["Bash(roci doc:*)", "Bash(roci result:*)", f"Read(/{self._top(job)}/**)",
                    *named_files(inp.get("attachments") or ""), *sources]
         # With tool search the tools of a connector are not described in full at the start; without a source none starts.
         return ["--tools=" + ",".join(["Bash", "Read", "Grep", "Glob", *(["ToolSearch"] if sources else [])]),

@@ -1,0 +1,562 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Checkout closes the app",
+         "link": "https://crashes.example/c1",
+         "users": 412,
+         "events": 1236,
+         "new": true,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Search hangs up on an empty word",
+         "link": "https://crashes.example/c2",
+         "users": 60,
+         "events": 180,
+         "new": false,
+         "startup": true,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c3",
+         "title": "A rare one",
+         "link": "https://crashes.example/c3",
+         "users": 3,
+         "events": 9,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "keep"
+     },
+     "b2": {
+      "option": "keep"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-7",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-7",
+   "body": {
+    "session": "S-7"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-7",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-8",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-8",
+   "body": {
+    "session": "S-8"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-8",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "@advance",
+   "by": "1m"
+  },
+  {
+   "type": "tick"
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "create",
+    "answer": "create"
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-5",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "drop",
+    "answer": "drop"
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-1",
+    "result": {
+     "ok": true,
+     "created": [
+      {
+       "ref": "bug",
+       "ticket": "ABC-12",
+       "url": "https://tracker.example/browse/ABC-12"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:locate:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate",
+    "release": "4.2.0",
+    "branch": "main"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:fetch:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "fetch",
+    "commit": "c0ffee1234567890c0ffee1234567890c0ffee12"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:judge:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "judge"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:write:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "review",
+    "name": "review.md"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:1"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "fanout"
+  },
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigate:b1",
+   "kind": "bug-investigation",
+   "parent": "G-1",
+   "step": "diagnose",
+   "title": "Checkout closes the app",
+   "inputs": {
+    "repo": "shop",
+    "release": "4.2.0",
+    "review": "G-1",
+    "crash": "https://crashes.example/c1",
+    "band": "P1"
+   },
+   "facts": {
+    "code": {
+     "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+     "ref": "tag v4.2.0"
+    }
+   }
+  },
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigate:b2",
+   "kind": "bug-investigation",
+   "parent": "G-1",
+   "step": "diagnose",
+   "title": "Search hangs up on an empty word",
+   "inputs": {
+    "repo": "shop",
+    "release": "4.2.0",
+    "review": "G-1",
+    "crash": "https://crashes.example/c2",
+    "band": "P2"
+   },
+   "facts": {
+    "code": {
+     "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+     "ref": "tag v4.2.0"
+    }
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-2:diagnose:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "commit": "c0ffee1234567890c0ffee1234567890c0ffee12"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-3:diagnose:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "commit": "c0ffee1234567890c0ffee1234567890c0ffee12"
+   }
+  },
+  {
+   "type": "SetFact",
+   "goal": "G-1",
+   "name": "diagnosed",
+   "value": true
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.create"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-2",
+   "to": "end.done"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ },
+ "expect_goals": {
+  "G-2": {
+   "state": "done",
+   "step": "end.done"
+  },
+  "G-3": {
+   "state": "dropped",
+   "step": "end.dropped"
+  }
+ }
+}

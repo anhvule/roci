@@ -1,0 +1,435 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  },
+  "supported_releases": [
+   "4.*"
+  ],
+  "min_os": "16.0"
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Covered by an open bug report",
+         "link": "https://crashes.example/c1",
+         "users": 400,
+         "events": 1200,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Fixed on the default branch",
+         "link": "https://crashes.example/c2",
+         "users": 300,
+         "events": 900,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c3",
+         "title": "Inside an SDK",
+         "link": "https://crashes.example/c3",
+         "users": 200,
+         "events": 600,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c4",
+         "title": "Only on an old release",
+         "link": "https://crashes.example/c4",
+         "users": 150,
+         "events": 450,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "3.9.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c5",
+         "title": "Only on an old OS",
+         "link": "https://crashes.example/c5",
+         "users": 120,
+         "events": 360,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "15.7",
+          "15.8"
+         ]
+        },
+        {
+         "id": "c6",
+         "title": "Under the floor of users",
+         "link": "https://crashes.example/c6",
+         "users": 4,
+         "events": 12,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c7",
+         "title": "Under the floor of the share",
+         "link": "https://crashes.example/c7",
+         "users": 9,
+         "events": 27,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c8",
+         "title": "Ends in an SDK",
+         "link": "https://crashes.example/c8",
+         "users": 100,
+         "events": 300,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c9",
+         "title": "New, and passes on the users alone",
+         "link": "https://crashes.example/c9",
+         "users": 5,
+         "events": 15,
+         "new": true,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": [
+        {
+         "id": "c1",
+         "mark": "covered",
+         "why": "ABC-7 is open and has the same stack"
+        },
+        {
+         "id": "c2",
+         "mark": "fixed",
+         "why": "src/cart.py:14 checks the total on main"
+        },
+        {
+         "id": "c3",
+         "mark": "sdk",
+         "why": "every frame is in the maps SDK"
+        },
+        {
+         "id": "c8",
+         "mark": "via-sdk",
+         "why": "src/pay.py:9 calls the pay SDK"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "leave"
+     },
+     "b2": {
+      "option": "leave"
+     }
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:locate:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate",
+    "release": "4.2.0",
+    "branch": "main"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:fetch:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "fetch",
+    "commit": "c0ffee1234567890c0ffee1234567890c0ffee12"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:judge:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "judge"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:write:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "review",
+    "name": "review.md"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:1",
+   "question": {
+    "text": "Release 4.2.0 of shop: 20,000 users, 99.10 % of them met no crash, and your target is 99.50 %. 9 crashes of it were read.\n\nA bug is P1 from 1 % of the users, P2 from 0.5 %, P3 from 0.1 %, and P4 below that. It is one band higher for each of: new in this release, at startup, rising. The numbers are as they were read from the crash source. What the analyst judged has its reason beside it: one cause, an open bug report, a fix on the default branch, an SDK.\n\nRanked (2). The top 5 are ticked.\n1. [x] P2 Ends in an SDK: 100 users (0.5 %), 300 events. P2 by its share. Marked via SDK: src/pay.py:9 calls the pay SDK. https://crashes.example/c8\n2. [x] P3 New, and passes on the users alone: 5 users (0.025 %), 15 events. P4 by its share, one band up for each of: new in this release. https://crashes.example/c9\n\nDropped (7):\n- Covered by an open bug report: 400 users (2 %), 1,200 events. An open bug report covers it: ABC-7 is open and has the same stack. https://crashes.example/c1\n- Fixed on the default branch: 300 users (1.5 %), 900 events. Fixed on the default branch: src/cart.py:14 checks the total on main. https://crashes.example/c2\n- Inside an SDK: 200 users (1 %), 600 events. Inside an SDK, with no frame of the app: every frame is in the maps SDK. https://crashes.example/c3\n- Only on an old release: 150 users (0.75 %), 450 events. Only on releases that are no longer supported: 3.9.0. https://crashes.example/c4\n- Only on an old OS: 120 users (0.6 %), 360 events. Only below the OS 16.0: 15.7, 15.8. https://crashes.example/c5\n- Under the floor of the share: 9 users (0.045 %), 27 events. Under the floor of 0.05 % of the users. https://crashes.example/c7\n- Under the floor of users: 4 users (0.02 %), 12 events. Under the floor of 5 users. https://crashes.example/c6\n\nTick below what is to be investigated. The list is kept as review.md.",
+    "questions": [
+     {
+      "id": "b1",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P2 Ends in an SDK: 100 users (0.5 %), 300 events. P2 by its share. Marked via SDK: src/pay.py:9 calls the pay SDK. https://crashes.example/c8"
+     },
+     {
+      "id": "b2",
+      "options": [
+       {
+        "id": "keep",
+        "label": "Investigate",
+        "recommended": true
+       },
+       {
+        "id": "leave",
+        "label": "Leave it"
+       }
+      ],
+      "text": "P3 New, and passes on the users alone: 5 users (0.025 %), 15 events. P4 by its share, one band up for each of: new in this release. https://crashes.example/c9"
+     }
+    ]
+   }
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ }
+}
