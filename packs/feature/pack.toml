@@ -1,6 +1,6 @@
 # Plans a feature that is too big for one change: reads its sources, grills the owner in rounds, and writes
 # a plan, a spec and a few tickets, each approved by the owner. Then it builds the tickets one by one, each as
-# a pull request the owner merges. Loaded only by an instance that lists this
+# a pull request the owner merges. The owner can change it at any time after the plan is approved. Loaded only by an instance that lists this
 # folder in `[packs] paths`. How to switch it on: BUILD-WORKFLOWS.md, "Planning and building a feature".
 name = "feature"
 title = "Feature"
@@ -13,7 +13,7 @@ space = "shared"
 repos = []                    # the repos a feature may target: { name, path, branch = "main", check = "<command>" }
 ticket_cap = 6                # at most so many tickets; what does not fit becomes a later phase
 round_cap = 4                 # at most so many rounds of questions before a plan
-skills = []                   # skills the griller, planner and writer use when they are installed
+skills = []                   # skills the griller, planner, writer and replanner use when they are installed
 ticket_template = "templates/ticket.md"    # a text file the tickets follow (a path beside the instance's config, or absolute)
 browser_tool = ""             # a tool that reads Figma when its connector is over the limit, e.g. "mcp__<server>__*"
 user_settings = false         # true: the scout also loads your own agent settings, with their MCP servers. What you allowed there, it may do
@@ -45,6 +45,7 @@ scout = "feature-scout"
 griller = "feature-griller"
 planner = "feature-planner"
 writer = "feature-writer"
+replanner = "feature-replanner"
 dev = "feature-dev"
 reviewer = "feature-reviewer"
 
@@ -65,6 +66,8 @@ describe = "a feature too big for one change, to be planned from its sources and
 fields = [
   { name = "repo", label = "Repo", kind = "choice", options_from = "repos", required = true },
   { name = "jira", label = "Jira ticket", kind = "text", watch = true, required_from = "builder_reads_jira" },
+  { name = "plan", label = "Your own plan (a file or a link)", kind = "text" },
+  { name = "spec", label = "Your own spec (a file or a link)", kind = "text" },
   { name = "figma", label = "Figma links", kind = "links" },
   { name = "slack", label = "Slack threads", kind = "links" },
   { name = "notion", label = "Notion pages", kind = "links" },

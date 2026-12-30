@@ -430,7 +430,7 @@
    "inputs": {
     "ticket": "01",
     "ticket_title": "Share a basket by code",
-    "work_branch": "feature/g1-01-share-a-basket-by-code",
+    "work_branch": "feature/g1-01-share-a-basket-by-link",
     "problem": "The ticket was changed after its work began: read it again, and change what is there where it needs it."
    }
   }

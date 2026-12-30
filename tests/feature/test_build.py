@@ -296,7 +296,7 @@ class OwnBuilderTest(BuildCase):
                 if option == "skip":
                     self.assertIn("ticket 01", self.goal(gid)["facts"]["request"]["texts"][0])
                 self.sim.feed({"type": "goal.step", "goal": gid, "body": {"to": "turn", "reason": "again"}})
-                self.assertEqual(self.at(gid), "build")
+                self.assertEqual(self.at(gid), "since" if option == "skip" else "build", "a request that began is not forgotten")
                 self.sim.feed({"type": "goal.state", "goal": gid, "actor": "you", "body": {"state": "dropped"}})
         self.assertIn("turn", self.reg.workflow("feature").manager_may)
 

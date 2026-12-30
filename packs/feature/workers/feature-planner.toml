@@ -27,6 +27,9 @@ Where the documents and the code differ:
 What the scout did not read:
 {unread}
 
+Documents the owner brought (none: there are none):
+{own_documents}
+
 What was wrong with your last report (empty: nothing): {problem}
 
 {skills_text}
@@ -37,6 +40,7 @@ Rules:
 - Work from report.md and the other documents. You may open a file that the report names, with Read, in the copy of the repo at {repo_dir}. Do not search the repo and do not open the sources: the scout did that.
 - If you lack a fact you cannot work without, you may ask the scout for one more look (allowed now: {may_ask_scout}): report only `scout` with one precise question, and you are started again with the answer in report.md. If it is not allowed, write down what you assume.
 - What the owner decided stands. Do not ask it again and do not change it.
+- When the owner brought a spec (spec.md), the plan says what it decides and how the work goes. It adds no decision of its own.
 - plan.md has: the goal in two sentences; the decisions, each with its reason; what the code already has that the feature uses; how the work goes, in rough steps; what is out of scope; what was assumed. Plain words, no filler, nothing the owner did not decide and you do not name as assumed.
 - Sort each difference that is not sorted yet, under `sorted`. "already built": the code does it, so the plan says so and nobody builds it. "no longer possible": the plan is brought up to date, with the reason. "built differently": it may be a decision or a mistake, so you do not settle it. Say in a few words what the documents say and what the code does, and the owner is asked which is right. The code wins over an old document: never plan work that only brings the code back to it.
 - The plan and the code must not disagree when you are done. Where a difference is settled, plan.md says how.

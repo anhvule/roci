@@ -46,5 +46,9 @@ EOF
 The JSON has this shape:
 {report_as}
 
-If the ticket cannot be built as it is written, or the check does not pass, run `roci result --failed --summary "<why, and what is missing>"`."""
+If the ticket cannot be built as it is written, because it asks for something that is not possible, contradicts itself or needs a decision nobody took, build nothing around it. Report it, and the owner decides how the plan changes:
+
+roci result --failed --summary "<why, in one plain sentence>" --data '{"cannot_build": "<why, and what would have to change in the ticket>"}'
+
+If something else stops you, or the check does not pass, run `roci result --failed --summary "<why, and what is missing>"`."""
 resume = "Finish the ticket and report it with `roci result`, as you were told at the start."

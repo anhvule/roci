@@ -408,7 +408,7 @@
    "type": "Ask",
    "key": "G-1:approve-change:ask:1",
    "question": {
-    "text": "Change request for Shared baskets:\n- The dev of ticket 01 says it cannot be built as it is written: The basket has no owner, so nobody can share it.\ndone\nAdded:\n- 03 Give a basket an owner\nChanged:\n- 01 Share a basket by link (after 03): It needs the owner\nStays as it is:\n- 02 Show who added what (after 01)\nDocuments and code: no differences found.\nNot read: nothing was left out."
+    "text": "Change request for Shared baskets:\n- The dev of ticket 01 says it cannot be built as it is written: The basket has no owner, so nobody can share it.\ndone\nAdded:\n- 03 Give a basket an owner\nChanged:\n- 01 Share a basket by link (after 03): It needs the owner\nStays as it is:\n- 02 Show who added what\nDocuments and code: no differences found.\nNot read: nothing was left out."
    }
   },
   {

@@ -3,6 +3,8 @@
 # With a Jira ticket on the form (and the Jira pack loaded) the tickets can be created under it.
 # Then the tickets are built one by one, each as one pull request the owner merges: by the pack's dev and
 # reviewer, or by a goal kind of the home ([pack.feature.builder]).
+# Words of the owner after the first approval are a change request ([said]): no new ticket starts, the documents and
+# the tickets not started are adapted, and the owner approves the difference. A finished feature goes on as a new goal.
 # Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py).
 name = "feature"
 title = "Plan and build a feature"
@@ -10,8 +12,9 @@ description = "Reads the sources of a feature, asks you in rounds, writes a plan
 starts = "The form \"Feature\" on the board."
 handles = ["feature"]
 start = "scout"
-manager_may = ["scout", "grill", "plan", "compare", "write", "texts", "keys", "turn"]
+manager_may = ["scout", "grill", "plan", "compare", "write", "texts", "keys", "turn", "since", "rescan", "replan", "adopt", "take-over"]
 peers = "turn_links"
+said = { take = "take_words", do = "on_words", label = "Change request" }
 
 [step.scout]
 type = "job"
@@ -20,7 +23,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 retries = 1
 then = "after_scout"
-moves = { figma = "Figma could not be read" }
+moves = { figma = "Figma could not be read", write = "you brought a complete plan", plan = "you brought a complete spec" }
 on.ok = "grill"
 on.partial = "grill"
 on.failed = "manager"
@@ -42,7 +45,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 retries = 1
 then = "after_look"
-moves = { grill = "the griller asked", plan = "the planner asked", write = "the writer asked" }
+moves = { grill = "the griller asked", plan = "the planner asked", write = "the writer asked", replan = "the change request needs it", since = "you asked for more" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -55,7 +58,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 retries = 1
 then = "after_grill"
-moves = { round = "there are questions and rounds left", look = "it lacks a fact", grill = "its report was not right" }
+moves = { round = "there are questions and rounds left", look = "it lacks a fact", grill = "its report was not right", write = "you brought a complete plan" }
 on.ok = "plan"
 on.partial = "plan"
 on.failed = "manager"
@@ -184,7 +187,7 @@ worker = "@route"
 more_inputs = "job_inputs"
 retries = 1
 then = "after_parent"
-moves = { "approve-jira" = "it can hold the tickets", "approve-publish" = "it can, and the builder reads Jira", parent = "it cannot", "parent-needed" = "it cannot, and the builder reads Jira" }
+moves = { "approve-jira" = "it can hold the tickets", "approve-publish" = "it can, and the builder reads Jira", parent = "it cannot", "parent-needed" = "it cannot, and the builder reads Jira", write = "you asked for a change" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -204,7 +207,7 @@ worker = "feature-files"
 more_inputs = "files_inputs"
 retries = 1
 then = "after_texts"
-moves = { keys = "all of them are in Jira already" }
+moves = { keys = "all of them are in Jira already", adopt = "the same, for a change request", since = "the pull request to close was merged" }
 on.ok = "jira"
 on.partial = "jira"
 on.failed = "manager"
@@ -212,10 +215,10 @@ on.lost = "manager"
 
 [step.jira]
 type = "wait"
-note = "One request creates all the issues. It waits for your tap."
+note = "One request creates all new issues, and waits for your tap. Then the changed ones are brought up to date."
 for = ["effect.sent", "effect.declined", "effect.failed"]
 do = "after_jira"
-moves = { keys = "the issues are created", turn = "you declined, or it was a dry run: the ticket files stay", "approve-publish" = "you declined, and the builder reads Jira", "end.parked" = "Jira refused" }
+moves = { keys = "the issues are created", turn = "you declined, or it was a dry run: the ticket files stay", "approve-publish" = "you declined, and the builder reads Jira", "end.parked" = "Jira refused", adopt = "a change request is in Jira", "approve-change" = "you declined the issues of a change request" }
 
 [step.keys]
 type = "job"
@@ -234,15 +237,16 @@ note = "One feature builds in a repo at a time. The one that has waited longest 
 for = ["timer.set", "tick", "goal.state", "goal.step", "goal.fact"]
 do = "take_turn"
 after = "60d -> turn"         # the timer also calls the hook right after the goal comes here
-moves = { build = "its turn: the next ticket is built", review = "you retry its review", ready = "you retry to mark it ready", hand = "its turn, and your own builder builds it", outside = "its builder works again", merge = "its pull request is there", "end.done" = "all tickets are merged" }
+moves = { build = "its turn: the next ticket is built", review = "you retry its review", ready = "you retry to mark it ready", hand = "its turn, and your own builder builds it", outside = "its builder works again", merge = "its pull request is there", "end.done" = "all tickets are merged", since = "a change request comes first" }
 
 [step.build]
 type = "job"
 note = "Builds one ticket in a worktree of its own, tests first, and opens a draft pull request."
 worker = "@route"
 more_inputs = "job_inputs"
+do = "while_busy"             # you asked for a change: it finishes first, or is paused
 then = "after_build"
-moves = { review = "there is a pull request", build = "it failed once", stuck = "it failed twice" }
+moves = { review = "there is a pull request", build = "it failed once", stuck = "it failed twice", since = "you asked for a change, or the ticket cannot be built as it is written" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -253,8 +257,9 @@ type = "job"
 note = "Another agent reads the change against the ticket."
 worker = "@route"
 more_inputs = "job_inputs"
+do = "while_busy"
 then = "after_review"
-moves = { ready = "it passed", build = "it is sent back, once", review = "the review failed once", stuck = "it did not pass again, or failed twice" }
+moves = { ready = "it passed", build = "it is sent back, once", review = "the review failed once", stuck = "it did not pass again, or failed twice", since = "you asked for a change" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -266,7 +271,7 @@ note = "Marks the pull request ready."
 worker = "feature-files"
 more_inputs = "files_inputs"
 then = "after_ready"
-moves = { merge = "you are told", ready = "it failed once", stuck = "it failed twice" }
+moves = { merge = "you are told", ready = "it failed once", stuck = "it failed twice", since = "you asked for a change meanwhile" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -278,7 +283,7 @@ note = "Reads the ticket's file for the builder of your own."
 worker = "feature-files"
 more_inputs = "files_inputs"
 then = "after_hand"
-moves = { mark = "the builder reads Jira", outside = "its builder starts", hand = "it failed once", stuck = "it failed twice", "end.parked" = "the ticket is not in Jira" }
+moves = { mark = "the builder reads Jira", outside = "its builder starts", hand = "it failed once", stuck = "it failed twice", "end.parked" = "the ticket is not in Jira", since = "you asked for a change meanwhile" }
 on.ok = "manager"
 on.partial = "manager"
 on.failed = "manager"
@@ -290,15 +295,15 @@ note = "The Jira issue gets the ready marker and you as its assignee."
 for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
 do = "after_mark"
 after = "60d -> mark"
-moves = { outside = "its builder starts", "end.parked" = "Jira was not changed" }
+moves = { outside = "its builder starts", "end.parked" = "Jira was not changed", since = "you asked for a change meanwhile" }
 
 [step.outside]
 type = "wait"
 note = "Your own builder builds the ticket, as a goal of its own."
-for = ["timer.set", "tick", "goal.state"]
+for = ["timer.set", "tick", "goal.state", "question.answered"]
 do = "follow"
 after = "60d -> outside"
-moves = { merge = "it is done, with a pull request", stuck = "it is parked or dropped, or has no pull request" }
+moves = { merge = "it is done, with a pull request", stuck = "it is parked or dropped, or has no pull request", since = "you asked for a change" }
 
 [step.merge]
 type = "wait"
@@ -306,7 +311,7 @@ note = "The pull request is yours: the next ticket starts when it is merged."
 for = ["timer.set", "tick", "github.pr.merged", "github.pr.closed"]
 do = "after_pr"
 after = "60d -> merge"
-moves = { build = "merged: the next ticket", hand = "merged: the next ticket, with your own builder", "end.done" = "merged, and it was the last one", stuck = "closed without a merge" }
+moves = { build = "merged: the next ticket", hand = "merged: the next ticket, with your own builder", "end.done" = "merged, and it was the last one", stuck = "closed without a merge", since = "you asked for a change" }
 
 [step.stuck]
 type = "ask"
@@ -314,14 +319,121 @@ note = "A ticket could not be built: you say how it goes on."
 text = "{facts.stuck}"
 options = [{ id = "retry", label = "Retry" }, { id = "skip", label = "Skip this ticket" }, { id = "change", label = "Change the plan" }, { id = "stop", label = "Stop" }]
 on.retry = "turn"
-on.skip = "aside"
-on.change = "aside"
+on.skip = "request"
+on.change = "request-words"
 on.stop = "end.dropped"
 
 [step.aside]
 type = "wait"
-note = "Skipping a ticket or changing the plan is yours to do for now: the feature is parked with a note."
+note = "Only for a feature that came here before change requests were there: it is parked with a note."
 for = ["timer.set", "tick"]
 do = "set_aside"
 after = "60d -> aside"
 moves = { "end.parked" = "with what you chose" }
+
+[step.request-words]
+type = "ask"
+note = "You want the plan changed: asks you what."
+text = "What should change in the plan for {goal.title}?"
+questions = [{ id = "change", text = "What should change?", allow_text = true }]
+on.answered = "request"
+
+[step.request]
+type = "wait"
+note = "Starts the change request, or drops it and goes back to where the feature was."
+for = ["timer.set", "tick"]
+do = "route_request"
+after = "60d -> request"
+moves = { since = "it starts", turn = "dropped: the build goes on", stuck = "dropped: back to the ticket that is stuck", "end.parked" = "dropped: it was parked", "end.dropped" = "dropped, and it was all this goal was for" }
+
+[step.take-over]
+type = "job"
+note = "A finished feature goes on as this goal: its documents are copied."
+worker = "feature-files"
+more_inputs = "files_inputs"
+retries = 1
+then = "after_take_over"
+on.ok = "since"
+on.partial = "since"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.since]
+type = "job"
+note = "Asks git which files changed since the scout's report. With none, and no new source, the scout does not run."
+worker = "feature-files"
+more_inputs = "files_inputs"
+retries = 1
+then = "after_since"
+moves = { replan = "nothing is new", rescan = "something is new" }
+on.ok = "rescan"
+on.partial = "rescan"
+on.failed = "rescan"
+on.lost = "rescan"
+
+[step.rescan]
+type = "job"
+note = "The scout compares the plan and the spec with what changed in the repo, and reads sources you named."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_rescan"
+moves = { since = "you asked for more" }
+on.ok = "replan"
+on.partial = "replan"
+on.failed = "replan"
+on.lost = "replan"
+
+[step.replan]
+type = "job"
+note = "Drafts the changed plan, spec and tickets. Merged tickets, and one with an open pull request, stay."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_replan"
+moves = { "approve-change" = "the change is ready", "change-round" = "it leaves something open, once", look = "it lacks a fact", replan = "its report was not right", since = "you asked for more" }
+on.ok = "manager"
+on.partial = "manager"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.change-round]
+type = "ask"
+note = "The one round of questions a change request has."
+text = "The change to {goal.title} leaves this open. Please answer before it is worked out."
+questions = "round_questions"
+on.answered = "replan"
+
+[step.approve-change]
+type = "ask"
+note = "You approve the difference, change it or drop the request. Until then no document has changed."
+text = "{facts.change_card}"
+options = [{ id = "approve", label = "Approve" }, { id = "jira", label = "Approve and update Jira" }, { id = "redo", label = "Redo the open ticket" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop the request" }]
+offer = "change_options"
+allow_text = true
+on.approve = "adopt"
+on.jira = "texts"
+on.redo = "since"
+on.change = "change-words"
+on.drop = "request"
+on.text = "since"
+
+[step.change-words]
+type = "ask"
+note = "Your words go back to the change request."
+text = "What should be different in this change to {goal.title}?"
+questions = [{ id = "change", text = "What should be different?", allow_text = true }]
+on.answered = "since"
+
+[step.adopt]
+type = "job"
+note = "The approved drafts become the documents. The pull request of a ticket that is built again is closed."
+worker = "feature-files"
+more_inputs = "files_inputs"
+retries = 1
+then = "after_adopt"
+moves = { since = "the pull request to close was merged, or you asked for another change" }
+on.ok = "turn"
+on.partial = "turn"
+on.failed = "manager"
+on.lost = "manager"

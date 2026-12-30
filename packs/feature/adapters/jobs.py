@@ -8,7 +8,7 @@ The dev works in a git worktree of its own, on a branch of its own, made from th
 then. The reviewer gets the change as one file. The owner's checkout is never touched.
 
 Writes: `<state>/packs/feature/repo/<namespace>/` (the copy), `<state>/packs/feature/work/<namespace>/<branch>/`
-(the worktree), `<state>/results/<job>/change.diff`, and in the repo's git folder only what `git fetch`,
+(the worktree), `<state>/results/<job>/change.diff` or `since.diff`, and in the repo's git folder only what `git fetch`,
 `git worktree` and a new branch `feature/...` write there.
 """
 
@@ -117,7 +117,19 @@ class FeatureJob(NativeAdapter):
         repo = os.path.expanduser(inp["repo_path"])
         commit, note = find_commit(repo, inp["branch"])
         copy_tree(repo, commit, dest)
+        if inp.get("since"):
+            path = self._change(repo, inp["since"], commit, ctx, job)
+            note = f"{note} The change since {inp['since']}: {path or 'it could not be made, so look at the files themselves'}.".strip()
+            self.repos[job["id"]]["diff_file"] = path or "it could not be made"
         self.repos[job["id"]].update(commit=commit, repo_note=note)
+
+    @staticmethod
+    def _change(repo: str, old: str, new: str, ctx, job) -> str:
+        """The change of the repo since the last report, as a file; empty when git cannot make it."""
+        path = os.path.join(os.path.abspath(ctx.state_dir), "results", job["id"], "since.diff")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        done = _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", old, new, timeout=ARCHIVE_TIMEOUT_S)
+        return path if done is not None else ""
 
     @staticmethod
     def _drop_old(root: str, ctx) -> None:
@@ -145,6 +157,7 @@ class FeatureJob(NativeAdapter):
         if inp["role"] == "scout":
             tools += ["Grep", "Glob", "WebFetch"]
             allowed += named_files(inp.get("given") or "") + list(inp.get("source_tools") or [])
+            allowed += [f"Read(/{inp['diff_file']})"] if os.path.isabs(inp.get("diff_file") or "") else []
             hosts = [urlsplit(u).hostname for u in inp.get("links") or [] if isinstance(u, str)]
             allowed += [f"WebFetch(domain:{h})" for h in dict.fromkeys(hosts) if h]
             if inp.get("figma") and inp.get("browser_tool"):

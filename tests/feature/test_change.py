@@ -803,8 +803,10 @@ class ScriptTest(jira.TicketFilesTest):
 
     def test_a_missing_draft_stops_it_before_anything_is_written(self):
         self.draft("plan.md", "# New plan\n")
+        calls = []
         with self.assertRaisesRegex(ValueError, "no file for ticket 02"):
-            self.adopt(write=["02"], close=[PR(1)], gh=lambda *a: self.fail("nothing is closed"))
+            self.adopt(write=["02"], close=[PR(1)], gh=lambda *a: calls.append(a[1]) or '{"state": "OPEN"}')
+        self.assertEqual(calls, ["view"], "nothing is closed")
         self.assertEqual(self.doc("plan.md"), "")
 
     def test_a_pull_request_is_closed_last_and_a_merged_one_stops_it(self):
