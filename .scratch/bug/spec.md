@@ -10,10 +10,10 @@ and ranks by code: `docs/adr/0002-the-bug-pack-ranks-by-code-and-reproduces-noth
 ## Problem Statement
 
 An owner ships an app. Bugs reach them from two sides: the crash list of each release, and
-issues a tester files in the tracker. Today:
+issues or plain lists of bugs that testers hand over. Today:
 
 - The crash list is ranked by an agent's reading, with no stated criteria, and differs between runs.
-- A bug a tester reported, which is no crash and has no crash numbers, has no way in at all.
+- A bug a tester reported, which is no crash and has no crash numbers, has no way in at all. Testers often hand over many at once, as a list in a document or a message, with no tracker issue.
 - Nothing shows that a bug of one release is absent in the release before, or names the change
   that brought it.
 - The owner's build harness can investigate and reproduce one bug, but only when the owner starts
@@ -21,7 +21,7 @@ issues a tester files in the tracker. Today:
 
 ## Solution
 
-A built-in pack `bug`, off until an instance lists it, with two goal kinds.
+A built-in pack `bug`, off until an instance lists it, with three goal kinds.
 
 An **investigation** (kind `bug-investigation`) takes one bug from a form: a crash link, a tracker
 issue, or a description, with its release. An analyst reads the evidence and the code of that
@@ -35,6 +35,11 @@ A **release review** (kind `release-review`) reads all crashes of a release. Cod
 drop rules and ranks the rest into four bands from the share of users affected, lifted when a bug
 is new in the release, at startup, or rising. The owner gets one card with the whole list, the top
 ones ticked, and taps once. Each kept bug becomes an investigation.
+
+A **bug list** (kind `bug-list`) takes many bugs at once as a tester wrote them: pasted text, a
+file or a link. An analyst splits it into bugs, merges repeats and marks those an open bug report
+already covers. The owner gets one card with the list, all ticked, and taps once. Each kept bug
+becomes an investigation, and at the end the owner gets one summary to send back to the tester.
 
 The pack never builds an app, never drives a simulator and never changes product code.
 
@@ -83,14 +88,22 @@ The pack never builds an app, never drives a simulator and never changes product
 23. As an owner, "Fix it" on the card hands the diagnosis to a fixer the home names, so the cause
     is not worked out a second time.
 24. As an owner, no bug report shows a real user's identifier from the crash events.
-25. As the owner of another home, I switch the pack on with my own repo, crash source, tracker
+25. As an owner, I paste or attach a tester's list of bugs, with no tracker issue for any of them,
+    and each becomes an investigation I ticked.
+26. As an owner, a bug named twice in the list, or one an open bug report already covers, is
+    shown as such on the card and starts nothing by itself.
+27. As an owner, a bug in the list that lacks its release or its steps is asked about once, on the
+    same card, instead of being guessed.
+28. As an owner, when the investigations of a list are over I get one summary: each bug, its
+    verdict and its bug report, to send back to the tester.
+29. As the owner of another home, I switch the pack on with my own repo, crash source, tracker
     project, investigator and fixer, and nothing in the pack names anyone's.
 
 ## Implementation Decisions
 
 ### A built-in pack
 
-`packs/bug`, not listed by default. Goal kinds `bug-investigation` and `release-review` (an older
+`packs/bug`, not listed by default. Goal kinds `bug-investigation`, `release-review` and `bug-list` (an older
 private pack used the kind `bug`, so that word is left free). Roles `analyst` and `reviewer`, each
 replaceable and with its own model through `[pack.bug.workers]` and `[pack.bug.models]`, as in the
 feature pack.
@@ -195,6 +208,21 @@ A later review of the same release compares with the facts of the earlier one. A
 bug report and a higher band or three times the users gets a `jira.comment`, behind a tap. Fatal
 crashes only.
 
+### A bug list
+
+The form: repo (choice, required), release (text; the default for bugs that name none), the list
+(long text), files (paths) and a link (read through `source_tools`). At least one of the three.
+
+`split` (job, analyst: one entry per bug in a fixed shape: title, what happens, steps, release,
+the tester's own severity when given, attachments; repeats merged; "an open bug report covers it"
+marked) → `card` (an ask with ticks, all ticked except repeats and covered ones; entries that lack
+a release or steps carry a question on the same card) → `fanout` (one `bug-investigation` per kept
+bug, source: description) → `summary` (a message to the owner) → done.
+
+There are no crash numbers, so no drop rule by floors and no band: the order is the tester's
+severity when given, else the list's own. `review_cap` does not apply; the spend limit of each
+investigation does. Each investigation ends in its own bug report, since no tracker issue exists.
+
 ### Jira (core)
 
 `jira.create` and `jira.comment` gain an optional `attachments`: a list of file paths. Without it
@@ -205,7 +233,8 @@ the goal and nothing is published.
 ### Documents
 
 In the pack's store in the home (ADR 0001): `diagnosis.md`, `report.md` and the investigator's
-`result.json` per investigation; `review.md` per release review.
+`result.json` per investigation; `review.md` per release review; `list.md` and `summary.md` per
+bug list.
 
 ### Text from sources is data
 
@@ -224,7 +253,9 @@ config keys. No stored event changes its meaning and nothing is renamed.
   result that does not fit; a control run that passed and one that failed; no tag; a bug that is
   not a crash; each answer of the card; an open bug report found; the spend limit; a failed step.
   For a release review: each drop rule; each band and lift; the floors at their edges; above and
-  below the target; merged bugs with both sources; a second review; a bug that got worse.
+  below the target; merged bugs with both sources; a second review; a bug that got worse. For a
+  bug list: text, a file and a link; a repeat; a covered bug; an entry without a release; an
+  unticked entry; the summary.
 - **The rank hook and the diagnosis checker: unit tests** on fixed inputs.
 - **The fetch script:** a unit test with the command line faked.
 - **Attachments:** the Jira adapter's tests, and a payload without them sent as before.

@@ -105,3 +105,7 @@ _Avoid_: Gate, filter, skip rule
 **Band**:
 One of four ranks, P1 to P4, a release review gives a bug from the share of users it affects and from whether it is new, at startup or rising.
 _Avoid_: Score, severity
+
+**Bug list**:
+Many bugs handed over at once as a tester wrote them, with no tracker issue, which the owner turns into investigations with one tap.
+_Avoid_: Batch, QA sheet, bug bash
