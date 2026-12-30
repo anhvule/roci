@@ -5,8 +5,12 @@
 - `check`: accepts or refuses `diagnosis.md` (`check`), and makes `report.md` from an accepted one.
 - `report`: the same for a `report.md` that the analyst changed on the owner's words.
 - `review`: stores the text of a release review, which a hook made, as a document.
+- `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
+- `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
 
-It reads and writes documents through `roci doc` only. Python 3.9 can run it: it starts with the `python3` of the
+`check` and `report` also say which documents and files of the evidence may go along with the bug report (`evidence`).
+
+It reads and writes documents through `roci doc` only; the evidence it reads where it lies, because those files are sent. Python 3.9 can run it: it starts with the `python3` of the
 session's PATH.
 """
 
@@ -33,11 +37,16 @@ URL = re.compile(r"https?://\S+")
 USER = re.compile(r"[\w.+-]+@(?!\d)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 NOT_VERIFIED = "not verified: found by reading the evidence and the code, and nothing was run"
 FETCH_TIMEOUT_S = 120
+SNIFF = 8000                # a file with a zero byte this early is no text, as git decides it
 
 
 class BugFiles:
     def __init__(self, worker=None):
-        self.worker = worker
+        self.worker, self.store = worker, None
+
+    def before_start(self, job, worker, ctx):
+        """The folder of the goal's documents, for the evidence: `roci doc` gives their text, not where they lie."""
+        self.store = os.path.join(os.path.abspath(ctx.state_dir), "packs", "bug", "store", "bug-g" + job["goal"].rpartition("-")[2])
 
     def kickoff(self, job, worker):
         return ""
@@ -49,7 +58,7 @@ class BugFiles:
         return ""
 
     def extra_args(self, job, worker, agent):
-        return [os.path.abspath(__file__)]
+        return [os.path.abspath(__file__)] + ([self.store] if self.store else [])
 
     def observe(self, job, session, ctx):
         return []
@@ -209,6 +218,10 @@ def check(text, build, lines_of, names):
         bad.append("There must be the line `**Crash:** yes` or `**Crash:** no`.")
     if len(sure) != 1 or sure[0] not in CONFIDENCE:
         bad.append("There must be the line `**Confidence:** <one of {}>`.".format(", ".join(CONFIDENCE)))
+    covered = [v.strip("` ") for v in _field(top, "Covered by")]
+    d["covered"] = "" if not covered or not covered[0] or NONE.fullmatch(covered[0]) else covered[0]
+    if len(covered) > 1:
+        bad.append("There may be only one line `**Covered by:**`.")
     heads = {key: "## " + head.capitalize() for head, key in HEADS.items()}
     needed = ["what", "observation", *(["cause"] if d["verdict"] != "cannot-reproduce" else []), *NEEDS.get(d["verdict"], ())]
     bad += ["The part `{}` is missing or empty.".format(heads[k]) for k in needed if not d[k]]
@@ -252,8 +265,58 @@ def finish(text, roci):
     return {"report": {"title": title, "text": body}}
 
 
-def check_job(inputs, roci):
-    names = [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+# --- the evidence that goes along with the bug report -------------------------------------------------
+
+def _names(roci):
+    return [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+
+
+def _refused(path):
+    """Why a file cannot be attached, as the tracker's effect would refuse it; empty when it can."""
+    if not os.path.isabs(path):
+        return "it has no full path"
+    if os.path.islink(path):
+        return "it is a link"
+    if os.path.isdir(path):
+        return "it is a folder"
+    if not os.path.isfile(path):
+        return "there is no file"
+    if re.search(r'["\\\x00-\x1f]', os.path.basename(path)):
+        return "a quote, a backslash or a line break is in its name"
+    return ""
+
+
+def evidence(names, store, attachments=""):
+    """What may be attached to the bug report: `{files: [path], unchecked: [path], held: [{file, why}]}`.
+
+    `names`: the documents of the goal, of which those under `evidence/` count; `store`: the folder they lie in;
+    `attachments`: the files of the form, one path per line. A text that holds what looks like an identifier of a user
+    stays behind (`held`), as the report would be refused. A picture or a recording cannot be read for that: it goes
+    along and is named (`unchecked`)."""
+    rows = [(n, os.path.join(store, *n.split("/")) if store else "") for n in sorted(names) if n.startswith("evidence/")]
+    rows += [(line.strip(), os.path.expanduser(line.strip())) for line in attachments.splitlines() if line.strip()]
+    out = {"files": [], "unchecked": [], "held": []}
+    for name, path in dict.fromkeys(rows):
+        why, text = _refused(path) if path else "its file is not on this machine", None
+        if not why:
+            try:
+                with open(path, "rb") as f:
+                    head = f.read(SNIFF)
+                    text = None if b"\0" in head else (head + f.read()).decode("utf-8", "replace")
+            except OSError:
+                why = "it may not be read"
+        if not why and text is not None and user_ids(text):
+            why = "it holds what looks like an identifier of a user"
+        if why:
+            out["held"].append({"file": name, "why": why})
+        else:
+            out["files"].append(path)
+            out["unchecked"] += [path] if text is None else []
+    return out
+
+
+def check_job(inputs, roci, store=""):
+    names = _names(roci)
     if "diagnosis.md" not in names:
         return {"problems": ["There is no document diagnosis.md."]}
     repo = os.path.expanduser(inputs["repo_path"])
@@ -266,19 +329,106 @@ def check_job(inputs, roci):
         return {"problems": bad}
     values = {k: v for k, v in found.items() if isinstance(v, str)}
     text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], "reproduction": NOT_VERIFIED})
-    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found}
+    return {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci), "diagnosis": found,
+            "evidence": evidence(names, store, inputs.get("attachments") or "")}
 
 
-def run(inputs, roci):
-    """The data to report. `roci(*args, text="")` runs a command and returns what it printed."""
+# --- a bug list -----------------------------------------------------------------------------------
+
+LIST_FIELDS = {"from": "source", "build": "build", "severity": "severity", "issue": "issue"}
+MARK = re.compile(r"(?:(none)|(fixed)|(not a bug report)|repeat of #?(\d+)|covered by (\S.*?))\W*", re.I)
+MARKS = "none, repeat of <number>, covered by <issue>, fixed, not a bug report"
+
+
+def _value(v):
+    return "" if NONE.fullmatch(v) else v
+
+
+def _entry(n, title, lines):
+    """One bug of a list, and what is wrong with how it is written."""
+    top, parts, now = [], {}, None
+    for line in lines:
+        if line.startswith("### "):
+            now = line[4:].strip().lower()
+            parts.setdefault(now, [])
+        elif now is None:
+            top.append(line)
+        else:
+            parts[now].append(line)
+    parts = {k: "\n".join(v).strip() for k, v in parts.items()}
+    e = {"id": str(n), "title": re.sub(r"^\d+[.):]\s+", "", title)}
+    e.update({key: _value((_field(top, name.capitalize()) or [""])[0]) for name, key in LIST_FIELDS.items()})
+    said = _value((_field(top, "Mark") or [""])[0].strip("` "))
+    m = MARK.fullmatch(said) if said else None
+    e.update(mark="repeat" if m and m[4] else "covered" if m and m[5] else "fixed" if m and m[2] else "nothing" if m and m[3] else "",
+             of=(m[4] or (m[5] or "").strip()) if m else "", what=parts.get("what happens", ""), steps=_value(parts.get("steps", "")))
+    files = [re.sub(r"^[-*+]\s+", "", x.strip()) for x in parts.get("attachments", "").split("\n")]
+    e["attachments"] = [x for x in files if x and not NONE.fullmatch(x)]
+    name = "Bug {} ({})".format(n, e["title"][:80]) if e["title"] else "Bug {}".format(n)
+    bad = [] if e["title"] else ["Bug {} has no title: its heading must be `## <the bug in one line>`.".format(n)]
+    if not e["source"]:
+        bad.append("{} has no line `**From:** <the link of its message, or where it is in the file>`.".format(name))
+    if not e["what"]:
+        bad.append("{}: the part `### What happens` is missing or empty.".format(name))
+    if said and not m:
+        bad.append("{}: `**Mark:** {}` is none of: {}.".format(name, said[:80], MARKS))
+    return e, name, bad
+
+
+def parse_list(text):
+    """`({list: {title, read_to}, entries}, problems)` of a list.md in its fixed shape. The entries count from 1 in the order
+    they are written, whatever number their heading has. What an entry does not give is empty, never guessed."""
+    title, top, rows = "", [], []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## "):
+            rows.append((line[3:].strip(), []))
+        elif rows:
+            rows[-1][1].append(line)
+        elif line.startswith("# ") and not title and not any(x.strip() for x in top):
+            title = line[2:].strip()
+        else:
+            top.append(line)
+    bad, entries, names = [] if title else ["The first line must be `# <what the list is, in one line>`."], [], {}
+    for n, (head, lines) in enumerate(rows, 1):
+        e, names[str(n)], wrong = _entry(n, head, lines)
+        entries.append(e)
+        bad += wrong
+    marks = {e["id"]: e["mark"] for e in entries}
+    for e in (e for e in entries if e["mark"] == "repeat"):
+        if e["of"] == e["id"]:
+            bad.append("{} cannot be a repeat of itself.".format(names[e["id"]]))
+        elif e["of"] not in marks:
+            bad.append("{} is a repeat of {}, and there is no bug {}.".format(names[e["id"]], e["of"], e["of"]))
+        elif marks[e["of"]] == "repeat":
+            bad.append("{}: bug {} is a repeat itself: name the first one.".format(names[e["id"]], e["of"]))
+    return {"list": {"title": title, "read_to": (_field(top, "Read to") or [""])[0]}, "entries": entries}, bad
+
+
+def list_job(roci):
+    names = [line.split("  ")[0] for line in roci("doc", "list").splitlines()]
+    if "list.md" not in names:
+        return {"problems": ["There is no document list.md."]}
+    found, bad = parse_list(roci("doc", "get", "list.md"))
+    return {"problems": bad} if bad else found
+
+
+def run(inputs, roci, store=""):
+    """The data to report. `roci(*args, text="")` runs a command and returns what it printed; `store` is the folder
+    of the goal's documents."""
     if inputs["task"] == "locate":
         return locate(inputs)
     if inputs["task"] == "check":
-        return check_job(inputs, roci)
+        return check_job(inputs, roci, store)
+    if inputs["task"] == "list":
+        return list_job(roci)
     if inputs["task"] == "review":
         roci("doc", "put", inputs["name"], text=inputs["text"].rstrip() + "\n")
         return {"stored": inputs["name"]}
-    return finish(roci("doc", "get", "report.md"), roci)
+    if inputs["task"] == "summary":
+        roci("doc", "put", "summary.md", text=inputs["text"])
+        return {"stored": "summary.md"}
+    done = finish(roci("doc", "get", "report.md"), roci)
+    return done if done.get("problems") else {**done, "evidence": evidence(_names(roci), store, inputs.get("attachments") or "")}
 
 
 def _call(name, *args, text=""):
@@ -288,8 +438,9 @@ def _call(name, *args, text=""):
     return p.stdout.decode("utf-8")
 
 
-DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready.",
-        "review": "The review is stored."}
+DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
+DONE.update(list="The list is read.", summary="The summary is stored.")
+DONE.update(review="The review is stored.")
 
 
 def main():
@@ -297,7 +448,7 @@ def main():
     with urllib.request.urlopen("{}/v1/jobs/{}".format(os.environ["ROCI_URL"], os.environ["ROCI_JOB"]), timeout=30) as r:
         inputs = json.load(r)["job"]["inputs"]
     try:
-        data = run(inputs, roci)
+        data = run(inputs, roci, sys.argv[1] if len(sys.argv) > 1 else "")
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
         roci("result", "--failed", "--summary", str(e)[:500])
         return

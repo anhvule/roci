@@ -1,0 +1,265 @@
+{
+ "workflow": "bug-investigation",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Checkout",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0",
+   "crash": "https://crashes.example/c1",
+   "issue": "https://t.example/browse/ABC-7",
+   "description": "",
+   "good_release": "",
+   "attachments": ""
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": "",
+        "covered": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "evidence": {
+        "files": [
+         "/state/packs/bug/store/bug-g1/evidence/crash.md"
+        ],
+        "unchecked": [],
+        "held": []
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "comment",
+    "answer": "comment"
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-1",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.failed",
+   "actor": "core",
+   "body": {
+    "effect": "E-1",
+    "error": "the comment is there: https://t.example/browse/ABC-7?focusedCommentId=77; not attached: /state/packs/bug/store/bug-g1/evidence/crash.md to ABC-7 (Jira answered 403)",
+    "attempt": 1,
+    "retryable": false,
+    "result": {
+     "comment": "https://t.example/browse/ABC-7?focusedCommentId=77",
+     "not_attached": [
+      {
+       "ticket": "ABC-7",
+       "file": "/state/packs/bug/store/bug-g1/evidence/crash.md"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "retry",
+    "answer": "retry"
+   }
+  },
+  {
+   "type": "effect.approved",
+   "actor": "you",
+   "body": {
+    "effect": "E-2",
+    "via": "board"
+   }
+  },
+  {
+   "type": "effect.sent",
+   "actor": "core",
+   "body": {
+    "effect": "E-2",
+    "result": {
+     "comment": "https://t.example/browse/ABC-7?focusedCommentId=77"
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "RequestEffect",
+   "key": "G-1:publish:jira:1",
+   "kind": "jira.comment",
+   "payload": {
+    "ticket": "ABC-7",
+    "text": "Checkout closes the app\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+    "attachments": [
+     "/state/packs/bug/store/bug-g1/evidence/crash.md"
+    ]
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:stuck:ask:1"
+  },
+  {
+   "type": "Advance",
+   "to": "publish"
+  },
+  {
+   "type": "RequestEffect",
+   "key": "G-1:publish:jira:2",
+   "kind": "jira.comment",
+   "payload": {
+    "ticket": "ABC-7",
+    "text": "Checkout closes the app\n\n**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]",
+    "attachments": [
+     "/state/packs/bug/store/bug-g1/evidence/crash.md"
+    ],
+    "comment": "https://t.example/browse/ABC-7?focusedCommentId=77",
+    "not_attached": [
+     {
+      "ticket": "ABC-7",
+      "file": "/state/packs/bug/store/bug-g1/evidence/crash.md"
+     }
+    ]
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:publish:goto:2",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done",
+  "facts": {
+   "comment": "https://t.example/browse/ABC-7?focusedCommentId=77"
+  }
+ }
+}

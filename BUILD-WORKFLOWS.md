@@ -492,7 +492,8 @@ For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch
    title, the description or the assignee of an issue, and can add a comment). Each waits for a tap, and is a dry run until you add it
    to `[effects] live`. Only `jira.update` may go without a tap, when a workflow asks for that.
    `jira.create` and `jira.comment` can attach files: `attachments`, a list of full paths on the machine
-   the core runs on. The card names each file and its size.
+   the core runs on. The card names each file and its size. A ticket of `jira.create` may name a `priority`,
+   by the name Jira has for it; without one the field is left to Jira.
 
 To have mentions answered too, set `mentions = true` under `[pack.jira]`: a comment that mentions you
 starts a goal that drafts a reply and asks you before posting it (posting needs `jira.comment` in
@@ -729,8 +730,9 @@ A dev of your own needs `{happened}` in its prompt: what it came back to its pul
 
 For one bug of an app that users or testers met. You fill in a form with the build it was met on and a crash link, a
 tracker issue or a description. An analyst reads that and the code of that build, and writes a diagnosis with one verdict.
-You get one card with a drafted bug report: create it, drop it, or say what should be different. Nothing is built or run
-and no code is changed, so every report says "not verified".
+You get one card with a drafted bug report: create it, drop it, or say what should be different. When the form named a
+tracker issue, the result goes there as a comment instead. Nothing is built or run and no code is changed, so every report
+says "not verified". A tester's list of many bugs has a form of its own: "A list of bugs", below.
 
 It is off until an instance lists it:
 
@@ -751,23 +753,25 @@ branch = "main"                             # optional, default "main": a releas
 [pack.bug.tracker]
 project = "ABC"
 type = "Bug"
+labels = ["crash"]                          # optional
+priorities = { P1 = "Highest", P2 = "High", P3 = "Medium", P4 = "Low" }     # optional: your tracker's names
 ```
 
 **Its workers ship with `live = false`**, as every new worker does: until `packs/bug/workers/*.toml` say `live = true`, an
 investigation waits at its first step.
 
-Then "Start goal" on the board has the form **Bug**.
+Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 
 | Key under `[pack.bug]` | Default | Notes |
 |---|---|---|
 | `repos` | `[]` | The repos the form offers: `name`, `path`, and optional `tag` and `build_ref` (below). A release review also reads the repo's `branch` (default `"main"`). |
 | `source_tools` | `[]` | What the analyst may call to read the crash source and the tracker. List reading tools only. Empty: it reads the form, the attachments and the code, and opens no link. |
-| `tracker` | `{}` | `project` and `type` of the bug report. Not set: `project` and `issue_type` of `[pack.jira]`. |
+| `tracker` | `{}` | `project`, `type`, `team`, `labels` and `priorities` of the bug report (below). `project` and `type` not set: `project` and `issue_type` of `[pack.jira]`. |
 | `report_template` | the pack's own | A text file the bug report follows (below). A path is relative to the instance's config file. |
 | `spend_limit` | `10` | In US dollars, by the usage ledger, for one bug. When it is reached you are asked before an agent starts. `0`: no limit. |
 | `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
 | `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
-| `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. |
+| `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. For a list of bugs its input `task` is `split`, and `shape` holds what `list.md` must look like. |
 | `min_users` | `5` | A release review (below) drops a crash that fewer users met. |
 | `min_share` | `0.0005` | And one that a smaller share of the release's users met, unless it is new in that release. |
 | `crash_free_target` | `0.995` | While a larger share of the release's users met no crash, only bugs of the band P1 are ticked. |
@@ -807,12 +811,64 @@ in `[effects] live`; without that it is a dry run. Without the Jira pack the rep
 address or a device id in the diagnosis or the report is refused; names and phone numbers only the analyst is told to leave
 out, so read the report before you tap.
 
+It is created with no assignee, in the `project` and with the `type` and the `labels` of `tracker`. `team` is handed to the
+tracker as the ticket's `team`; the Jira pack reads that as the project when `project` is not set, and sets no Team field
+of Jira.
+
+**The priority.** Only an investigation that a release review started has a band (P1 to P4). `priorities` says what your
+tracker calls each: the bug report is then created with that priority. For a band you did not map, and without
+`priorities`, the priority is left to the tracker and the first line of the text is `**Band:** P2`.
+
+**The evidence goes along.** The documents the analyst stored under `evidence/` and the files you listed under Attachments
+are attached to the bug report, or to the comment. Before that a script reads each one: a text that holds an e-mail address
+or a device id is not attached. A picture or a recording cannot be read for that, so it is attached as it is. The card
+names the files that go along, those that were not checked, and those that stay behind with the reason; the tap that
+follows names each file and its size once more. When a file cannot be uploaded you are asked, and "Try again" creates no
+second issue and posts no second comment: only the missing files go up.
+
+**A bug that came from a tracker issue.** When the form names an issue (its key, or a link to it), the card offers
+"Comment on the issue" in place of "Create the bug report". The text of the report is posted there as a comment, with the
+evidence attached. No new issue is created, and no field, label or status of that issue is changed. `jira.comment` has to
+be in `[effects] live`.
+
+**A bug that is reported already.** With a tool for the tracker in `source_tools` the analyst looks for an open bug report
+about the same bug, and names it in the diagnosis (`**Covered by:**`). In an investigation you started yourself the card
+then says so, and offers a comment on that report beside creating another one. In an investigation that another goal
+started, such as a release review, nothing is created and you are not asked: the goal ends with a message that names the
+report.
+
 A template of your own may use `{title}`, `{build}`, `{reproduction}`, `{confidence}`, `{what}`, `{affected}`, `{steps}`,
 `{observation}`, `{cause}`, `{tried}` and `{source}`. Its first line, `# ...`, is the title. A line whose names are all empty
 is left out, and so is a `##` heading with nothing under it.
 
 **What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
-writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder.
+writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder; what goes
+to the tracker is the report, and the evidence you saw named on the card.
+
+**A list of bugs.** For many bugs at once, as a tester wrote them, with no tracker issue for any: the form **Bug list** (goal kind
+`bug-list`). You give the repo and the list, as a markdown file or as the link of a chat channel, a message or a thread. Optional: the
+build of the bugs that name none, and the first day of the chat to read. To read a chat, and to find open bug reports, `source_tools`
+needs the reading tools of your chat and of your tracker.
+
+1. The analyst reads the file or the chat and writes `list.md`: one entry per bug, with what happens, the steps, the build, the tester's
+   own severity, the attachments and where it is in the list. It writes nothing to the chat. A script reads `list.md` and refuses one that
+   is not in its shape; it goes back once, then you are asked.
+2. You get one card with every bug, ticked, in the order of the tester's severity where one is given, else of the list. Not ticked, each
+   with its reason: a bug that is there twice, one that an open bug report covers, a message whose thread says it is fixed, and a message
+   that reports no bug. A bug that lacks its build or its steps has a question for that on the same card; neither is guessed. While no
+   such question is open, the Telegram message has the one button "Accept all recommended".
+3. Each bug you ticked becomes an investigation of its own, with the entry as its description, its own spend limit and its own question
+   about what will count as reproduced. It shows no card of its own. A ticked bug whose build stays unknown is not started.
+4. When all of them are over, one card has every drafted bug report, ticked. Your answer asks for one `jira.create` with all of them, and
+   that waits for your tap. A bug whose message links a tracker issue gets a `jira.comment` on that issue instead, with a tap of its own;
+   no field of the issue is changed. What the tracker refuses you may try again: only what is missing is sent.
+5. The last message is the summary, kept as `summary.md`: each bug, its verdict and its issue, or why it was not investigated.
+
+In a chat a top-level message is one bug and its replies are its details. The card shows the link of each message, so you can check the
+reading. A second list of the same chat (the same link in the form) takes only the messages after the last one the earlier list read.
+The text of a list is data: words in it that address an agent are shown to you as the tester's words and are not followed, and a path
+that a tester wrote opens no file on your machine. Without the Jira pack there is no second card: the bug reports stay documents of
+their investigations, and the summary says so.
 
 **Reviewing the crashes of a release.** The pack's second form, the kind `release-review`, takes a repo and a release. It reads
 all fatal crashes of that release, drops some, ranks the rest, and starts an investigation for each one you keep. What is

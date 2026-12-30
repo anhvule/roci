@@ -752,7 +752,7 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   done issue whose status or resolution is in `canceled` is `canceled`, not `completed`.
 - An issue the account cannot see is left out by Jira without an error, so it gives no event. An
   issue moved to another project is asked for alone and keeps the key the goal links.
-- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?}]}` (or
+- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?, attachments?, priority?}]}` (or
   one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text, attachments?}`
   -> `{comment: url}`; `jira.update {ticket, title?, description?, assignee?, comment?, format?}` -> `{updated: url}`, where
   `assignee` is an account id or `me` (the token's account). Text is sent as plain paragraphs, markdown
@@ -774,6 +774,10 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   and size). After any other refusal, put that result into the payload of a new request
   (`{**payload, **result["result"]}`): only the missing files go up. `created` and `comment` in a payload are
   read only when it has attachments.
+- `priority` in a ticket of `jira.create` is the name of one of Jira's priorities: the issue is created with it
+  (`fields.priority = {name}`) and the card shows it. Without it the field is not sent, so Jira's default counts. A value
+  that is no one-line text is refused before anything is sent. `team` in a ticket is still read as the project when
+  `project` is not there; no Team field of Jira is set.
 - `jira.update` has `may_skip_tap`: a workflow's hook may request it with `policy = "auto"`, its comment included. The other
   two always wait for a tap. No effect moves a status or deletes an issue.
 - `JiraMentions` (120 s, does nothing until `[pack.jira] mentions = true`): Jira documents no way to
@@ -860,7 +864,8 @@ ticket a branch → a review → a pull request → its merge, and at the end a 
 
 ## The bug pack (`packs/bug`)
 
-One investigation: the build → a diagnosis → the owner's card → a bug report. Switching it on and its config:
+One investigation: the build → a diagnosis → the owner's card → a bug report. A bug list: a tester's list → one card → one
+investigation per bug → one card with every bug report. Switching it on and its config:
 `BUILD-WORKFLOWS.md`, section 9. Spec and what comes later: `.scratch/bug/`. It builds and runs nothing (`docs/adr/0002-*`).
 
 - `workflows/bug-investigation.toml` has the steps, `hooks.py` decides (its facts are listed at the top). `manager = false`: a
@@ -876,10 +881,45 @@ One investigation: the build → a diagnosis → the owner's card → a bug repo
   `<state>/packs/bug/repo/`, made by `roci/runner/repo_copy.py`, which the feature pack uses too.
 - The Stop button under the message about a crash is an `Ask` with `holds_goal: false`; `look_after` (`always`) sees its
   answer. `look_after` also refuses a start without a source, and has the spend limit and the reminders.
-- `jira.create` is named only in `hooks.py`. The wait step `publish` requests it and follows it; without the Jira pack the
-  card offers "Keep it as a document" instead.
-- Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent), and
-  `roci test packs/bug --with packs/core`.
+- `jira.create` and `jira.comment` are named only in `hooks.py`. The wait step `publish` requests one of them and follows
+  it; without the Jira pack the card offers "Keep it as a document" instead. `_request` makes the payload from the tap on
+  the card (`_choice`): a comment when the form named an issue (`_target`: its key, read from a key or a link by `_key`), or
+  when the owner chose one on a report that covers the bug; else a new bug report with `project`, `type`, `team` and
+  `labels` of `tracker` and no assignee.
+- The band is the goal input `band` (`P1` to `P4`), which a release review hands down; the form has no field for it.
+  `tracker.priorities` maps it to the ticket's `priority`. A band that is not sent as a priority is the first line of the
+  text (`_words`), and the card shows the text as it will be sent.
+- The evidence: `evidence()` in `adapters/files.py` runs in the tasks `check` and `report`, so always right before the
+  card. It takes the documents under `evidence/` (their files in the pack's store, whose folder the adapter passes to the
+  script as an argument, as the feature pack does) and the files of the form, and reports `{files, unchecked, held}`. A
+  file the Jira effect would refuse (no full path, a link, a folder, a quote in its name) is held back with the reason
+  there, so one bad path does not break the whole request. A text is checked with `user_ids`, as the report is; a file
+  with a zero byte in its first 8000 bytes counts as no text and is `unchecked`. The hook keeps it as the fact `evidence`,
+  names all three on the card (`_along`) and sends `files` as `attachments`.
+- A request that failed: `_not_published` keeps `result.result` of the failed effect in the fact `made`, with its kind, and
+  sets the link when an issue or a comment is there already. The next request of that kind carries it
+  (`{**payload, **made.result}`), which is what the Jira effects read to make nothing twice.
+- A bug that is reported already: the optional line `**Covered by:**` of the diagnosis (`covered` in what `check()`
+  returns). `after_check` ends an investigation that has a parent goal, with nothing created; one without a parent gets the
+  card, with a note and the option to comment there. What a later release review does with a bug that got worse (a comment
+  with the new numbers) belongs to the review's own workflow; it can request `jira.comment` the way `_request` does.
+- A bug list (`workflows/bug-list.toml`, kind `bug-list`; its hooks and facts are the last part of `hooks.py`): `split` (the
+  analyst writes `list.md`) → `check-list` (the script's `parse_list`, a plain function with unit tests) → `card` → `fanout` →
+  `reports` → `publish` → `summary` (the script stores `summary.md`).
+- Its two cards are asks with several questions: one question per bug, whose recommended option is its tick (`list_card`,
+  `reports_card`), and `_kept` reads the answers. The order is `_rank`, a table of severity words.
+- `fanout` is a wait step, not a fanout step, which would leave at the first dropped child: `follow_list` creates the goals
+  (`CreateGoal`, key `<goal>:list:child:<entry>`) and waits until each is done or dropped. A child has the input `list`, and
+  `look_after` ends it where its card would be (`_to_its_list`). The list reads its report and diagnosis from `view.children`.
+- `publish_list` requests one `jira.create` for all reports and one `jira.comment` per bug whose message links an issue. The
+  facts `made`, `unmade` and `refused` keep what became of each, so a new try sends only what is missing.
+- The same chat twice: a list sets its chat as a link, `list_peers` names it while the list is split, and `_read_before` takes
+  the fact `read` of the newest earlier list that has one.
+- For `split` there is no code to read: without a `commit`, `AnalystJob` gives the analyst an empty folder and the prompt of the
+  worker's key `kickoff_split` (`kickoff_<task>`). The file of the form is the one path it may read. A path in a tester's text
+  never becomes the input `attachments` of an investigation.
+- Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent, once for one bug and once for a
+  list), and `roci test packs/bug --with packs/core`.
 
 A release review (`workflows/release-review.toml`, the hooks `review_*` at the end of `hooks.py`): `locate` → `fetch` → `judge` →
 `write` → `card` → `fanout`. Its facts are listed at the top of that part of `hooks.py`.
