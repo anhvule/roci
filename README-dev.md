@@ -637,8 +637,10 @@ texts it points to and `Pack.roles` the worker per role, with the instance's mod
   emoji, ids in `<code>`, a PR · ticket · Board link line, long detail in `<blockquote
   expandable>`); `Fmt` scrubs then escapes every value and carries `[telegram] board_url`,
   `ticket_url`, `custom_emoji`. `finish(view, row_id, scrub)` scrubs again per text node, splits at
-  3800 visible units into "Full text i/n" parts, puts the footer and the buttons
-  (`t:<tg_sent id>:<index>`, `style`, copy_text) on the first part. `render_send` lays out a
+  3800 visible units into "Full text i/n" parts, puts the footer on the first part. The buttons
+  (`t:<tg_sent id>:<index>`, `style`, copy_text) go on the last part, where the reading ends; the
+  service keeps its message id as `keys` beside the row, and falls back to the first part when the
+  last cannot be sent. `render_send` lays out a
   `telegram.send` payload (`title`, `status`, `body`, `items`, `detail`, `links`).
 - `samples.py` — one sample `View` per template (titles say "SAMPLE — not a real goal");
   `python3 -m roci.telegram.samples --config instance/roci.toml [--send]` from `core/`.

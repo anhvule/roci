@@ -493,11 +493,15 @@ class TelegramService:
         with self.store.tx() as c:
             c.execute("UPDATE tg_sent SET tapped = ? WHERE id = ? AND tapped IS NULL", (label, row_id))
 
+    def _button_msgs(self, row: dict) -> tuple:
+        """The messages a tap on `row` may come from: the tracked one, and the last part of a long one."""
+        return (row["msg_id"], self._meta(row["id"]).get("keys")) if row.get("msg_id") else ()
+
     def on_tap(self, n: dict) -> None:
         qid = n.get("callback_id")
         parsed = R.parse_callback(n.get("data"))
         row = self.row(parsed[0]) if parsed else None
-        if row is None or (n.get("msg_id") is not None and row.get("msg_id") != n.get("msg_id")):
+        if row is None or (n.get("msg_id") is not None and n["msg_id"] not in self._button_msgs(row)):
             return self._answer(qid, "This button is no longer in use.")
         if row.get("tapped"):
             return self._answer(qid, f"Already chosen: {row['tapped']}")
@@ -1040,8 +1044,9 @@ class TelegramService:
                 rid = c.execute("INSERT INTO tg_sent(ts, msg_id, ref, kind, buttons, tapped) VALUES(?,?,?,?,?,?)",
                                 (now, None, ref, kind, "[]", None)).lastrowid
             out = R.finish(view, rid, self.scrub)
+            several = len(out.parts) > 1        # then the last part gets the buttons: there the reading ends
             try:
-                mid = self._send(out.parts[0], out.rows, quiet=self.quiet(view, now), reply_to=reply_to,
+                mid = self._send(out.parts[0], None if several else out.rows, quiet=self.quiet(view, now), reply_to=reply_to,
                                  thread=thread)
             except BaseException:
                 with self.store.tx() as c:
@@ -1053,10 +1058,10 @@ class TelegramService:
             self._set_meta(rid, digest=out.digest(), **(meta or {}))
             if self.console:
                 self.store.kv_set(KV_CONSOLE + str(rid), "1")
-            if len(out.parts) > 1:
+            if several:
                 self.store.kv_set(KV_PARTS + str(rid), json.dumps(
                     {"ref": ref, "kind": kind, "reply_to": mid, "next": 2, "tries": 0, "thread": thread,
-                     "parts": out.parts[1:]}, sort_keys=True))
+                     "parts": out.parts[1:], "rows": out.rows}, sort_keys=True))
                 try:
                     self.send_parts(rid)
                 except TelegramError as e:
@@ -1069,17 +1074,20 @@ class TelegramService:
     def send_parts(self, rid) -> None:
         """Send the queued parts 2..n of row `rid` in order. A failed part stays queued with the
         ones after it and the next sync tries again; a part the message itself makes fail is let
-        go after PART_TRIES. Raises the TelegramError of the part that failed."""
+        go after PART_TRIES. The last one gets the buttons; when it is let go, the first part does.
+        Raises the TelegramError of the part that failed."""
         key = KV_PARTS + str(rid)
         with self._lock:
             raw = self.store.kv_get(key)
             if not raw:
                 return
             q = json.loads(raw)
+            moves = "rows" in q         # not in the queue of an older core: its first part has the buttons
             while q["parts"]:
+                last = moves and len(q["parts"]) == 1
                 try:
-                    pm = self._send(q["parts"][0], None, quiet=True, reply_to=q["reply_to"],
-                                    thread=q.get("thread"))
+                    pm = self._send(q["parts"][0], self._rows_now(rid, q["rows"]) if last else None, quiet=True,
+                                    reply_to=q["reply_to"], thread=q.get("thread"))
                 except TelegramError as e:
                     q["tries"] += 1
                     if not _waits(e) and q["tries"] >= PART_TRIES:
@@ -1097,11 +1105,34 @@ class TelegramService:
                                                              "[]", None)).lastrowid
                 if self.console:
                     self.store.kv_set(KV_CONSOLE + str(prid), "1")
+                if last:
+                    self._set_meta(rid, keys=pm)
+                    moves = False
                 q["parts"].pop(0)
                 q["next"] += 1
                 q["tries"] = 0
                 self.store.kv_set(key, json.dumps(q, sort_keys=True) if q["parts"] else None)
+            if moves:
+                self._rows_to_first(rid, key, q)
             self.store.kv_set(key, None)
+
+    def _rows_now(self, rid, rows: list) -> list:
+        """The buttons of row `rid` as they are now: it may have been answered since it was queued.
+        `rows` when its kind is not rendered from state."""
+        row = self.row(rid)
+        view = self.view_for(row) if row else None
+        return R.finish(view, rid, self.scrub, show_buttons=not row.get("tapped")).rows if view else rows
+
+    def _rows_to_first(self, rid, key: str, q: dict) -> None:
+        """The last part could not be sent: its buttons go to the first. Tried again like a part."""
+        try:
+            self.bot.edit_rows(q["reply_to"], self._rows_now(rid, q["rows"]))
+        except TelegramError as e:
+            q["tries"] += 1
+            if _waits(e) or q["tries"] < PART_TRIES:
+                self.store.kv_set(key, json.dumps(q, sort_keys=True))
+                raise
+            self.log.warning("telegram gave up on the buttons of %s %s: %s", q["kind"], q["ref"], self.scrub(str(e)))
 
     def refresh(self, row: dict | None) -> bool:
         """Re-render a tracked message from state and edit it when it changed."""
@@ -1123,7 +1154,11 @@ class TelegramService:
             if not digest_changed and not buttons_changed:
                 return False
             if digest_changed:
-                self.bot.edit(row["msg_id"], out.parts[0], out.rows, html=True)
+                keys = self._meta(row["id"]).get("keys")
+                queued = "rows" in json.loads(self.store.kv_get(KV_PARTS + str(row["id"])) or "{}")
+                if keys:
+                    self.bot.edit_rows(keys, out.rows)
+                self.bot.edit(row["msg_id"], out.parts[0], None if keys or queued else out.rows, html=True)
                 self._set_meta(row["id"], digest=out.digest())
             if buttons_changed:
                 with self.store.tx() as c:

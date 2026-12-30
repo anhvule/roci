@@ -377,6 +377,15 @@ class Bot:
             if not any(s in str(e) for s in IGNORABLE_EDIT):
                 raise
 
+    def edit_rows(self, msg_id: int, rows=None) -> None:
+        """Change the buttons of a message, and leave its text."""
+        try:
+            self.api.call("editMessageReplyMarkup", {"chat_id": self.user_id, "message_id": msg_id,
+                                                     "reply_markup": markup(rows)})
+        except TelegramError as e:
+            if not any(s in str(e) for s in IGNORABLE_EDIT):
+                raise
+
     def answer_callback(self, callback_id: str | None, text: str = "") -> None:
         if callback_id:
             self.api.call("answerCallbackQuery", {"callback_query_id": callback_id,
@@ -410,7 +419,7 @@ class Bot:
 
 
 class ConsoleBot:
-    """The same surface with no network. `sent`, `edits` and `answers` keep what went out (`text`
+    """The same surface with no network. `sent`, `edits`, `key_edits` (buttons alone) and `answers` keep what went out (`text`
     is what the owner would read, html.to_plain; `html` the markup); `feed(update)` queues an
     update for `get_updates`. Markup Telegram would refuse (html.check) goes as plain text, as the
     live bot's fallback does (`fallback: True`). `topics` is what getMe reports; `gone` holds
@@ -424,7 +433,7 @@ class ConsoleBot:
                  topics: bool = False):
         self.out, self.user_id = out, user_id
         self.scrub = scrub or (lambda s: s)
-        self.sent, self.edits, self.answers = [], [], []
+        self.sent, self.edits, self.answers, self.key_edits = [], [], [], []
         self.calls: list = []                  # setMyCommands, setChatMenuButton, createForumTopic, …
         self.topics, self.gone = topics, set()
         self._queue: list = []
@@ -485,6 +494,10 @@ class ConsoleBot:
         r = self._render(text, html)
         self._keep(self.edits, dict(r, msg_id=msg_id, rows=rows or []))
         self._show(f"edit {msg_id}", r["text"], rows)
+
+    def edit_rows(self, msg_id: int, rows=None) -> None:
+        self._keep(self.key_edits, {"msg_id": msg_id, "rows": rows or []})
+        self._show(f"buttons {msg_id}", "", rows)
 
     def answer_callback(self, callback_id: str | None, text: str = "") -> None:
         self._keep(self.answers, {"callback_id": callback_id, "text": text})

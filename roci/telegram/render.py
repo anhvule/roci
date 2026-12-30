@@ -229,7 +229,7 @@ class View:
 @dataclass
 class Outgoing:
     parts: list                                      # HTML; parts[0] is the tracked message
-    rows: list                                       # inline keyboard rows for parts[0]
+    rows: list                                       # inline keyboard rows, for the last part
     buttons: list                                    # the scrubbed action buttons, stored in tg_sent
     html: bool = True
 
