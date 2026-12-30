@@ -361,7 +361,7 @@
   }
  ],
  "expect_goal": {
-  "state": "open",
+  "state": "waiting_you",
   "step": "jira"
  }
 }

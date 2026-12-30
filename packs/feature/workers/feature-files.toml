@@ -1,0 +1,12 @@
+# A script, no agent: it reads the ticket files for the workflow, and writes the Jira keys into them.
+# Its adapter adds the path of the script (adapters/files.py).
+name = "feature-files"
+title = "Ticket files"
+role = "Reads the ticket files of a feature, and writes the Jira keys into them."
+icon = "FIL"
+backend = "headless"
+host = "none"
+cap = 2
+live = true
+adapter = "adapters.files.TicketFiles"
+args = ["python3"]

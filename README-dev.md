@@ -732,13 +732,20 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   done issue whose status or resolution is in `canceled` is `canceled`, not `completed`.
 - An issue the account cannot see is left out by Jira without an error, so it gives no event. An
   issue moved to another project is asked for alone and keeps the key the goal links.
-- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?}]}` (or
+- `jira.create {tickets: [{ref, project | team, title, description?, type?, labels?, parent?, format?}]}` (or
   one ticket's fields at the top) -> `{created: [{ref, ticket, url}]}`; `jira.comment {ticket, text}`
-  -> `{comment: url}`. Text is sent as plain paragraphs, markdown unconverted. A `blocked_by` in a
+  -> `{comment: url}`; `jira.update {ticket, description?, assignee?, format?}` -> `{updated: url}`, where
+  `assignee` is an account id or `me` (the token's account). Text is sent as plain paragraphs, markdown
+  unconverted; `format = "markdown"` turns headings, lists, code, bold and links into Jira's own
+  (`adf_markdown`), so a tool that reads the issue back finds the same headings. A `blocked_by` in a
   ticket is not turned into a Jira link. A bad payload shows on the card as broken.
 - A write is retried only on 429 or when no connection was made. After a timeout or a 5xx it fails with
-  "check Jira"; when some tickets of one effect were created, the error names them and nothing is
-  sent again.
+  "check Jira"; when some tickets of one effect were created, the error names them, the effect's result
+  has them (`result.result.created`), and nothing is sent again. A second request for the rest should carry
+  `find_existing: true`: an issue of the same title under the same `parent` is then taken instead of
+  created. `jira.update` can be repeated without harm, so it is retried on every passing error.
+- `jira.update` has `may_skip_tap`: a workflow's hook may request it with `policy = "auto"`. The other
+  two always wait for a tap. No effect moves a status or deletes an issue.
 - `JiraMentions` (120 s, does nothing until `[pack.jira] mentions = true`): Jira documents no way to
   search for a mention, so it lists the issues updated since its last good poll (JQL `updated >= -Nm`,
   within `projects` when set, 10 minutes of overlap for the search index), reads the newest 100
@@ -774,6 +781,12 @@ its config: `BUILD-WORKFLOWS.md`, section 8.
 - A report that is not right goes back to its job with the reason, twice; then the manager gets it.
 - Documents are in the pack store's namespace `goal_docs_namespace(goal)` (`feature-g12`). A job token may
   write only there; the owner's routes are as before.
+- Tickets in Jira: the Jira pack is optional, so the workflow names `jira.create` only in `hooks.py`. The
+  second approval is one of three steps (`APPROVALS`), chosen by `_approval` from the issue type the scout
+  reported. `texts` is a script job (`feature-files`, `adapters/files.py`, no agent) that reports the text
+  of the ticket files; its `then` hook requests one `jira.create`; the wait step `jira` follows that effect;
+  the script job `keys` writes the keys into the files. A ticket that is in Jira has its key in the fact
+  `tickets[].jira`, and a later request leaves it out.
 - Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy), `tests/rehearsal/test_feature.py`
   (a running instance with the fake agent), and `roci test packs/feature --with packs/core`.
 

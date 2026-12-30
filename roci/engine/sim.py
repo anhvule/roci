@@ -8,6 +8,7 @@ A pack test is a JSON file in `<pack>/tests/`:
     {"workflow": "build-ticket",
      "goal": {"title": "…", "inputs": {…}, "links": {…}},     # optional; the goal is G-1
      "now": "2026-01-01T00:00:00Z",                             # optional start time
+     "packs": ["jira"],                                         # optional: built-in packs to load besides, for this test
      "config": {"max_items": 3},                               # optional: put on the pack's [config], for its hooks
      "events": [
         {"type": "job.leased", "job": "J-1", "body": {"runner": "r", "until": "…"}},
@@ -38,6 +39,7 @@ from ..store import Store
 from .core import Core, goal_created_event
 
 DEFAULT_NOW = "2026-01-01T00:00:00Z"
+BUILT_IN = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "packs")
 
 
 @dataclass
@@ -222,7 +224,25 @@ def run_pack_tests(pack_dir: str, extra_packs=()) -> list:
         return [SimResult(name="load", ok=False, failures=[str(e)])]
     target = os.path.abspath(os.path.expanduser(pack_dir))
     pack = next(p for p in reg.packs.values() if p.path == target)
-    return [run_test_file(reg, t) for t in pack.tests]
+    out = []
+    for t in pack.tests:
+        try:
+            more = [n for n in _packs_of(t) if n not in reg.packs]
+            r = load_packs([*extra_packs, *(os.path.join(BUILT_IN, n) for n in more), pack_dir]) if more else reg
+        except LoadError as e:
+            out.append(SimResult(name=os.path.basename(t), ok=False, failures=[str(e)]))
+            continue
+        out.append(run_test_file(r, t))
+    return out
+
+
+def _packs_of(path: str) -> list:
+    """The `packs` of a test file; none when it cannot be read (running it says why)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return list(json.load(f).get("packs") or [])
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
 
 
 def format_results(results) -> str:

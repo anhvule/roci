@@ -186,7 +186,7 @@ class RequestEffect(Command):
     kind: str
     payload: dict = field(default_factory=dict)
     job: str | None = None
-    policy: str | None = None        # override: "tap" always; "auto" only for an auto_merge job
+    policy: str | None = None        # override: "tap" always; "auto" only for a `may_skip_tap` kind or an auto_merge job
 
 
 @dataclass(kw_only=True)

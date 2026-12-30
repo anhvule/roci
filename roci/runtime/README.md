@@ -38,7 +38,7 @@ SIGTERM / SIGINT (exit 0). Services are objects with `start()` / `stop()`:
   Sends `pending` effects; a kind not in `[effects] live` gets `effect.sent{dry_run: true,
   result: {would: describe}}` and `send()` is never called. A tap effect is sent only after an
   accepted approval via telegram/board (checked again here). Failures: `effect.failed{attempt,
-  retryable}` (keys `<E>:failed:<n>`), retries after 15 s, 60 s, 240 s. `register_effect(kind,
+  retryable, result?}` (keys `<E>:failed:<n>`), retries after 15 s, 60 s, 240 s. `register_effect(kind,
   impl)` for built-in kinds (T5 registers `telegram.send`); otherwise the pack's `[[effect]]
   class`. `describe(effect_or_id)` returns `{target, draft}`, cached in kv `effect:describe:<E>`.
   An optional `solution` gives Telegram a short answer about the proposed fix. When the card

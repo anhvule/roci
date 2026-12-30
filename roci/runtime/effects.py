@@ -11,7 +11,7 @@ For each pending effect:
   done (`describe()`); `send()` is never called.
 - live -> `send(payload, ctx)`; `ctx.effect` is the effect row, whose `key` is stable across
   retries and can serve as an idempotency key. `EffectError(retryable=…)` or any other error
-  -> `effect.failed{attempt, retryable}`; the fold puts a retryable failure back to `pending`
+  -> `effect.failed{attempt, retryable, result?}`; the fold puts a retryable failure back to `pending`
   for attempts 1-3 and marks the 4th `failed`. Retries wait `RETRY_S[attempt - 1]` seconds.
 - a live kind with no implementation fails at once, not retryable.
 - `/pause all`, or a pause of its pack or goal, holds it `pending` until resumed.
@@ -34,11 +34,12 @@ from ..model import GOAL_ACTIVE, PICK_VIA, TAP_VIA, Event
 
 
 class EffectError(Exception):
-    """Raised by `Effect.send`. `retryable` says whether trying again may help."""
+    """Raised by `Effect.send`. `retryable` says whether trying again may help; `result` what the effect
+    had done before it failed, which a workflow then finds in the effect's result."""
 
-    def __init__(self, message: str = "", retryable: bool = False):
+    def __init__(self, message: str = "", retryable: bool = False, result: dict | None = None):
         super().__init__(message)
-        self.retryable = retryable
+        self.retryable, self.result = retryable, result
 
 
 RETRY_S = (15, 60, 240)
@@ -266,7 +267,7 @@ class EffectWorker:
         try:
             result = impl.send(e.get("payload") or {}, self._ctx(e))
         except EffectError as x:
-            return self._failed(e, now, attempt, str(x) or type(x).__name__, x.retryable)
+            return self._failed(e, now, attempt, str(x) or type(x).__name__, x.retryable, x.result)
         except Exception as x:
             return self._failed(e, now, attempt, f"{type(x).__name__}: {x}", True)
         try:
@@ -277,10 +278,11 @@ class EffectWorker:
                                 source=f"effect:{kind}", actor="core", key=f"{eid}:sent", ts=now))
         return "sent"
 
-    def _failed(self, e, now, attempt, error, retryable) -> str:
+    def _failed(self, e, now, attempt, error, retryable, result=None) -> str:
         msg = self._scrub(error)[:2000]
         self.store.append(Event("effect.failed", {"effect": e["id"], "error": msg, "attempt": attempt,
-                                                  "retryable": bool(retryable)},
+                                                  "retryable": bool(retryable),
+                                                  **({"result": result} if isinstance(result, dict) else {})},
                                 source=f"effect:{e['kind']}", actor="core",
                                 key=f"{e['id']}:failed:{attempt}", ts=now))
         self.log.warning("effect %s attempt %d failed: %s", e["id"], attempt, msg)

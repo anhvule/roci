@@ -150,6 +150,7 @@ class JiraFlowTest(base.FlowTest):
         self.assertEqual((job["worker"], job["inputs"]["question"]), ("feature-scout", "ABC-3"))
         self.assertEqual((job["inputs"]["links"], job["inputs"]["figma"]), ([], False))
         self.assertNotIn("figma", job["inputs"]["sources"].lower())
+        self.assertIn("The question: ABC-3", self.kickoff(job))
         self.assertEqual(self.report(failed=[{"source": "ABC-3", "kind": "jira", "why": "no access"}]), "parent")
         self.assertIn("ABC-3 could not be read: no access", self.question()["text"])
         self.say("nothing I know")
@@ -272,14 +273,13 @@ class JiraFlowTest(base.FlowTest):
 
     def test_for_a_builder_that_reads_jira_a_missing_ticket_is_asked_for(self):
         self.assertEqual(self.to_approval(text=READS, jira=""), "parent-needed")
-        self.assertEqual(self.question()["options"], [])
+        self.assertEqual([o["id"] for o in self.question()["options"]], ["drop"], "there is no way on without Jira")
         self.say("ABC-3")
         self.assertEqual(self.report(jira={"type": "Story", "level": 0}), "approve-publish")
 
     def test_a_builder_that_reads_jira_needs_the_jira_pack(self):
-        base.FlowTest.start(self, READS + base.SHOP, jira="ABC-7")
-        self.assertEqual(self.sim.goal()["state"], "parked")
-        self.assertIn("Jira pack", self.sim.store.events(type="goal.state")[-1].body["reason"])
+        with self.assertRaisesRegex(ValueError, "needs the Jira pack"):      # the core parks the goal with it
+            base.FlowTest.start(self, READS + base.SHOP, jira="ABC-7")
 
 
 class TicketFilesTest(JobDocs):

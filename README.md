@@ -15,7 +15,7 @@ bin/roci           the CLI;  bin/start.sh · stop.sh · restart.sh · roci_env.p
 packs/core         built-in: daily brief, notify, smoke
 packs/news-digest  built-in, off by default
 packs/feature      built-in, opt-in: plans a big feature with you, from its sources to a plan, a spec and tickets
-packs/jira         built-in, opt-in: watches linked Jira issues, creates issues and comments, drafts replies to mentions
+packs/jira         built-in, opt-in: watches linked Jira issues, creates issues and comments, changes issues, drafts replies to mentions
 tests/             python3 -m unittest discover -s tests -t .
 BUILD-WORKFLOWS.md guide for setting up an instance and authoring packs/workflows
 ```

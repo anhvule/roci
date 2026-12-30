@@ -200,7 +200,8 @@ on.failed = "end.parked"
 ```
 
 ### `packs/repo-check/tests/happy.json`
-A test may also carry `"config": {...}`: values over the pack's `[config]`, as an instance would set them.
+A test may also carry `"config": {...}`: values over the pack's `[config]`, as an instance would set them,
+and `"packs": ["jira"]`: built-in packs to load for this test besides those of `--with`.
 ```json
 {
   "workflow": "repo-check",
@@ -248,7 +249,7 @@ python3 core/bin/roci test packs/repo-check --with core/packs/core
 | `[settings]` | no | Checks and uses the pack's config when it loads: `check`, `files`, `roles` (below). |
 | `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
 | `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
-| `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto" }`. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
+| `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto", may_skip_tap = false }`. With `may_skip_tap = true` a hook may request a `tap` kind with `policy = "auto"`: no tap then, so only where the owner approved the same thing before. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
 
 **A form for starting a goal.** An `intake` entry with a list of `fields` gets a form under
 "Start goal" on the board: a title and one box per field, instead of the title and one text box. An
@@ -275,6 +276,7 @@ repos = [{ name = "app", path = "/path/to/app" }]
 | `label` | yes | The text over the box. |
 | `kind` | yes | `text`, `long_text`, `link` (must start with `http://` or `https://`), `links` (one per line; the input is a list) or `choice`. |
 | `required` | no | `true` stops the submit while the field is empty, with a message at the field. Default `false`. |
+| `required_from` | no | A key of the pack's `[config]`: the field is required while that key is `true`. |
 | `watch` | no | `true` also puts the value into the goal's links under the same name, so events about it reach the goal (a ticket or a PR). Default `false`. Works for any kind: a ticket key can be a `text`. |
 | `options` | for `choice` | A list of words. |
 | `options_from` | for `choice` | Instead of `options`: the key of the pack's `[config]` that holds them, a list of words or of tables with a `name`. An instance sets its own under `[pack.<name>]`. Only the names are shown, and the chosen name is the input. |
@@ -466,8 +468,9 @@ For Jira Cloud this is built in: `packs/jira` (off until you list it). To switch
    ```
 3. Give goals a link to their issue, `links = {"ticket": "ABC-12"}`: an issue key that is only in
    `inputs` or in the goal's words is not watched.
-4. In your workflows, use the effects `jira.create` and `jira.comment` (both wait for a tap). They
-   are dry runs until you add them to `[effects] live`.
+4. In your workflows, use the effects `jira.create`, `jira.comment` and `jira.update` (it changes the
+   description or the assignee of an issue). Each waits for a tap, and is a dry run until you add it
+   to `[effects] live`. Only `jira.update` may go without a tap, when a workflow asks for that.
 
 To have mentions answered too, set `mentions = true` under `[pack.jira]`: a comment that mentions you
 starts a goal that drafts a reply and asks you before posting it (posting needs `jira.comment` in
@@ -520,7 +523,8 @@ python3 core/bin/roci replay G-1 --config instance/my-roci.toml
 For a feature that is too big for one change. You fill in a form with its sources. A scout reads them
 and the repo, you are asked in rounds what is still open, and you approve first a plan, then a spec and
 a few tickets. Nothing is written into the repo: the documents are kept in the instance's state folder
-and linked from the goal. After the second approval the goal is done; no code is written yet.
+and linked from the goal. The tickets can also be created in Jira. After that the goal is done; no code
+is written yet.
 
 It is off until an instance lists it:
 
@@ -551,6 +555,9 @@ Then "Start goal" on the board has the form **Feature**.
 | `source_tools` | reading tools of hosted connectors | What the scout may call to read sources. List reading tools only. When your connectors have other names, set your own list. |
 | `browser_tool` | `""` | A tool that reads a Figma page when its connector refuses because of its limit. Without one you are asked for screenshots or a PDF. |
 | `user_settings` | `false` | `true` lets the scout load your own agent settings, for MCP servers you set up yourself. **What you allowed there, the scout may then do too.** |
+| `subtask_type` | `"Sub-task"` | What your Jira calls the issues under a story or task. In some projects it is `"Subtask"`. |
+| `builder_reads_jira` | `false` | `true` when what builds your tickets reads them from Jira (below). |
+| `ready_marker` | `""` | The words that tell such a builder that a ticket may be built. No ticket is created with them. |
 | `models.<role>` | not set | The model of a role. Not set: the agent's own default. |
 | `workers.<role>` | the pack's own | A worker of your own for a role. |
 
@@ -562,6 +569,19 @@ not read; to make the copy, Roci runs `git fetch` in your repo and touches nothi
 other three get the scout's report, the documents, and may open a file the report names. The approval
 cards say what was not read and where the documents and the code differ. What is built differently from
 the documents is always your question, never decided by an agent.
+
+**The tickets in Jira.** List the Jira pack too, and `jira.create` in `[effects] live` (without that it is a
+dry run). When the form has a Jira ticket, the second approval then also offers "Approve and create in
+Jira". Under a story or task the tickets become subtasks, under an epic child issues. If the ticket is
+itself a subtask, or could not be read, you are asked for another one. One tap creates them all, in the
+order they are built, and each ticket file gets the key of its issue (`**Jira:** ABC-12`). When you decline the
+tap, the feature goes on with the files alone. When Jira refuses, the goal is parked with the reason. Resume
+it, and the manager can go back to the step `texts`: what exists already is not created again.
+
+**A builder that reads Jira.** Set `builder_reads_jira = true` when your own builder takes its tickets from Jira.
+The form then requires the Jira ticket, and the only way on at the second approval is to create the
+tickets there. Set `ready_marker` to the words your builder waits for: they are taken out of every ticket
+that is created, so the builder cannot start one before its turn.
 
 **Which model for which role.** The scout reads a lot and decides nothing: a cheap model will do. The
 griller, planner and writer read little and decide a lot: give them a strong one.

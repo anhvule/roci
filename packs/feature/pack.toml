@@ -24,6 +24,10 @@ source_tools = [              # what the scout may call to read the sources: rea
   "mcp__claude_ai_Atlassian__getAccessibleAtlassianResources", "mcp__claude_ai_Atlassian__getJiraIssue",
 ]
 
+builder_reads_jira = false    # true: what builds your tickets reads them from Jira. A feature then needs a Jira ticket, and is always created there
+ready_marker = ""             # the words that tell such a builder a ticket may be built. No ticket is created with them
+subtask_type = "Sub-task"     # what your Jira calls the issues under a story or task ("Subtask" in some projects)
+
 [config.workers]              # role -> a worker of your own, in place of the pack's
 [config.models]               # role -> the model it runs on; not set: the agent's own default
 
@@ -43,7 +47,7 @@ workflow = "feature"
 describe = "a feature too big for one change, to be planned from its sources and cut into a few tickets"
 fields = [
   { name = "repo", label = "Repo", kind = "choice", options_from = "repos", required = true },
-  { name = "jira", label = "Jira ticket", kind = "text", watch = true },
+  { name = "jira", label = "Jira ticket", kind = "text", watch = true, required_from = "builder_reads_jira" },
   { name = "figma", label = "Figma links", kind = "links" },
   { name = "slack", label = "Slack threads", kind = "links" },
   { name = "notion", label = "Notion pages", kind = "links" },
