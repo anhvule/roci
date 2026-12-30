@@ -1,0 +1,353 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Checkout closes the app",
+         "link": "https://crashes.example/c1",
+         "users": 120,
+         "events": 360,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Checkout closes on the tablet",
+         "link": "https://crashes.example/c2",
+         "users": 110,
+         "events": 330,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c3",
+         "title": "Search hangs up on an empty word",
+         "link": "https://crashes.example/c3",
+         "users": 150,
+         "events": 450,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [
+        {
+         "ids": [
+          "c2",
+          "c1"
+         ],
+         "cause": "The total is nil for an empty basket, src/cart.py:2"
+        }
+       ],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "leave"
+     },
+     "b2": {
+      "option": "keep"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "drop",
+    "answer": "drop"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:1"
+  },
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigate:b2",
+   "kind": "bug-investigation",
+   "parent": "G-1",
+   "step": "diagnose",
+   "title": "Checkout closes the app",
+   "inputs": {
+    "repo": "shop",
+    "release": "4.2.0",
+    "review": "G-1",
+    "crash": "https://crashes.example/c1, https://crashes.example/c2",
+    "band": "P2"
+   },
+   "facts": {
+    "code": {
+     "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+     "ref": "tag v4.2.0"
+    }
+   }
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ }
+}

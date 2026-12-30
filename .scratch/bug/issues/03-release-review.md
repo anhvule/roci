@@ -10,7 +10,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Unit tests of the rank hook cover each drop rule, band, lift and the floors at their edges
 - [ ] The same numbers always give the same card

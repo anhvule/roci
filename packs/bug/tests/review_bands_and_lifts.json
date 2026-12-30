@@ -1,0 +1,396 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  },
+  "review_cap": 4
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "One in a hundred",
+         "link": "https://crashes.example/c1",
+         "users": 200,
+         "events": 600,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "One in two hundred",
+         "link": "https://crashes.example/c2",
+         "users": 100,
+         "events": 300,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c3",
+         "title": "One in a thousand",
+         "link": "https://crashes.example/c3",
+         "users": 20,
+         "events": 60,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c4",
+         "title": "At the floor",
+         "link": "https://crashes.example/c4",
+         "users": 10,
+         "events": 30,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c5",
+         "title": "New",
+         "link": "https://crashes.example/c5",
+         "users": 10,
+         "events": 30,
+         "new": true,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c6",
+         "title": "At startup",
+         "link": "https://crashes.example/c6",
+         "users": 10,
+         "events": 30,
+         "new": false,
+         "startup": true,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c7",
+         "title": "Rising",
+         "link": "https://crashes.example/c7",
+         "users": 10,
+         "events": 30,
+         "new": false,
+         "startup": false,
+         "rising": true,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c8",
+         "title": "New at startup and rising",
+         "link": "https://crashes.example/c8",
+         "users": 10,
+         "events": 30,
+         "new": true,
+         "startup": true,
+         "rising": true,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c9",
+         "title": "All three, in the first band",
+         "link": "https://crashes.example/c9",
+         "users": 250,
+         "events": 750,
+         "new": true,
+         "startup": true,
+         "rising": true,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "leave"
+     },
+     "b2": {
+      "option": "leave"
+     },
+     "b3": {
+      "option": "leave"
+     },
+     "b4": {
+      "option": "leave"
+     },
+     "b5": {
+      "option": "leave"
+     },
+     "b6": {
+      "option": "leave"
+     },
+     "b7": {
+      "option": "leave"
+     },
+     "b8": {
+      "option": "leave"
+     },
+     "b9": {
+      "option": "leave"
+     }
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:locate:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate",
+    "release": "4.2.0",
+    "branch": "main"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:fetch:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "fetch",
+    "commit": "c0ffee1234567890c0ffee1234567890c0ffee12"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:judge:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "task": "judge"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:write:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "review",
+    "name": "review.md"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:1"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done"
+ }
+}

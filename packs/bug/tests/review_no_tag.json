@@ -1,0 +1,327 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "source_tools": [
+   "mcp__crashes__list"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "missing": "There is no tag v4.2.0 in shop, and no branch or commit 4.2.0."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answer": "release/4.2"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "branch release/4.2",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Checkout closes the app",
+         "link": "https://crashes.example/c1",
+         "users": 412,
+         "events": 1236,
+         "new": true,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Search hangs up on an empty word",
+         "link": "https://crashes.example/c2",
+         "users": 130,
+         "events": 390,
+         "new": false,
+         "startup": true,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "stored": "review.md"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "b1": {
+      "option": "keep"
+     },
+     "b2": {
+      "option": "keep"
+     }
+    }
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:locate:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate",
+    "answer": ""
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:which-build:ask:1"
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:locate:job:2",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "locate",
+    "answer": "release/4.2"
+   }
+  },
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigate:b1",
+   "step": "diagnose",
+   "facts": {
+    "code": {
+     "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+     "ref": "branch release/4.2"
+    }
+   }
+  },
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigate:b2",
+   "step": "diagnose",
+   "facts": {
+    "code": {
+     "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+     "ref": "branch release/4.2"
+    }
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-2:diagnose:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "build": "4.2.0 (branch release/4.2, commit c0ffee123456)"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-3:diagnose:job:1",
+   "worker": "bug-analyst",
+   "inputs": {
+    "build": "4.2.0 (branch release/4.2, commit c0ffee123456)"
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "open",
+  "step": "fanout"
+ },
+ "expect_goals": {
+  "G-2": {
+   "state": "open",
+   "step": "diagnose"
+  },
+  "G-3": {
+   "state": "open",
+   "step": "diagnose"
+  }
+ }
+}
