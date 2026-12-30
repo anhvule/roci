@@ -1,0 +1,428 @@
+{
+ "workflow": "feature",
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "branch": "main"
+   }
+  ]
+ },
+ "goal": {
+  "title": "Shared baskets",
+  "inputs": {
+   "repo": "shop",
+   "jira": "ABC-7",
+   "figma": [
+    "https://figma.example/f1"
+   ],
+   "slack": [
+    "https://chat.example/t1"
+   ],
+   "notion": [],
+   "links": [],
+   "notes": "Two people fill one basket."
+  },
+  "links": {
+   "jira": "ABC-7"
+  }
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "read": [
+        "ABC-7",
+        "https://figma.example/f1",
+        "https://chat.example/t1"
+       ],
+       "failed": [],
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": [
+        {
+         "id": "limit",
+         "text": "How many people share a basket?",
+         "options": [
+          {
+           "id": "two",
+           "label": "Two",
+           "recommended": true
+          },
+          {
+           "id": "any",
+           "label": "Any number"
+          }
+         ]
+        },
+        {
+         "id": "name",
+         "text": "What is it called?",
+         "allow_text": true
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answers": {
+     "limit": {
+      "option": "two"
+     },
+     "name": {
+      "text": "Our basket"
+     }
+    }
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "questions": [],
+       "assumptions": [
+        "Guests cannot share."
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {}
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "abc123",
+       "not_read": [],
+       "differences": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-6",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-6",
+   "body": {
+    "session": "S-6"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-6",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "tickets": [
+        {
+         "id": "01",
+         "title": "Share a basket by link",
+         "minutes": 25,
+         "blocked_by": []
+        },
+        {
+         "id": "02",
+         "title": "Show who added what",
+         "minutes": 20,
+         "blocked_by": [
+          "01"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "approve",
+    "answer": "approve"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "step": "scout",
+   "worker": "feature-scout",
+   "agent": "claude",
+   "inputs": {
+    "role": "scout",
+    "docs": "feature-g1",
+    "repo_path": "/work/shop",
+    "branch": "main"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "grill",
+   "worker": "feature-griller",
+   "inputs": {
+    "role": "griller"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:round:ask:1",
+   "question": {
+    "text": "Shared baskets, round 1 of at most 4. Please answer these before the plan is written.",
+    "questions": [
+     {
+      "id": "limit",
+      "text": "How many people share a basket?",
+      "options": [
+       {
+        "id": "two",
+        "label": "Two",
+        "recommended": true
+       },
+       {
+        "id": "any",
+        "label": "Any number"
+       }
+      ]
+     },
+     {
+      "id": "name",
+      "text": "What is it called?",
+      "allow_text": true
+     }
+    ]
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "grill",
+   "inputs": {
+    "decided": "How many people share a basket? -> Two\nWhat is it called? -> Our basket"
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "plan",
+   "worker": "feature-planner",
+   "inputs": {
+    "role": "planner",
+    "assumptions": "- Guests cannot share."
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "compare",
+   "worker": "feature-scout",
+   "inputs": {
+    "role": "scout"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-plan:ask:1",
+   "question": {
+    "text": "The plan for Shared baskets is written (plan.md): done\nDocuments and code: no differences found.\nNot read: nothing was left out.\nAssumed:\n- Guests cannot share."
+   }
+  },
+  {
+   "type": "StartJob",
+   "step": "write",
+   "worker": "feature-writer",
+   "inputs": {
+    "role": "writer"
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:approve-tickets:ask:1",
+   "question": {
+    "text": "2 tickets for Shared baskets:\n01 Share a basket by link\n02 Show who added what (after 01)\nDocuments and code: no differences found.\nNot read: nothing was left out.\nAssumed:\n- Guests cannot share."
+   }
+  },
+  {
+   "type": "Advance",
+   "key": "G-1:approve-tickets:goto:1",
+   "to": "end.done"
+  }
+ ],
+ "expect_goal": {
+  "state": "done",
+  "step": "end.done",
+  "facts": {
+   "tickets": [
+    {
+     "id": "01",
+     "title": "Share a basket by link",
+     "minutes": 25,
+     "blocked_by": []
+    },
+    {
+     "id": "02",
+     "title": "Show who added what",
+     "minutes": 20,
+     "blocked_by": [
+      "01"
+     ]
+    }
+   ],
+   "commit": "abc123"
+  }
+ }
+}

@@ -38,7 +38,7 @@ roci/                 the package; the repo root must be on sys.path to import i
   roci/talk.py        the plan for where the owner's words to a goal go (pure)
   roci/keypress.py    a key press of the owner for a job's terminal: direct, or queued for its runner
 bin/                  the `roci` command and the start, stop and restart scripts
-packs/                the built-in packs: packs/core/, packs/jira/, packs/news-digest/
+packs/                the built-in packs: packs/core/, packs/feature/, packs/jira/, packs/news-digest/
 tests/                unittest packages, one folder per area: tests/store/, tests/engine/, tests/packs/, …
   tests/fixtures/pack_sample/   the sample pack the tests load
 ```
@@ -334,6 +334,11 @@ from events.
 also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 `space_by_input = "<key>"` groups every goal carrying that input into `<instance>-s-<slug>`
 (named `"<Display> · <slug>"`).
+
+`load_packs(..., cfg=<Config>)` (what `load_registry(cfg)` does) also applies the instance's `[pack.<name>]`:
+`Pack.config` is the merged config, and with a `[settings]` table the config is checked, `Pack.files` holds the
+texts it points to and `Pack.roles` the worker per role, with the instance's model in that worker's arguments
+(`apply_settings`). Without `cfg` a pack has its own defaults.
 
 ## The API and the CLI (`roci.api`, `roci.cli`, `bin/roci`) — T2
 
@@ -750,6 +755,27 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   Keep writes in the effects, where they wait for a tap. Claude only: codex and agy take other flags.
 - Tests: `tests/jira/` (a fake Jira behind `Ctx`'s opener; no network) and `roci test packs/jira
   --with packs/core`.
+
+## The feature pack (`packs/feature`)
+
+Plans a feature: sources → report → rounds of questions → plan → spec and tickets. Switching it on and
+its config: `BUILD-WORKFLOWS.md`, section 8.
+
+- `workflows/feature.toml` has the steps; where a finished job leads is decided by its `then` hook in
+  `hooks.py`, from what the job reported (`roci result --data`; `REPORTS` has each shape, and is put in
+  the prompt as `{report_as}`). The facts it keeps are listed at the top of `hooks.py`.
+- One worker per role. `ROLE` maps the steps to roles, and `route` asks `[settings.roles]` for the worker.
+- The scout is the only role that explores. `adapters/jobs.py` makes it a copy of the default branch
+  (`git archive`) under `<state>/packs/feature/repo/`, and gives each role its `--tools`,
+  `--allowedTools` and `--setting-sources`. The others start outside the copy on purpose: in the working
+  folder an agent may read and search without a rule. Copies of goals that are over go when the next scout starts.
+- Differences between documents and code get their ids (`D1`) from the hook. "Built differently" is made a
+  question by the hook, so no prompt can settle it. `ticket_problem` is the ticket rule.
+- A report that is not right goes back to its job with the reason, twice; then the manager gets it.
+- Documents are in the pack store's namespace `goal_docs_namespace(goal)` (`feature-g12`). A job token may
+  write only there; the owner's routes are as before.
+- Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy), `tests/rehearsal/test_feature.py`
+  (a running instance with the fake agent), and `roci test packs/feature --with packs/core`.
 
 ## The board (T6: `roci.board`)
 

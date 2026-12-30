@@ -201,10 +201,8 @@ def run_doctor(cfg, *, live: bool = False, client=None, run=None, secret=None, g
     registry = None
     try:
         if registry_loader is None:
-            from ..packs import agents_allow, agents_off, load_packs
-            registry_loader = lambda paths: load_packs(paths, import_adapters=True,  # noqa: E731
-                                                       agents_off=agents_off(cfg),
-                                                       agents_allow=agents_allow(cfg))
+            from ..packs import load_registry
+            registry_loader = lambda paths: load_registry(cfg, import_adapters=True, paths=paths)  # noqa: E731
         registry = registry_loader(cfg.pack_paths)
         r.check("packs", True, ", ".join(sorted(registry.packs)) or "none configured")
     except Exception as e:

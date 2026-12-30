@@ -40,7 +40,8 @@ from ..engine import talk as talk_apply
 from ..engine.announce import announce_text
 from ..keypress import ALLOWED_KEYS
 from ..model import (GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, TAP_VIA, VIA, WORDS_MAX, Event,
-                     GoalView, validate_inputs_set, validate_question, validate_result)
+                     GoalView, goal_docs_namespace, validate_inputs_set, validate_question,
+                     validate_result)
 from ..once import Once
 from ..packs import agent_disabled, agents_fully_off, agents_off, option_names, question_view
 from ..quota import QuotaTracker
@@ -194,7 +195,7 @@ ROUTES = [
 _COMPILED = [(m, re.compile(p + r"\Z"), h) for m, p, h in ROUTES]
 
 # Routes a request carrying a job token may use; every GET is allowed too.
-_TOKEN_ROUTES = {"job_write", "job_delegate", "put_file", "post_event"}
+_TOKEN_ROUTES = {"job_write", "job_delegate", "put_file", "post_event", "pack_store_put"}
 _TOKEN_REFUSAL = {
     "answer": "a job token cannot answer a question",
     "say": "a job token cannot speak for the owner",
@@ -2244,8 +2245,19 @@ class Api:
             headers["X-Roci-Mtime"] = str(meta["mtime"])
         return Response(200, file=path, ctype="application/octet-stream", headers=headers)
 
+    def _token_docs(self, req, pack: str, ns: str) -> str | None:
+        """A job token writes documents only in its own goal's namespace; returns the job (None: no token)."""
+        if not req.token():
+            return None
+        rec = self._token(req, (tokens.lookup(self.store, req.token()) or {}).get("job"))
+        g = self._goal(self._job(rec["job"])["goal"])
+        if (pack, ns) != (g.get("pack"), goal_docs_namespace(g)):
+            raise forbidden(f"this token writes documents only in {g.get('pack')}/{goal_docs_namespace(g)}")
+        return rec["job"]
+
     def r_pack_store_put(self, req, pack, ns, name):
         p = self._check_pack(pack)
+        job = self._token_docs(req, pack, unquote(ns))
         try:
             n = pack_store.safe_part(unquote(ns), "namespace")
             rel = files.safe_name(unquote(name))
@@ -2265,7 +2277,7 @@ class Api:
                 mtime = float(mtime_raw)
             except ValueError:
                 raise bad("mtime must be a number") from None
-        by = req.header("x-roci-by") or req.query.get("by") or None
+        by = job or req.header("x-roci-by") or req.query.get("by") or None
         exp = req.header("x-roci-expected-sha256")
         if exp is None and "expected_sha256" in req.query:
             exp = req.query.get("expected_sha256")

@@ -1972,7 +1972,7 @@
         h("a", { class: "card-goal", href: "#goal-" + q.goal }, goalTitle(goals, q.goal)),
         liveTime(q.created, "since", "age")),
       questionAgent(q),
-      h("p", { class: "lead" }, q.text),
+      h("p", { class: "lead q-lines" }, q.text),
       cardQuickLinks(goals[q.goal]),
       q.tried ? h("p", { class: "muted" }, "Already checked: " + q.tried) : null,
       blockedQuestionControls(q, "q"),
@@ -3135,7 +3135,7 @@
         h("span", { class: "card-goal" }, "Question " + q.id),
         (q.tags || []).map((t) => chip(t))),
       questionAgent(q),
-      h("p", { class: "lead" }, q.text),
+      h("p", { class: "lead q-lines" }, q.text),
       q.tried ? h("p", { class: "muted" }, "Already checked: " + q.tried) : null,
       hops.length ? h("ol", { class: "hops" }, hops.map((e) =>
         h("li", { dataset: { hop: e.body.to } }, h("b", {}, "Went to " + who(e.body.to)),

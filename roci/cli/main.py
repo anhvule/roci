@@ -20,6 +20,7 @@ import os
 import sys
 
 from .. import asks, ids
+from ..model import goal_docs_namespace
 from .client import DEFAULT_URL, Client, ClientError
 from . import text
 
@@ -34,7 +35,7 @@ OWNER_ONLY = {"answer": "answering a question", "say": "speaking for the owner",
               "edit": "updating a goal's message", "restart": "restarting Roci",
               "pause": "pausing work", "resume": "resuming paused work",
               "stop": "dropping a goal", "retry": "retrying a job", "clean": "closing a goal's sessions"}
-JOB_COMMANDS = ("result", "ask", "handoff", "progress", "title", "file", "delegate")
+JOB_COMMANDS = ("result", "ask", "handoff", "progress", "title", "file", "doc", "delegate")
 
 
 class Usage(Exception):
@@ -187,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--summary", required=True)
     c.add_argument("--output", action="append", default=[], metavar="NAME=URL")
     c.add_argument("--file", action="append", default=[], metavar="PATH")
+    c.add_argument("--data", metavar="JSON", help="a JSON object for the workflow ('-' = stdin): the output `data`")
     c.add_argument("--needs-you", action="append", default=[], metavar="TAG:TEXT")
     c.add_argument("--next", action="append", default=[], metavar="KIND:JSON")
     c.add_argument("--decided", action="append", default=[])
@@ -214,10 +216,24 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("action", choices=["put", "get"])
     c.add_argument("name")
     c.add_argument("path", nargs="?")
+    c = cmd("doc", "list, put or get the documents of this job's goal (inside a job session)")
+    c.add_argument("action", choices=["list", "put", "get"])
+    c.add_argument("name", nargs="?", help="for example plan.md or tickets/01-first.md")
+    c.add_argument("--text", help="put: the document (default: stdin)")
     return p
 
 
 # --- helpers ------------------------------------------------------------------------
+
+def _json_object(value: str, what: str) -> dict:
+    try:
+        obj = json.loads(sys.stdin.read() if value == "-" else value)
+    except ValueError as e:
+        raise Usage(f"{what}: not JSON ({e})") from None
+    if not isinstance(obj, dict):
+        raise Usage(f"{what} must be a JSON object")
+    return obj
+
 
 def _config(path, env):
     from ..config import Config, load_config
@@ -438,10 +454,9 @@ def _run_pre_build_hooks(extra: dict, client: Client, cfg, err=None) -> None:
     for packs actually loaded on the target server; fails loudly if the server is unreachable."""
     if not cfg.pack_paths:
         return
-    from ..packs import agents_allow, agents_off, load_packs
+    from ..packs import load_registry
     try:
-        reg = load_packs(cfg.pack_paths, import_adapters=False, agents_off=agents_off(cfg),
-                         agents_allow=agents_allow(cfg))
+        reg = load_registry(cfg)
     except Exception as e:  # noqa: BLE001
         _skipped("packs not loaded, no pre-build hook runs", e, err)
         return
@@ -469,10 +484,9 @@ def _ticket_input_hooks(client: Client, cfg, err=None) -> list:
     (e.g. the repo its spec names). Best effort: a pack that does not load adds nothing."""
     if not cfg.pack_paths:
         return []
-    from ..packs import agents_allow, agents_off, load_packs
+    from ..packs import load_registry
     try:
-        reg = load_packs(cfg.pack_paths, import_adapters=False, agents_off=agents_off(cfg),
-                         agents_allow=agents_allow(cfg))
+        reg = load_registry(cfg)
     except Exception as e:  # noqa: BLE001
         _skipped("packs not loaded, no ticket input hook runs", e, err)
         return []
@@ -906,7 +920,7 @@ def c_replay(a, env, out, err):
     if not os.path.exists(db):
         err.write(f"no database at {db}\n")
         return 1
-    reg = load_packs(a.pack or cfg.pack_paths)
+    reg = load_packs(a.pack or cfg.pack_paths, cfg=cfg)
     with Store.open(db, cfg.owner_actor) as st:
         if st.get_goal(a.goal) is None:
             err.write(f"unknown goal {a.goal}\n")
@@ -934,6 +948,8 @@ def c_result(a, env, out, err):
     for o in a.output:
         name, url = _pair(o, "=", "--output")
         outputs.append({"name": name, "url": url})
+    if a.data is not None:
+        outputs.append({"name": "data", "data": _json_object(a.data, "--data")})
     for path in a.file:
         name = os.path.basename(path)
         with open(path, "rb") as f:
@@ -1051,6 +1067,33 @@ def c_file(a, env, out, err):
         with open(a.path, "wb") as f:
             f.write(data)
         out.write(f"saved {a.path} ({len(data)} bytes)\n")
+    return 0
+
+
+def c_doc(a, env, out, err):
+    """The documents of the job's goal, in the pack document store (`goal_docs_namespace`)."""
+    job, _ = _job_env(env)
+    c = _client(env, token=True)
+    goal = c.get(f"/v1/goals/{c.get(f'/v1/jobs/{job}')['job']['goal']}")["goal"]
+    pack, ns = goal["pack"], goal_docs_namespace(goal)
+    if a.action == "list":
+        found = (c.pack_store_manifest(pack, ns) or {}).get("files") or {}
+        out.write("".join(f"{n}  {m.get('size')} bytes\n" for n, m in sorted(found.items())) or "no documents yet\n")
+        return 0
+    if not a.name:
+        raise Usage(f"{a.action} needs the name of a document")
+    if a.action == "put":
+        text = a.text if a.text is not None else sys.stdin.read()
+        if not text.strip():
+            raise Usage(f"{a.name}: the document is empty (give it on stdin or with --text)")
+        r = c.pack_store_put(pack, ns, a.name, text.encode("utf-8"))
+        out.write(f"stored {r['name']} in {ns} ({r['size']} bytes)\n")
+        return 0
+    got = c.pack_store_get(pack, ns, a.name)
+    if got is None:
+        err.write(f"roci doc: no document {a.name}\n")
+        return 1
+    out.write(got[0].decode("utf-8", errors="replace"))
     return 0
 
 
