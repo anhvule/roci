@@ -527,7 +527,7 @@
 
   // --- reading a workflow ---------------------------------------------------------------------
 
-  const INNER_EVENTS = new Set(["timer.set", "timer.fired", "tick", "goal.step", "goal.state", "goal.fact",
+  const INNER_EVENTS = new Set(["timer.set", "timer.fired", "tick", "goal.step", "goal.state", "goal.fact", "goal.link",
     "goal.inputs", "goal.words", "effect.sent", "effect.failed", "effect.reconciled", "session.status", "session.closed"]);
   const EVENT_WORDS = {
     "you.said": "you send a message", "you.tapped": "you tap a button",
@@ -2741,7 +2741,7 @@
         runCards.push(h("a", { class: "card run-card", href: "#goal-" + j.goal },
           h("header", { class: "card-h" }, badge("run", wordText), h("span", { class: "card-goal" }, goalTitle(goals, j.goal)),
             liveTime(j.created, "since", "age")),
-          h("p", {}, j.progress ? clip(j.progress, 240) : "Working."),
+          h("p", {}, clip(j.progress || progressOf(goals[j.goal]) || "Working.", 240)),
           h("p", { class: "muted" }, "Step “" + stepTitle(j.step) + "” on " + j.worker + (j.machine ? ", machine " + j.machine : "") + ".")));
       } else if (tone === "warn") problems.push(r);
       else if (tone !== "needs") waiting.push(r);
@@ -2750,7 +2750,8 @@
       if (busy.has(g.id) || g.state !== "open") continue;
       const [tone, wordText, text] = goalLine(g, cat, kids[g.id]);
       const r = row({ goal: g.id, current: g.id === current, data: { goalCard: g.id }, title: g.title || g.id, tone, word: wordText,
-                      text: g.announce ? clip(g.announce, 400) : text, textData: g.announce ? { announce: g.id } : null,
+                      text: g.announce || progressOf(g) ? clip(g.announce || progressOf(g), 400) : text,
+                      textData: g.announce ? { announce: g.id } : progressOf(g) ? { progress: g.id } : null,
                       ageTs: g.updated, parent: parentOf(g.id) });
       (tone === "warn" || tone === "mgr" ? problems : waiting).push(r);
     }
@@ -3033,6 +3034,7 @@
       case "goal.step": return ["Moved to step “" + stepTitle(b.to) + "”", b.reason || ""];
       case "goal.state": return ["Goal is now " + (GOAL_WORD[b.state] || ["", b.state])[1].toLowerCase(), b.reason || ""];
       case "goal.fact": return ["Noted a fact: " + (b.name || ""), ""];
+      case "goal.link": return [(b.value ? "Linked: " : "Removed the link: ") + (b.name || ""), b.value || ""];
       case "goal.inputs": return ["Goal settings changed", clip(JSON.stringify(b.set || {}), 160)];
       case "goal.words": return ["Message updated", clip(b.words || b.title || "", 160)];
       case "job.created": return ["Job queued for " + (b.worker || "?"), "Step “" + stepTitle(b.step) + "”" + (b.mode === "cleanup" ? ", cleanup" : "")];
@@ -3528,6 +3530,18 @@
     return out.slice(0, 3);
   }
 
+  // What a goal's own workflow says of how far it is: the fact `progress`, one line of text.
+  const progressOf = (g) => { const p = g && g.facts && g.facts.progress; return typeof p === "string" ? p : ""; };
+
+  function usageSection(g, u) {
+    const roles = (u && u.roles) || [];
+    if (roles.length < 2) return null;
+    return fold("use-" + g.id, "Usage by role", roles.length, h("dl", { class: "facts wide" }, roles.map((r) => fact(human(r.role), [
+      r.cost_usd > 0 ? "$" + (r.cost_usd >= 1 ? r.cost_usd.toFixed(2) : r.cost_usd.toFixed(3)) : "",
+      (r.input_tokens + r.output_tokens).toLocaleString("en-US") + " tokens", plural(r.turns, "turn"),
+    ].filter(Boolean).join(" · "), { usageRole: r.role }))), true);
+  }
+
   function goalUsageChip(u) {
     if (!u) return null;
     const bits = [];
@@ -3575,7 +3589,7 @@
     const otherQ = d.questions.filter((q) => !myQ.includes(q));
     const taps = d.effects.filter((e) => e.state === "waiting_tap");
     const otherE = d.effects.filter((e) => !taps.includes(e));
-    const others = Object.entries(facts).filter(([k]) => k !== "pr" && k !== "ticket");
+    const others = Object.entries(facts).filter(([k]) => k !== "pr" && k !== "ticket" && !(k === "progress" && progressOf(g)));
     const parkedWhy = g.state === "parked"
       ? ((evs.filter((e) => e.type === "goal.state" && (e.body || {}).state === "parked").slice(-1)[0] || {}).body || {}).reason || "" : "";
     const paused = ((st.health || {}).paused || []).includes(g.id);
@@ -3658,6 +3672,7 @@
       sto ? h("section", { class: "card story" },
         pathStrip(wf, g.step, g.state === "done"),
         g.announce ? h("p", { class: "note", dataset: { announce: g.id } }, clip(g.announce, 1500)) : null,
+        progressOf(g) ? h("p", { class: "note", dataset: { progress: g.id } }, clip(progressOf(g), 400)) : null,
         h("dl", { class: "story-l" },
           h("dt", {}, "Now"), h("dd", {}, sto.nowText),
           h("dt", {}, "Waits on"), h("dd", {}, cap(sto.waits)),
@@ -3704,6 +3719,7 @@
           h("ul", { class: "tree tree-root" }, kids.map((k) => childTree(k, cat, workers))));
       })() : null,
       relatedSection(g, d),
+      usageSection(g, d.usage),
       h("section", { class: "sec" },
         agentCtl,
         autoMergeCtl,

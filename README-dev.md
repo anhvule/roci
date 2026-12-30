@@ -272,7 +272,14 @@ goals are in the core:
   logged again every 10 minutes while it lasts (`SAY_AGAIN_S`).
 - CLI: `roci build <T…> [--stacked] [--mc <slug>]` puts `stacked: true` / `mc` in every goal's inputs.
 - Command `SetFact{goal, name, value}` → event `goal.fact{name, value}`: a hook records its own
-  goal's decision in `facts[name]` (None removes it); peers read it from the row.
+  goal's decision in `facts[name]` (None removes it); peers read it from the row. The fact `progress`, when
+  it is text, is one line that says how far the goal is: the board shows it on the goal's row and page, and
+  the goal's last Telegram message shows it in place of the last job's summary.
+- Command `SetLink{goal, name, value}` → event `goal.link{name, value}`: sets one link of a goal (None
+  removes it). From then on events about what it names reach the goal, and a goal that waits on the value
+  has it as a peer.
+- `usage` of `GET /v1/goals/<id>` has `roles`: `[{role, cost_usd, input_tokens, output_tokens, turns}]`, the
+  most expensive first. The goal's page shows them when there are at least two.
 - Peer rows also carry `sessions` (open sessions of their jobs: id, job, status, turn).
 - `SendInput.only_at = "<step>"` (in the `session.input.queued` body): the runner types it only
   while the job's goal is at that step, else appends `session.input.withdrawn{job, input_seq,
@@ -765,8 +772,8 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
 
 ## The feature pack (`packs/feature`)
 
-Plans a feature: sources → report → rounds of questions → plan → spec and tickets. Switching it on and
-its config: `BUILD-WORKFLOWS.md`, section 8.
+Plans a feature: sources → report → rounds of questions → plan → spec and tickets. Then builds it: per
+ticket a branch → a review → a pull request → its merge. Switching it on and its config: `BUILD-WORKFLOWS.md`, section 8.
 
 - `workflows/feature.toml` has the steps; where a finished job leads is decided by its `then` hook in
   `hooks.py`, from what the job reported (`roci result --data`; `REPORTS` has each shape, and is put in
@@ -787,8 +794,22 @@ its config: `BUILD-WORKFLOWS.md`, section 8.
   of the ticket files; its `then` hook requests one `jira.create`; the wait step `jira` follows that effect;
   the script job `keys` writes the keys into the files. A ticket that is in Jira has its key in the fact
   `tickets[].jira`, and a later request leaves it out.
-- Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy), `tests/rehearsal/test_feature.py`
-  (a running instance with the fake agent), and `roci test packs/feature --with packs/core`.
+- Building: `turn` → `build` → `review` → `ready` → `merge` → the next ticket. `turn` holds one feature per
+  repo: it links the goal to the repo's name, so the others of that repo are its peers, and the fact `turn`
+  says since when it waits and whether it has its turn. The fact `build` has the ticket at hand and the step
+  a retry goes to; `_next` is the one place that picks what comes next, after a merge and after a retry.
+  `_failed` retries a step once, then `stuck` asks. The wait steps have a timer to themselves
+  (`after = "60d -> <same step>"`): its `timer.set` calls their hook right after they are entered, so what
+  happened before is not missed, and `tick` repeats that every minute.
+- With a `builder` the steps are `turn` → `hand` (the script reads the ticket's file) → `mark` (only with
+  `builder_reads_jira`: one `jira.update`) → `outside` (a child goal, followed by `follow`) → `merge`.
+- `DevJob` (`adapters/jobs.py`) makes the worktree under `<state>/packs/feature/work/`, `ReviewJob` the diff
+  (`<state>/results/<job>/change.diff`). `sweep` removes worktrees that are not needed any more; the trigger
+  `worktrees` calls it every minute on the core's machine, and each dev job does before it starts. A branch
+  goes with its worktree only when the remote has its commits. Never `git worktree prune` there.
+- The trigger `pull-requests` (`adapters/pulls.py`) reports merged and closed pull requests from `gh`.
+- Tests: `tests/feature/` (hooks, prompts, allowed tools, the copy, the worktrees, the triggers),
+  `tests/rehearsal/test_feature.py` (a running instance with the fake agent and a fake `gh`), and `roci test packs/feature --with packs/core`.
 
 ## The board (T6: `roci.board`)
 

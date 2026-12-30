@@ -1,10 +1,15 @@
-"""The feature pack's worker adapter: what each of its agents reads, and what it may do.
+"""The feature pack's worker adapters: what each of its agents reads, and what it may do.
 
 The scout gets a copy of the repo's default branch, made with `git archive` in the state folder, so what
 is not merged is not read and nothing it does reaches the repo. The other roles may open a file in that
 copy. Nobody answers these agents, so what is not in `--allowedTools` is refused.
 
-Writes: `<state>/packs/feature/repo/<namespace>/` (the copy) and, in the repo, only what `git fetch` does.
+The dev works in a git worktree of its own, on a branch of its own, made from the default branch as it is
+then. The reviewer gets the change as one file. The owner's checkout is never touched.
+
+Writes: `<state>/packs/feature/repo/<namespace>/` (the copy), `<state>/packs/feature/work/<namespace>/<branch>/`
+(the worktree), `<state>/results/<job>/change.diff`, and in the repo's git folder only what `git fetch`,
+`git worktree` and a new branch `feature/...` write there.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ DOCS = ["Bash(roci doc:*)", "Bash(roci result:*)"]
 SEARCH = ("ls", "cat", "head", "tail", "grep", "rg", "find", "sed", "awk", "diff", "git")
 NOT_COPIED = (".claude/settings.local.json", "CLAUDE.local.md")     # an agent would load them as its own settings
 OVER = ("done", "dropped")
+WORK = os.path.join("packs", "feature", "work")
+NOT_FOR_DEV = ("gh pr merge", "gh pr ready")       # both are for later, and the merge is the owner's
 
 
 def _git(repo: str, *args, timeout: int = 30) -> str | None:
@@ -150,3 +157,108 @@ class FeatureJob(NativeAdapter):
             own, denied = bool(skills), ["--strict-mcp-config", "--disallowedTools=" + ",".join(f"Bash({c}:*)" for c in SEARCH)]
         return ["--tools=" + ",".join(tools), "--allowedTools=" + ",".join(allowed), *denied,
                 "--setting-sources=" + ("user" if own else "local")]
+
+
+# --- the dev and the reviewer ---------------------------------------------------------------------------
+
+def work_dir(state_dir: str, docs: str, branch: str) -> str:
+    return os.path.join(os.path.abspath(state_dir), WORK, docs, branch.partition("/")[2])
+
+
+def remove_worktree(path: str) -> None:
+    """Remove a worktree with all that is in it. Its branch goes too when a branch of the remote has its commits.
+    Never `git worktree prune`: it forgets the owner's own worktrees when their folder is away for now."""
+    repo = _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if repo:
+        branch, head = _git(path, "branch", "--show-current"), _git(path, "rev-parse", "HEAD")
+        _git(repo, "worktree", "remove", "--force", path, timeout=ARCHIVE_TIMEOUT_S)
+        if branch == f"feature/{os.path.basename(path)}" and head and _git(repo, "branch", "-r", "--contains", head):
+            _git(repo, "branch", "-D", branch)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def sweep(state_dir: str, get_goal) -> None:
+    """Remove the worktrees of features that are over, and of tickets a feature is not on any more. Those of a
+    feature the core does not know now stay."""
+    root = os.path.join(os.path.abspath(state_dir), WORK)
+    for docs in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        m = re.fullmatch(r"feature-g(\d+)", docs)
+        goal = get_goal(f"G-{m.group(1)}") if m else None
+        if not goal:
+            continue
+        now = None if goal.get("state") in OVER else ((goal.get("facts") or {}).get("build") or {}).get("branch")
+        for name in sorted(os.listdir(os.path.join(root, docs))):
+            if now != f"feature/{name}":
+                remove_worktree(os.path.join(root, docs, name))
+
+
+def make_worktree(repo: str, default: str, branch: str, path: str) -> None:
+    """A worktree of `repo` at `path` on `branch`. One that is there is used again, with what the try before
+    left in it. A new branch starts from the default branch as it is now."""
+    if _git(path, "branch", "--show-current") == branch:
+        return
+    remove_worktree(path)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    commit, note = find_commit(repo, default)
+    if note:
+        raise RuntimeError(f"{default} of {repo} could not be fetched, and a ticket starts from it as it is now")
+    _git(repo, "worktree", "remove", "--force", path)       # git may still know one whose folder went
+    there = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+    p = subprocess.run(["git", "-C", repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet",
+                        *([path, branch] if there else ["--no-track", "-b", branch, path, commit])],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=ARCHIVE_TIMEOUT_S)
+    if p.returncode != 0:
+        raise RuntimeError(f"no worktree could be made: {p.stderr.strip()[-300:]}")
+
+
+class DevJob(FeatureJob):
+    def before_start(self, job, worker, ctx) -> None:
+        inp = job["inputs"]
+        sweep(ctx.state_dir, ctx.client.get_goal)
+        path = work_dir(ctx.state_dir, inp["docs"], inp["work_branch"])
+        make_worktree(os.path.expanduser(inp["repo_path"]), inp["branch"], inp["work_branch"], path)
+        self.repos = {job["id"]: {"work_dir": path}}
+
+    def session_cwd(self, job, worker) -> str | None:
+        return self.job_inputs(job)["work_dir"]
+
+    def extra_args(self, job, worker, agent) -> list:
+        if getattr(agent, "name", None) != "claude":
+            return []
+        files = [f"{tool}(/{self.job_inputs(job)['work_dir']}/**)" for tool in ("Read", "Edit", "Write")]
+        return ["--tools=Bash,Read,Edit,Write,Grep,Glob", "--allowedTools=" + ",".join(["Bash", *files]), "--strict-mcp-config",
+                "--disallowedTools=" + ",".join(f"Bash({c}:*)" for c in NOT_FOR_DEV), "--setting-sources=project"]
+
+
+class ReviewJob(FeatureJob):
+    def before_start(self, job, worker, ctx) -> None:
+        """Write the change of the pull request to one file: what is on its branch and not on the default one."""
+        inp = job["inputs"]
+        repo, branch = os.path.expanduser(inp["repo_path"]), inp["work_branch"]
+        base, _ = find_commit(repo, inp["branch"])
+        head, _ = find_commit(repo, branch)
+        path = os.path.join(os.path.abspath(ctx.state_dir), "results", job["id"], "change.diff")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if _git(repo, "diff", "--no-ext-diff", "--no-color", f"--output={path}", f"{base}...{head}", timeout=ARCHIVE_TIMEOUT_S) is None:
+            raise RuntimeError(f"the change on {branch} could not be read")
+        if not os.path.getsize(path):
+            raise RuntimeError(f"there is no change on {branch}")
+        self.repos = {job["id"]: {"diff_file": path, "work_dir": work_dir(ctx.state_dir, inp["docs"], branch)}}
+
+    def session_cwd(self, job, worker) -> str | None:
+        return None
+
+    def extra_args(self, job, worker, agent) -> list:
+        if getattr(agent, "name", None) != "claude":
+            return []
+        inp = self.job_inputs(job)
+        return ["--tools=Bash,Read", "--allowedTools=" + ",".join([*DOCS, f"Read(/{inp['diff_file']})", f"Read(/{inp['work_dir']}/**)"]),
+                "--strict-mcp-config", "--disallowedTools=" + ",".join(f"Bash({c}:*)" for c in SEARCH), "--setting-sources=local"]
+
+
+class Worktrees:
+    """The trigger that removes worktrees nobody needs any more. It reports no events."""
+
+    def poll(self, cursor, ctx):
+        sweep(ctx.config.state_dir, ctx.state.get_goal)
+        return [], cursor

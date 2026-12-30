@@ -3,6 +3,7 @@ of the home), the worktrees, the watch of the pull requests, and the script that
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -171,9 +172,9 @@ class OwnBuilderTest(BuildCase):
         self.assertEqual((self.goal()["state"], self.reason()), ("done", "all 3 tickets are merged"))
         self.assertEqual([(t["state"], t["pr"]) for t in self.goal()["facts"]["tickets"]], [("merged", PR(n)) for n in (1, 2, 3)])
         told = self.told()
-        self.assertEqual(len(told), 4)
+        self.assertEqual(len(told), 3, "that the goal is done is told by the core")
         self.assertIn(PR(2), told[1])
-        self.assertIn("finished", told[3])
+        self.assertEqual(self.goal()["facts"]["progress"], "All 3 tickets are merged.")
 
     def test_it_requests_no_merge_and_nothing_else_outside(self):
         self.approve(tickets=[ONE])
@@ -345,6 +346,12 @@ class TurnTest(BuildCase):
         self.sim.feed({"type": "tick"})
         self.assertEqual((self.goal(a)["state"], self.at(b)), ("parked", "turn"))
 
+    def test_one_that_was_parked_while_it_waited_is_passed_over(self):
+        a, b, c = self.approve(), self.approve(), self.approve()
+        self.sim.feed({"type": "goal.state", "goal": b, "actor": "you", "body": {"state": "parked"}})
+        self.finish(a, 1)
+        self.assertEqual((self.at(b), self.at(c)), ("turn", "build"))
+
     def test_two_repos_build_together(self):
         a, b = self.approve("shop"), self.approve("docs")
         self.assertEqual([self.at(a), self.at(b)], ["build", "build"])
@@ -450,13 +457,6 @@ class OutsideBuilderTest(BuildCase):
         self.assertEqual(self.hand(), "outside")
         self.assertEqual(len(self.sim.store.list_goals(parent="G-1")), 2)
 
-    def test_a_kind_no_pack_has_stops_the_feature_at_its_start(self):
-        reg = base.load('[pack.feature.builder]\nkind = "no-such-kind"\n' + SHOP)
-        sim = Simulator(reg)
-        self.addCleanup(sim.store.close)
-        with self.assertRaisesRegex(ValueError, "no-such-kind"):
-            sim.start_goal("feature", inputs={"repo": "shop"})
-
 
 class JiraBuilderTest(OutsideBuilderTest):
     """That builder reads its tickets from Jira. (The tests of the base class hold for it too.)"""
@@ -495,7 +495,7 @@ class JiraBuilderTest(OutsideBuilderTest):
             self.assertEqual(self.hand(), "outside")
             u = self.updates()[-1]
             self.assertEqual((u["policy"], u["payload"]), ("auto", {
-                "ticket": f"ABC-{n + 10}", "assignee": "me", "format": "markdown", "description": self.TEXTS[t["id"]] + "\nGo now\n"}))
+                "ticket": f"ABC-{n + 10}", "assignee": "me", "format": "markdown", "description": self.TEXTS[t["id"]] + ("\nBlocked by: 01: Share a basket\n" if t is TWO else "") + "\nGo now\n"}))
             self.assertEqual(self.child()["inputs"]["ticket"], f"ABC-{n + 10}")
             self.end("done", PR(n))
             self.pull("merged", n)
@@ -519,9 +519,6 @@ class JiraBuilderTest(OutsideBuilderTest):
         self.assertIn("Jira answered 403", self.reason())
         self.assertEqual(self.sim.store.list_goals(parent="G-1"), [])
 
-    def test_a_kind_no_pack_has_stops_the_feature_at_its_start(self):
-        pass        # the same as without Jira
-
 
 class ConfigTest(unittest.TestCase):
     def test_the_defaults(self):
@@ -537,6 +534,13 @@ class ConfigTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(LoadError) as cm:
                 base.load(text)
             self.assertIn(f"home.toml: pack.feature.{key}: ", str(cm.exception))
+
+    def test_a_kind_no_pack_has_stops_the_feature_at_its_start(self):
+        reg = base.load('[pack.feature.builder]\nkind = "no-such-kind"\n' + SHOP)
+        sim = Simulator(reg)
+        self.addCleanup(sim.store.close)
+        with self.assertRaisesRegex(ValueError, "no-such-kind"):
+            sim.start_goal("feature", inputs={"repo": "shop"})
 
     def test_a_model_for_the_dev_and_the_reviewer(self):
         reg = base.load('[pack.feature.models]\ndev = "usual"\nreviewer = "strong"')
@@ -640,6 +644,25 @@ class WorktreeTest(base.AllowedTest):
             self.goals["G-1"] = keep
             self.assertEqual(self.BRANCH in self.git("branch"), not push)
 
+    def test_the_owners_own_worktrees_and_branches_stay(self):
+        away = os.path.join(self.root, "on-a-drive")
+        self.git("worktree", "add", "-q", "-b", "theirs", away)
+        self.git("branch", "theirs-too")
+        os.rename(away, away + "-unplugged")
+        self.dev()
+        shutil.rmtree(self.WORK)
+        self.dev()
+        self.assertEqual(self.git("branch", "--show-current", cwd=self.WORK), self.BRANCH, "a folder that went is made again")
+        self.git("remote", "add", "origin", self.repo)
+        self.git("fetch", "-q", "origin")
+        self.git("switch", "-q", "theirs-too", cwd=self.WORK)       # what a dev is told not to do
+        self.goals["G-1"] = {"state": "done"}
+        self.assertFalse(self.sweep())
+        self.assertIn("theirs-too", self.git("branch"))
+        os.rename(away + "-unplugged", away)
+        self.assertEqual(self.git("branch", "--show-current", cwd=away), "theirs")
+        self.assertEqual(self.git("status", "--porcelain", cwd=away), "")
+
     def test_a_folder_that_is_no_worktree_goes_and_the_repo_around_it_stays(self):
         self.git("init", "-q", "-b", "feature/of-the-home", self.state)
         os.makedirs(self.WORK)
@@ -691,7 +714,7 @@ class WatchTest(unittest.TestCase):
         return subprocess.CompletedProcess(argv, 0, json.dumps({"number": 4, "title": "T", "url": argv[3], "state": state}), "")
 
     def goal(self, url, workflow="feature", **more):
-        gid = self.store.append(Event("goal.created", {"kind": "k", "workflow": workflow, "links": {"pr": url} if url else {}})).goal
+        gid = self.store.record(Event("goal.created", {"kind": "k", "workflow": workflow, "links": {"pr": url} if url else {}})).goal
         self.store.append(Event("goal.fact", {"name": "pr", "value": {"url": url, "state": "open", **more}}, goal=gid))
         return gid
 
@@ -743,14 +766,18 @@ class ScriptTest(unittest.TestCase):
 
         def gh(*args):
             calls.append(args)
-            return json.dumps({"state": "OPEN", "isDraft": True, **pull})
-        self.assertEqual(self.files.run({"task": "ready", "pull_request": PR(1)}, None, gh=gh), {})
+            return json.dumps({"state": "OPEN", "isDraft": True, "headRefName": "feature/g1-01-share", **pull})
+        self.assertEqual(self.files.run({"task": "ready", "pull_request": PR(1), "work_branch": "feature/g1-01-share"}, None, gh=gh), {})
         return [c[:2] for c in calls]
 
     def test_a_draft_is_marked_ready_and_one_that_is_no_draft_or_not_open_is_left(self):
         self.assertEqual(self.ready(), [("pr", "view"), ("pr", "ready")])
         self.assertEqual(self.ready(isDraft=False), [("pr", "view")])
         self.assertEqual(self.ready(state="MERGED"), [("pr", "view")])
+
+    def test_a_pull_request_of_another_branch_is_not_marked(self):
+        with self.assertRaisesRegex(ValueError, "not the pull request of feature/g1-01-share"):
+            self.ready(headRefName="feature/somebody-elses")
 
     def test_the_path_of_the_file_goes_to_an_outside_builder(self):
         def roci(*args, text=""):

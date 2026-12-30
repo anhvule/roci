@@ -1,8 +1,9 @@
-# A script, no agent: it reads the ticket files for the workflow, and writes the Jira keys into them.
+# A script, no agent: it reads the ticket files for the workflow, writes the Jira keys into them, and marks a
+# pull request ready with `gh`.
 # Its adapter adds the path of the script (adapters/files.py).
 name = "feature-files"
 title = "Ticket files"
-role = "Reads the ticket files of a feature, and writes the Jira keys into them."
+role = "Reads the ticket files of a feature, writes the Jira keys into them, and marks its pull requests ready."
 icon = "FIL"
 backend = "headless"
 host = "none"

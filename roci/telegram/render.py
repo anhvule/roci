@@ -663,7 +663,9 @@ def render_result(goal: dict, job: dict | None = None, fmt: Fmt | None = None,
         title = str(ticket["title"])                  # a bare ticket id says nothing; its title does
     lines = [f.head("failed" if failed else "result", f"{'Failed' if failed else 'Result'} {f.id(goal['id'])}"),
              f.t(short(title, 300))]
-    text = str(r.get("summary") or "")
+    # a workflow that says itself how far the goal is (the fact `progress`) says more than its last job
+    said = (goal.get("facts") or {}).get("progress")
+    text = said if isinstance(said, str) and said and not failed else str(r.get("summary") or "")
     if answered:
         text = _ASK_TAIL.sub("", text)
     summary = f.detail(text)

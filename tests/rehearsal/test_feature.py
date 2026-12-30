@@ -116,7 +116,8 @@ class FeatureTest(RehearsalCase):
             home.wait_event("goal.state", lambda e: e["goal"] == goal and e["body"]["state"] == "done", timeout=60)
 
             d = home.client.get(f"/v1/goals/{goal}")
-            self.assertEqual({f["name"] for f in d["files"]},
+            self.assertEqual({f["name"] for f in d["files"] if f["source"] == "job"}, {"change.diff"}, "what each review read")
+            self.assertEqual({f["name"] for f in d["files"] if f["source"] == "store"},
                              {"plan.md", "report.md", "spec.md", "tickets/01-limit.md", "tickets/02-list.md"})
             jobs = sorted(d["jobs"], key=lambda j: int(j["id"][2:]))
             self.assertEqual([j["step"] for j in jobs], ["scout", "grill", "grill", "plan", "compare", "write",

@@ -560,13 +560,13 @@
    }
   },
   {
+   "type": "RequestEffect",
+   "kind": "telegram.send"
+  },
+  {
    "type": "Advance",
    "key": "G-1:ready:goto:1",
    "to": "merge"
-  },
-  {
-   "type": "RequestEffect",
-   "kind": "telegram.send"
   },
   {
    "type": "Advance",
