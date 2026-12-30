@@ -2,6 +2,8 @@
 reads answers, and holds the fields the view draws from. (The browser test renders the views
 themselves when a Chrome is installed.)"""
 
+from roci.config import parse_config
+
 from ._util import OWNER, BoardCase, expected_transitions
 
 
@@ -83,6 +85,30 @@ class ViewData(BoardCase):
         self.assertEqual([i["workflow"] for i in pack["intake"]], [i["workflow"] for i in self.reg.pack("sample").intake])
         for key in ("title", "description", "schedules", "on_event", "idle_ask"):
             self.assertIn(key, pack)
+
+    def test_packs_carry_the_fields_of_the_start_form(self):
+        def rows():
+            pack = next(p for p in self.c.get("/v1/workflows")["packs"] if p["name"] == "sample")
+            return {i["kind"]: i for i in pack["intake"]}
+        # an entry without fields reads as it did
+        self.assertEqual(rows()["sample"], {"kind": "sample", "workflow": "sample-flow",
+                                            "describe": "Split a sample goal into parts"})
+        fields = {f["name"]: f for f in rows()["sample-form"]["fields"]}
+        self.assertEqual(fields["ticket"], {"name": "ticket", "label": "Ticket", "kind": "link",
+                                            "required": True, "watch": True})
+        self.assertEqual(fields["notes"], {"name": "notes", "label": "Notes", "kind": "long_text",
+                                           "required": False, "watch": False})
+        self.assertEqual(fields["size"]["options"], ["small", "large"])
+        # options from the pack's config: only the names leave the core
+        self.assertEqual((fields["place"]["options"], fields["place"]["options_from"]), (["north", "south"], "places"))
+        self.assertNotIn("/srv/north", str(rows()))
+        # the instance's `[pack.sample]` is on top; a list of plain words works too
+        for places, want in (('["east"]', ["east"]), ('[{ name = "west" }, { path = "/x" }, 3]', ["west"]),
+                             ("[]", []), ('"x"', [])):
+            with self.subTest(places=places):
+                self.srv.api.config = parse_config(f"[pack.sample]\nplaces = {places}\n")
+                got = {f["name"]: f for f in rows()["sample-form"]["fields"]}
+                self.assertEqual(got["place"]["options"], want)
 
     def test_decisions(self):
         dec = self.c.get("/v1/events", type="manager.decided", limit=1000)["events"]

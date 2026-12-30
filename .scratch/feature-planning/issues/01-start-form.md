@@ -9,7 +9,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A pack with fields shows a form on the board; submitting it creates a goal whose inputs and links hold the values
 - [ ] A required field left empty stops the submit with a message at the field
