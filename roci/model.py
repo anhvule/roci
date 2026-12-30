@@ -545,7 +545,7 @@ class Pack:
     name: str
     version: str
     path: str
-    intake: list = field(default_factory=list)       # [{kind, workflow, describe}]
+    intake: list = field(default_factory=list)       # [{kind, workflow, describe, fields?}]
     answerer: str | None = None
     space: Any = "shared"                            # "per_goal" | "shared" | {kind: policy, default: policy}
     space_by_input: str | None = None                # input key whose slug gives a shared project space

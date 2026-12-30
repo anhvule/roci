@@ -593,6 +593,8 @@ button.face:hover { border-color: var(--line-2); }
 .sheet-f { display: flex; flex-direction: column; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field > span { font-size: var(--t-xs); font-weight: 650; color: var(--ink-2); }
+.field-err { color: var(--bad); font-size: var(--t-xs); font-weight: 500; overflow-wrap: anywhere; }
+.field [aria-invalid=true] { border-color: var(--bad); }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .check-row { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; font-size: var(--t-sm); color: var(--ink); cursor: pointer; }
 .check-row input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--btn); flex: none; }

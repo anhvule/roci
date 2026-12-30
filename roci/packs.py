@@ -540,16 +540,17 @@ def bind_worker(w: WorkerDef, agent: AgentDef | None, role: str | None = None) -
 
 # --- pack.toml -------------------------------------------------------------------------
 
-def _rows(data, key, path, required: tuple):
+def _rows(data, key, path, required: tuple, where: str = ""):
+    """The tables under `key`. `where` is what an error puts before the key (`intake[0].`)."""
     rows = data.get(key, [])
     if not isinstance(rows, list):
-        raise _err(path, key, "must be a list of tables")
+        raise _err(path, where + key, "must be a list of tables")
     for i, r in enumerate(rows):
         if not isinstance(r, dict):
-            raise _err(path, f"{key}[{i}]", "must be a table")
+            raise _err(path, f"{where}{key}[{i}]", "must be a table")
         for k in required:
             if not isinstance(r.get(k), str) or not r[k]:
-                raise _err(path, f"{key}[{i}].{k}", "is required")
+                raise _err(path, f"{where}{key}[{i}].{k}", "is required")
     return [dict(r) for r in rows]
 
 
@@ -559,10 +560,60 @@ _SPACE_GROUP = re.compile(r"[a-z][a-z0-9-]{0,23}")
 _SPACE_INPUT = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 
+# A field of an intake entry's start form (`fields`, optional): the board draws one box per field and
+# sends the values as the goal's inputs under these names.
+FIELD_KINDS = ("text", "long_text", "link", "links", "choice")
+_FIELD_KEYS = {"name", "label", "kind", "required", "watch", "options", "options_from"}
+_FORM_INPUTS = ("agent", "ai", "machine")     # inputs the board's form sets with its own selectors
+
+
+def _check_fields(entry: dict, path: str, where: str) -> None:
+    rows = _rows(entry, "fields", path, ("name", "label", "kind"), where)
+    seen = set()
+    for i, f in enumerate(rows):
+        at = f"{where}fields[{i}]"
+        unknown = set(f) - _FIELD_KEYS
+        if unknown:
+            raise _err(path, f"{at}.{sorted(unknown)[0]}", "unknown key for a field")
+        name, kind = f["name"], f["kind"]
+        if not _SPACE_INPUT.fullmatch(name):
+            raise _err(path, f"{at}.name", "must be an input key name (a-z 0-9 _)")
+        if name in _FORM_INPUTS:
+            raise _err(path, f"{at}.name", f"{name!r} is an input the form itself sets")
+        if name in seen:
+            raise _err(path, f"{at}.name", f"{name!r} is there twice")
+        seen.add(name)
+        if kind not in FIELD_KINDS:
+            raise _err(path, f"{at}.kind", f"unknown kind {kind!r} (want one of {', '.join(FIELD_KINDS)})")
+        for k in ("required", "watch"):
+            if not isinstance(f.get(k, False), bool):
+                raise _err(path, f"{at}.{k}", "must be true or false")
+        given = [k for k in ("options", "options_from") if k in f]
+        if kind != "choice":
+            if given:
+                raise _err(path, f"{at}.{given[0]}", "only a choice has options")
+            continue
+        if len(given) != 1:
+            raise _err(path, f"{at}.options", "a choice needs either options or options_from")
+        if "options_from" in f:
+            _str(f, "options_from", path, f"{at}.options_from")
+        elif not _str_list(f["options"], path, f"{at}.options"):
+            raise _err(path, f"{at}.options", "needs at least one")
+
+
+def option_names(value) -> list:
+    """The options a choice field takes from a pack config value: a list of words, or of tables
+    with a `name` (only the name is an option). Anything else gives none."""
+    names = [x.get("name") if isinstance(x, dict) else x for x in (value if isinstance(value, list) else [])]
+    return [n for n in names if isinstance(n, str) and n]
+
+
 def parse_pack_toml(data: dict, path: str, folder: str) -> Pack:
     name = _str(data, "name", path, "name")
     version = str(data.get("version", "0"))
     intake = _rows(data, "intake", path, ("kind", "workflow"))
+    for i, it in enumerate(intake):
+        _check_fields(it, path, f"intake[{i}].")
     answerer = _str(data, "answerer", path, "answerer", required=False)
     space = data.get("space", "shared")
     space_by_input = _str(data, "space_by_input", path, "space_by_input", required=False)

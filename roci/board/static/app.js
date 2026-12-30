@@ -2116,6 +2116,85 @@
     bg.replaceChildren();
   }
 
+  // The start form of an intake entry with `fields`: a title and one box per field. Every field is
+  // an input of the new goal, an empty one too ("" or []), so a workflow can name it in a template;
+  // a `watch` field with a value is a link of the goal as well.
+  function fieldsForm(entry, showErr, selectors, hint) {
+    const LINK = /^https?:\/\/\S+$/i;
+    const list = (el) => el.value.split(/\s+/).filter(Boolean);
+    const box = (f, i) => {
+      const data = f.title ? { quickField: "title" } : { formField: f.name };
+      const err = h("small", { class: "field-err", id: "field-err-" + i, dataset: { fieldError: f.name }, hidden: true });
+      const attrs = { dataset: data, "aria-label": f.label, "aria-required": f.required ? "true" : null, "aria-describedby": err.id };
+      const el = f.kind === "choice"
+        ? h("select", attrs, h("option", { value: "" }, f.required ? "Choose…" : "None"),
+            (f.options || []).map((o) => h("option", { value: o }, o)))
+        : f.kind === "links" || f.kind === "long_text" ? h("textarea", Object.assign({ rows: "3" }, attrs))
+        : h("input", Object.assign({ type: f.kind === "link" ? "url" : "text" }, attrs));
+      const say = (msg) => {
+        err.textContent = msg;
+        err.hidden = !msg;
+        if (msg) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+      };
+      el.addEventListener("input", () => say(""));
+      el.addEventListener("change", () => say(""));
+      const value = () => (f.kind === "links" ? list(el) : el.value.trim());
+      const problem = () => {
+        const v = value();
+        if (!v.length) return f.required ? (f.kind === "choice" ? "Choose one." : "Fill this in.") : "";
+        const bad = f.kind === "link" || f.kind === "links" ? [].concat(v).find((x) => !LINK.test(x)) : null;
+        return bad ? "“" + clip(bad, 60) + "” is not a link (it must start with http:// or https://)." : "";
+      };
+      const unset = f.options_from && !(f.options || []).length
+        ? h("small", { class: "muted", dataset: { fieldHint: f.name } },
+            "No options yet. Set [pack." + entry.pack + "] " + f.options_from + " in the instance config.")
+        : null;
+      const row = h("label", { class: "field" },
+        h("span", {}, f.label + (f.required ? "" : " (optional)") + (f.kind === "links" ? ", one link per line" : "")),
+        el, unset, err);
+      return { f, el, row, say, value, problem };
+    };
+    const title = box({ name: "title", label: "Title", kind: "text", required: true, title: true }, 0);
+    const boxes = entry.fields.map((f, i) => box(f, i + 1));
+    const inputs = (which) => Object.fromEntries(boxes.filter(which).map((b) => [b.f.name, b.value()]));
+    const picked = () => {
+      const o = {};
+      for (const el of selectors.querySelectorAll("select")) if (el.value) o[el.dataset.quickField] = el.value;
+      return o;
+    };
+    const submit = h("button", { type: "submit", class: "primary", dataset: { quickSubmit: "goal" } }, icon("plus"), "Start goal");
+    const form = h("form", {
+      class: "sheet-f", novalidate: true, dataset: { quickForm: "fields" },
+      onsubmit: async (e) => {
+        e.preventDefault();
+        showErr("");
+        const all = [title, ...boxes];
+        for (const b of all) b.say(b.problem());
+        const first = all.find((b) => b.problem());
+        if (first) { first.el.focus(); return; }
+        submit.disabled = true;
+        try {
+          const r = await post("v1/goals", {
+            kind: entry.kind, title: title.value(), inputs: Object.assign(inputs(() => true), picked()),
+            links: inputs((b) => b.f.watch && b.value().length), words: title.value(),
+          });
+          closeQuickSheet();
+          toast("Started " + (r.goal || "goal"));
+          if (r && r.goal) location.hash = "goal-" + r.goal;
+          else refreshNow();
+        } catch (err) {
+          showErr(err.message);
+          submit.disabled = false;
+        }
+      },
+    },
+      title.row, boxes.map((b) => b.row), selectors.childElementCount ? selectors : null, hint,
+      h("div", { class: "actions" }, submit, h("button", { type: "button", onclick: closeQuickSheet }, "Cancel")));
+    // What the routing preview is asked with: it travels in a URL, so no long text.
+    form.hintInputs = () => inputs((b) => b.f.kind !== "long_text");
+    return form;
+  }
+
   async function openQuickSheet(initialMode) {
     const bg = $("#sheet");
     if (!bg) return;
@@ -2135,7 +2214,7 @@
       for (const it of p.intake || []) {
         if (!it || !it.kind || seen.has(it.kind)) continue;
         seen.add(it.kind);
-        kinds.push({ kind: it.kind, describe: it.describe || "" });
+        kinds.push({ kind: it.kind, describe: it.describe || "", fields: it.fields || [], pack: p.name });
       }
     }
     if (!kinds.length) {
@@ -2324,7 +2403,13 @@
           }, 250);
         };
 
-        if (pickedKind === "ticket") {
+        if (cur && (cur.fields || []).length) {
+          const form = fieldsForm(cur, showErr, h("div", { class: "field-row" }, agentSel, machSel), hint);
+          form.addEventListener("change", () => paintHint(form.hintInputs));
+          fieldsBox.replaceChildren(form);
+          paintHint(form.hintInputs);
+          setTimeout(() => form.querySelector("input").focus(), 0);
+        } else if (pickedKind === "ticket") {
           const ticketsIn = h("input", { type: "text", placeholder: "e.g. TCK-101, TCK-102", "aria-label": "Ticket IDs",
                                          dataset: { quickField: "tickets" } });
           const slugIn = h("input", { type: "text", placeholder: "Optional task slug", "aria-label": "Task slug",

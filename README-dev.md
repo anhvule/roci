@@ -777,6 +777,13 @@ Jira Data Center is not supported: it has no `issue/bulkfetch` and takes no Atla
   a step's effects are its `enter` list, its own `effect`, and `fires`; `moves` adds the exits
   only a hook takes. Workers are grouped by `harness`, else `cap_group`, else the name without
   its agent suffix; no worker, agent or workflow name is in the page's code.
+- The start form: an intake row of `/v1/workflows` carries `fields` only when the pack's entry has
+  some (`Api._intake_row`; `required` and `watch` are filled in, `options_from` is resolved to
+  `options` with `packs.option_names`, names only, so nothing else of a pack's config leaves the
+  core). `fieldsForm` in `app.js` draws it (`data-quick-form="fields"`, `data-form-field`,
+  `data-field-error`, `data-field-hint`), checks it and posts to `v1/goals`: every field in `inputs`,
+  the filled `watch` ones in `links` too. The route itself does not know the fields. A kind whose
+  entry has fields gets this form also when the kind is `ticket`. The keys: `BUILD-WORKFLOWS.md`.
 - The Workers page is the crew: one card per harness (`data-harness`, state in `data-crew`:
   `work`, `queue`, `out`, `free`, `off`), in sections by the worker file's `team` (else the pack's
   title). A card reads `title`, `role` and `icon` from the first worker of the harness that has
