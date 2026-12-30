@@ -957,7 +957,13 @@ needs the reading tools of your chat and of your tracker.
 4. When all of them are over, one card has every drafted bug report, ticked. Your answer asks for one `jira.create` with all of them, and
    that waits for your tap. A bug whose message links a tracker issue gets a `jira.comment` on that issue instead, with a tap of its own;
    no field of the issue is changed. What the tracker refuses you may try again: only what is missing is sent.
-5. The last message is the summary, kept as `summary.md`: each bug, its verdict and its issue, or why it was not investigated.
+   Each bug report is made as that of one investigation: unassigned, with the `project`, `type`, `team` and `labels` of `tracker`, and
+   with the evidence that passed the check attached. The comment has the text of the comment of one investigation, and its evidence
+   too. The card names the files under each report, and those that stay behind. A list gives no band, so no priority is set. A report
+   whose bug an open bug report covers is on the card without a tick, with that report named: nothing is created for it unless you
+   tick it.
+5. The last message is the summary, kept as `summary.md`: each bug, its verdict and its issue, or why it was not investigated. When the
+   tracker did not take a file, the issue or the comment is there and the summary names the file.
 
 In a chat a top-level message is one bug and its replies are its details. The card shows the link of each message, so you can check the
 reading. A second list of the same chat (the same link in the form) takes only the messages after the last one the earlier list read.
@@ -1009,6 +1015,14 @@ the card. The review is done when all of them are over, however each ended.
 
 A later review of the same repo and release raises only what is new or moved up a band. A bug that an earlier review had in the
 same band or a better one is listed as such, without a tick.
+
+**A bug that got worse.** When a later review gives a bug a better band than an earlier one did, and the investigation that an
+earlier review started for it ended in a bug report, no second investigation starts. The review requests one `jira.comment` on that
+bug report with the new numbers, which waits for your tap, and lists the bug under "Worse than in an earlier review, with a bug
+report already". The card with the ticks follows when you have tapped or declined, and says what became of the comment; a comment
+you declined or the tracker refused is not asked for again. Without the Jira pack the card says that no comment is posted, and
+nothing is requested. When the analyst marks such a crash as covered by an open bug report, it is not dropped for that: the review
+knows the report and compares the band itself.
 
 ---
 
