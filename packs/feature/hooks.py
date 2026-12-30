@@ -56,7 +56,7 @@ Only in a feature that started with a core that has all of these (`watched`): on
 
 import re
 
-from roci.ids import add_seconds, parse_duration, seconds_between
+from roci.ids import parse_duration, seconds_between
 from roci.model import (GOAL_FINAL, JOB_ACTIVE, Advance, Ask, CancelJob, CreateGoal, MessageGoal, RequestEffect, SetFact, SetGoalState,
                         SetLink, WithdrawQuestion, goal_docs_namespace, validate_question)
 
@@ -1301,7 +1301,7 @@ def _over_meanwhile(view) -> list:
         return []
     stop = [CancelJob(job=j["id"], reason="its pull request is over") for j in view.jobs if j["state"] in JOB_ACTIVE and j["step"] == view.step]
     asked = [c.question for c in out if isinstance(c, WithdrawQuestion)]
-    return stop + [c for c in _withdraw(view, "its pull request is merged") if c.question not in asked] + out
+    return stop + [c for c in _withdraw(view, "its pull request is over") if c.question not in asked] + out
 
 
 def _money(usd) -> str:
@@ -1310,11 +1310,11 @@ def _money(usd) -> str:
 
 def _over_limit(view) -> list:
     """Before an agent starts: at the spend limit the owner is asked. A job that runs is never cut."""
-    step, by = _pack(view).config["spend_limit"], view.children
+    step = _pack(view).config["spend_limit"]
     limit = max(step, view.facts.get("limit") or 0) if step else 0
     if not limit or not (view.step in ROLE or view.step == "hand") or view.job_by_key(view.key("job")):
         return []
-    own = [view.id, *(c["id"] for c in by if c["kind"] != view.kind)]      # not the goal that goes on with a finished feature
+    own = [view.id, *(c["id"] for c in view.children if c["kind"] != view.kind)]      # not the goal that goes on with a finished feature
     spent = sum(view.spent.get(g, 0) for g in own)
     if spent < limit:
         return []
@@ -1373,7 +1373,7 @@ def _ask_turn(view, now) -> list:
         let = q and turn.get("has") and q["state"] == "answered" and q.get("option") == "let"
         return old + ([SetFact(goal=view.id, name="turn", value={"since": now, "has": False}, key=f"{key}:let")] if let else [])
     asks = view.step == "merge" or any(x["key"] == view.key("ask") for x in _for_owner(view))
-    if not asks or now < add_seconds(view.entered_ts, parse_duration(_pack(view).config["turn_after"])):
+    if not asks or seconds_between(now, view.entered_ts) < parse_duration(_pack(view).config["turn_after"]):
         return old
     repo, title = _repo(view)["name"], view.goal.get("title")
     behind = [p for p in view.peers if p["workflow"] == view.goal["workflow"] and p["step"] == "turn" and p["state"] == "open"
