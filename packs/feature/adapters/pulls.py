@@ -16,7 +16,7 @@ EVENTS = {"MERGED": "github.pr.merged", "CLOSED": "github.pr.closed"}
 FIELDS = "state,url,number,title"
 MORE = ",headRefOid,mergeable,reviews,statusCheckRollup"
 ASKS = {"CHANGES_REQUESTED": "asks for changes", "COMMENTED": "left comments"}      # an approval needs no work
-WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")       # anyone may review a public pull request; these may also change the repo
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")       # anyone may review a public pull request; these belong to the repo or its organisation
 FAILED = ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR")
 TEXT_MAX = 2000
 

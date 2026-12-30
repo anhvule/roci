@@ -31,7 +31,7 @@
 **What was decided**
 
 - The watcher says what is there now, not what is new. It writes the reviews, failed checks and conflict it finds into the fact `pr.found`, and the feature remembers the ids of what its dev came back for. A review that stays on the pull request brings the dev back once; a check that fails on a new commit is new. An event that comes twice, late, or together with a merge changes nothing.
-- A review counts only from someone who may write to the repo. Anyone may review a public pull request, and those words would start an agent. An approval settles what its author asked for before.
+- A review counts only from the owner, a member of the organisation or a collaborator of the repo (not each of them may write to it). Anyone may review a public pull request, and those words would start an agent. An approval settles what its author asked for before.
 - The text of a review or a check is data. It goes into the prompts of the dev and the reviewer, never into a command, and never counts as the owner's words, so no link or path in it is opened as a source.
 - A change the dev does not make starts a change request. What the dev did besides is reviewed first when you drop the request.
 - When the owner merges or closes the pull request while the dev is back at it, the dev is stopped. Merged goes on with the next ticket, closed asks as before.
@@ -71,3 +71,12 @@
 - A feature that is parked, or waits at the manager, is not asked whether it keeps its turn. There a retry could go on building beside the next one.
 - A worker of the home for the role `dev` needs `{happened}` in its prompt to know what it came back for.
 - The pack suites of the homes, CI and the pull request were not done here, so those boxes are not ticked.
+
+### After the review
+
+A review found one bug and some small points:
+
+- Two messages to a finished feature at the same moment started a feature that nothing of this ticket applied to: the second message was read before `always` was called, and the first job started without the fact `watched`. Such a feature now has the fact from the moment it is created. Has a test that failed first. (Calling `always` in that pass too is no way out: with a merge in the same pass it leaves the question about the pause open.)
+- An entry of `found` without an id, from a home's own watcher, is left out. Before, it raised. Has a test that failed first.
+- Whose review counts is said more exactly here, in the guide and in the CHANGELOG. A single comment at a line of the code, also the owner's own, counts as a review.
+- Left as it is: the spend of a job that ran again under the same id is counted once, with its last run.

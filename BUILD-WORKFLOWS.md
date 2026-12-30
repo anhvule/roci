@@ -630,7 +630,7 @@ comes back to the same branch and pull request, once for each of these:
 
 | What | When |
 |---|---|
-| review | Someone who may write to the repo asks for changes or leaves a review with comments. An approval brings nobody back, and settles what its author asked for before. |
+| review | The owner, a member of the organisation or a collaborator of the repo asks for changes or leaves a review with comments. The code host counts a single comment or reply at a line of the code as a review too, also your own. An approval brings nobody back, and settles what its author asked for before. |
 | checks | A check failed on the newest commit. |
 | conflict | It conflicts with the branch it goes into. |
 

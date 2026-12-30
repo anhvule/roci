@@ -1175,7 +1175,7 @@ def _come_back(view, found, b, event) -> list:
     """The pack's own builder goes back to its pull request, once for each thing that happened there."""
     if not _watched(view) or _pack(view).config["builder"]:
         return []
-    new = {kind: [x for x in _dicts(found.get(kind)) if x.get("id") not in (b.get("seen") or [])] for kind in ("review", "checks", "conflict")}
+    new = {kind: [x for x in _dicts(found.get(kind)) if x.get("id") and x["id"] not in (b.get("seen") or [])] for kind in ("review", "checks", "conflict")}
     if not any(new.values()):
         return []
     happened = "\n".join([f"{kind}:\n" + "\n".join(f"- {' '.join(str(x.get('text')).split())}" for x in xs) for kind, xs in new.items() if xs])
@@ -1857,7 +1857,8 @@ def _reopen(view, text) -> CreateGoal:
     keep = {k: f[k] for k in ("commit", "unread", "assumptions", "parent", "phases", "named", "gone") if f.get(k)}
     return CreateGoal(kind=view.kind, title=view.goal.get("title") or "", parent=view.id, inputs=view.inputs, words=text, by="you", step="take-over",
                       facts={**keep, "tickets": _tickets_now(view), "differences": diffs, "before": _decided(view), "plan_given": True,
-                             "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "own": [text], "by": "owner", "back": "end.dropped",
+                             # `look_after` is not called in a pass that takes words, and the first one may: another message can be there
+                             "watched": True, "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "own": [text], "by": "owner", "back": "end.dropped",
                                                                           "known": [d["id"] for d in diffs if d.get("kind")]},
                              "progress": f"Goes on from {view.id}. A change request is worked on."})
 

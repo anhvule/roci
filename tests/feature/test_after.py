@@ -52,6 +52,11 @@ class PullRequestTest(AfterCase):
         self.approve()
         self.built(1)
 
+    def test_what_a_homes_own_watcher_reports_without_an_id_is_left_out(self):
+        self.sim.feed({"type": "github.pr.changed", "body": {"url": PR(1), "found": {"review": [{"text": "Rename it."}]}}})
+        self.assertEqual((self.at(), self.goal()["state"]), ("merge", "open"))
+        self.assertEqual(self.happens(review=[("r1", "Rename it.")]), "build")
+
     def test_each_kind_brings_the_builder_back_to_the_same_pull_request(self):
         for i, (kind, word) in enumerate((("review", "review"), ("checks", "checks"), ("conflict", "conflict"))):
             with self.subTest(kind):
@@ -716,6 +721,23 @@ class OlderTest(AfterCase):
             self.assertEqual(self.report("failed"), "stuck")
             self.assertNotIn("builder runs", self.question()["text"])
             self.assertEqual(self.tap("retry"), "build")
+
+
+class FirstPassTest(AfterCase):
+    """What a new feature needs from the start is there also when words reach it before its first job."""
+    tickets = (ONE,)
+
+    def test_two_messages_at_once_to_a_finished_feature_start_one_that_is_looked_after(self):
+        a = self.approve()
+        self.built(1)
+        self.pull("merged", 1)
+        self.sim.feed({"type": "goal.step", "goal": a, "body": {"to": "end.done"}})
+        self.send("Mail it too.", "k1", a)
+        self.send("And print it.", "k2", a)
+        self.sim.step()
+        self.assertEqual((self.at("G-2"), len(self.sim.store.list_jobs(goal="G-2"))), ("take-over", 1))
+        self.assertIs(self.facts("G-2").get("watched"), True)
+        self.assertEqual(self.facts("G-2")["said"], ["And print it."])
 
 
 class KeysTest(unittest.TestCase):
