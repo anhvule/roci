@@ -383,7 +383,7 @@
      },
      {
       "id": "b5",
-      "text": "5. Thanks for the build\nIt says thanks, and reports no bug.\nBuild: not named.\nFrom: https://chat.example/c/1/p/105\nNot ticked: it reports no bug.",
+      "text": "5. Thanks for the build\nIt says thanks, and reports no bug.\nBuild: 4.2.0 (the build of the form).\nFrom: https://chat.example/c/1/p/105\nNot ticked: it reports no bug.",
       "options": [
        {
         "id": "yes",

@@ -40,3 +40,16 @@ fields = [
   { name = "good_release", label = "Last good release", kind = "text" },
   { name = "attachments", label = "Attachments (paths on this machine, one per line)", kind = "long_text" },
 ]
+
+# A tester's list of bugs, handed over at once: each bug the owner ticks becomes a `bug-investigation` (workflows/bug-list.toml).
+[[intake]]
+kind = "bug-list"
+workflow = "bug-list"
+describe = "a tester's list of bugs, as a markdown file or a chat channel, to be turned into investigations"
+fields = [
+  { name = "repo", label = "Repo", kind = "choice", options_from = "repos", required = true },
+  { name = "build", label = "Build of the bugs that name none (a release, a build number, a branch or a commit)", kind = "text" },
+  { name = "file", label = "The list as a markdown file (its path on this machine)", kind = "text" },
+  { name = "channel", label = "Or a chat channel, a message or a thread (its link)", kind = "text" },
+  { name = "since", label = "First day of the chat to read (empty: all of it, or from where the last list of it ended)", kind = "text" },
+]

@@ -116,6 +116,10 @@ class ParseTest(unittest.TestCase):
         fixed = self.parse(LIST.replace("**Mark:** covered by ABC-7", "**Mark:** Fixed"))[0]
         self.assertEqual((fixed["entries"][2]["mark"], fixed["entries"][2]["of"]), ("fixed", ""))
 
+    def test_a_title_keeps_a_number_that_belongs_to_it(self):
+        got, problems = self.parse(LIST.replace("## 4. Thanks for the build", "## 404 is shown after login").replace("not a bug report", "n/a"))
+        self.assertEqual((problems, got["entries"][3]["title"], got["entries"][3]["mark"]), ([], "404 is shown after login", ""))
+
     def test_what_is_not_given_is_empty_and_never_guessed(self):
         e = self.parse()[0]["entries"]
         self.assertEqual((e[1]["build"], e[1]["severity"], e[1]["steps"], e[1]["attachments"]), ("", "", "", []))
@@ -327,6 +331,10 @@ class CardTest(ListTest):
                       entry(6, severity="odd")])
         self.assertEqual(list(self.parts()), ["b3", "b4", "b5", "b1", "b2", "b6"])
 
+    def test_a_number_in_other_words_is_no_severity(self):
+        self.to_card([entry(1, severity="seen by 2 testers on 4.2.0"), entry(2, severity="Severity: 3"), entry(3, severity="S1")])
+        self.assertEqual(list(self.parts()), ["b3", "b2", "b1"])
+
     def test_what_is_missing_is_asked_on_the_same_card_and_never_guessed(self):
         self.to_card([entry(1, build=""), entry(2, "The total is wrong", steps=""), entry(3, "Thanks", mark="nothing", build="", steps=""),
                       entry(4, "Search is slow", mark="fixed", build="", steps="")], build="")
@@ -359,6 +367,13 @@ class CardTest(ListTest):
         self.investigate("G-2", verdict="not-code", do="- Set the tax table.")
         self.assertEqual(self.step(), "summary")
         self.assertIn("1. Checkout closes the app: not investigated (its build is not known)", self.jobs("summary")[-1]["inputs"]["text"])
+        self.assertIn("2 bugs in the list, 1 investigated.", self.jobs("summary")[-1]["inputs"]["text"])
+
+    def test_a_ticked_repeat_without_a_build_takes_that_of_the_bug_it_repeats(self):
+        self.to_card([entry(1, build="812"), entry(2, "The app is gone when I pay", mark="repeat", of="1", build="")], build="")
+        self.assertEqual(list(self.parts()), ["b1", "b2"], "a repeat is not asked about")
+        self.answer(b2="yes")
+        self.assertEqual([c["inputs"]["release"] for c in self.children()], ["812", "812"])
 
     def test_a_question_that_waits_is_said_again(self):
         self.to_card([entry(1)])
@@ -409,7 +424,7 @@ class FanoutTest(ListTest):
         self.to_card([entry(1)])
         self.answer()
         self.assertEqual(self.investigate("G-2"), "done")
-        self.assertEqual([q["key"].split(":")[1] for q in self.sim.store.list_questions(goal="G-2")], ["agree"])
+        self.assertEqual([q["key"].split(":")[1] for q in self.sim.store.goal_view("G-2", []).questions], ["agree"])
         self.assertEqual(self.facts("G-2")["report"]["title"], "Checkout closes the app")
         self.assertIn("G-1", self.facts("G-2")["progress"])
         self.assertEqual(self.effects("jira.create", "G-2"), [])

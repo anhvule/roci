@@ -127,7 +127,7 @@
    "type": "StartJob",
    "key": "G-2:split:job:1",
    "inputs": {
-    "sources": "- Chat: https://chat.example/c/1\n- Only messages after: 2026-12-29 14:02, https://chat.example/c/1/p/101\n- The build of bugs that name none: 4.2.0"
+    "sources": "- Chat: https://chat.example/c/1\n- Only messages after: 2026-12-29 14:02, https://chat.example/c/1/p/101 (the last one an earlier list read)\n- The build of bugs that name none: 4.2.0"
    }
   }
  ],
