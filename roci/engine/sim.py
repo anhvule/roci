@@ -8,6 +8,7 @@ A pack test is a JSON file in `<pack>/tests/`:
     {"workflow": "build-ticket",
      "goal": {"title": "…", "inputs": {…}, "links": {…}},     # optional; the goal is G-1
      "now": "2026-01-01T00:00:00Z",                             # optional start time
+     "config": {"max_items": 3},                               # optional: put on the pack's [config], for its hooks
      "events": [
         {"type": "job.leased", "job": "J-1", "body": {"runner": "r", "until": "…"}},
         {"type": "@advance", "by": "6m"},                       # move the clock, run the core
@@ -29,7 +30,7 @@ from __future__ import annotations
 import copy
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .. import ids
 from ..model import Event, Workflow
@@ -157,10 +158,20 @@ def _match(expected: list, actual: list, mode: str) -> list:
     return fails
 
 
+def _with_config(registry, workflow: str, config: dict):
+    """The registry with `config` on the config of the workflow's pack: what its hooks see."""
+    p = registry.packs[registry.workflow(workflow).pack]
+    reg = copy.copy(registry)
+    reg.packs = {**registry.packs, p.name: replace(p, config={**p.config, **config})}
+    return reg
+
+
 def run_test(registry, test: dict, name: str = "test") -> SimResult:
     """Run one test dict (the JSON format above) in a fresh simulator."""
     res = SimResult(name=name, ok=False)
     try:
+        if "config" in test:
+            registry = _with_config(registry, test["workflow"], test["config"])
         sim = Simulator(registry, now=test.get("now", DEFAULT_NOW))
         events = list(test.get("events", []))
         if not (events and events[0].get("type") == "goal.created"):

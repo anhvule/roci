@@ -35,7 +35,8 @@ stays and one `telegram.send` (same key) says so.
 A wait step also hands its `do` hook the view's `peer_events` (events of goals this goal waits
 on, `Workflow.peers`) whose type is in `for`; they never take an `on` transition. Once a hook
 returns an `Advance` keyed `goto`, later events of the batch are not looked at. A job step's
-`more_inputs` hook adds keys to the rendered inputs; a fanout step with `start_all` creates every
+`more_inputs` hook adds keys to the rendered inputs, and its `then` hook is called when the job is over
+(not for a lost one that is retried): an `Advance` keyed `goto` it returns wins over `on`. A fanout step with `start_all` creates every
 child at once (its `blocked_by` is still checked for unknown ids and cycles; the children's own
 workflow decides when they start).
 
@@ -303,19 +304,23 @@ class _Eval:
         outcome = self._outcome(job)
         if outcome is None:
             if step.do:
-                self._run_job_do(step, job)
+                self._run_job_hook(step.do, job)
             return
         if outcome == "lost" and (job.get("attempt") or 1) <= step.retries:
             self.out.append(RetryJob(key=self.k(f"retry:{job.get('attempt') or 1}"), job=job["id"]))
             return
+        if step.then:
+            self._run_job_hook(step.then, job)
+            if any(isinstance(c, Advance) and c.key == self.k("goto") for c in self.out):
+                return
         self.goto(step.on[outcome], f"job {job['id']} {outcome}")
 
-    def _run_job_do(self, step, job) -> None:
-        got = self.hook(step.do)(self.v, job, self.now) or []
+    def _run_job_hook(self, name: str, job) -> None:
+        got = self.hook(name)(self.v, job, self.now) or []
         for i, c in enumerate(got):
             c = command_from_dict(c) if isinstance(c, dict) else c
             if not isinstance(c, Command):
-                raise EngineError(f"hook {step.do} returned {type(c).__name__}, not a command")
+                raise EngineError(f"hook {name} returned {type(c).__name__}, not a command")
             if not c.key:
                 c.key = self.k(f"do:{job['id']}:{i}")
             if not getattr(self.wf, "manager", True):
@@ -511,7 +516,7 @@ class _Eval:
 
     def _manager(self, step) -> None:
         """One AgentTurn per visit. After entry, a job of this goal that reaches an outcome takes
-        its own step's transition (the manager's `retry_job` worked); a reopen, or an outcome with
+        its own step's transition, or that of its `then` hook (the manager's `retry_job` worked); a reopen, or an outcome with
         no transition, gets a further AgentTurn keyed by the event's seq. While a retried job of a
         `job` step is still active, that step's `do` hook keeps running so live watches and
         handoffs still work. An optional event hook can move the goal before the manager runs.
@@ -542,6 +547,12 @@ class _Eval:
             if outcome == "lost" and own is not None and attempt <= own.retries:
                 more.append(RetryJob(key=self.k(f"retry:{job['id']}:{attempt}"), job=job["id"]))
                 continue
+            if own is not None and own.then:
+                self._run_job_hook(own.then, job)
+                went = next((c for c in self.out if isinstance(c, Advance) and c.key == self.k("goto")), None)
+                if went is not None:
+                    went.via = went.via or own.id
+                    return
             target = own.on.get(outcome) if own is not None else None
             if target is None or target == "manager":
                 more.append(self._agent_again(ev, f"job {job['id']} {outcome}"))
@@ -553,7 +564,7 @@ class _Eval:
                 continue
             own = self.wf.steps.get(job.get("step"))
             if own is not None and own.type == "job" and own.do:
-                self._run_job_do(own, job)
+                self._run_job_hook(own.do, job)
         self.out.append(AgentTurn(key=self.k("agent"), agent="manager", goal=self.gid,
                                   reason=v.entered_reason or f"goal at step {v.step}"))
         self.out.extend(more)

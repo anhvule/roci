@@ -417,6 +417,7 @@ class Step:
     payload: dict = field(default_factory=dict)
     items: str | None = None
     more_inputs: str | None = None                   # job: hook (view) -> dict merged into inputs
+    then: str | None = None                          # job: hook (view, job, now) -> commands, when the job is over
     start_all: bool = False                          # fanout: create every child at once
     note: str | None = None                          # one plain sentence for people (the board)
     fires: list = field(default_factory=list)        # effect kinds this step's hook may request
@@ -559,6 +560,9 @@ class Pack:
     tests: list = field(default_factory=list)        # paths of tests/*.json
     prompts: dict = field(default_factory=dict)      # name -> path of prompts/*.md
     raw: dict = field(default_factory=dict)
+    config: dict = field(default_factory=dict)       # `[config]` with the instance's `[pack.<name>]` on top
+    roles: dict = field(default_factory=dict)        # `[settings] roles`: role -> the worker that has it here
+    files: dict = field(default_factory=dict)        # `[settings] files`: config key -> the text of its file
 
     def space_policy(self, kind: str) -> str:
         if isinstance(self.space, dict):
@@ -610,6 +614,12 @@ def goal_auto_merge(goal, job=None) -> bool:
     if isinstance(inputs, dict) and isinstance(inputs.get("auto_merge"), bool):
         return inputs["auto_merge"]
     return bool(job and job.get("auto_merge"))
+
+
+def goal_docs_namespace(goal: dict) -> str:
+    """Where the jobs of a goal keep its documents in the document store of its pack: `<pack>-g<n>` for
+    `G-<n>`. The board finds a goal's documents by the ending, and a job token writes only there."""
+    return f"{goal.get('pack')}-g{str(goal.get('id') or '').rpartition('-')[2]}"
 
 
 def validate_inputs_set(sets) -> list[str]:

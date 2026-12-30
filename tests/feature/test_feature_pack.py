@@ -10,7 +10,9 @@ import unittest
 from types import SimpleNamespace
 
 from roci.config import parse_config
+from roci.engine import apply
 from roci.engine.sim import Simulator, run_pack_tests
+from roci.model import RetryJob
 from roci.packs import LoadError, load_packs, load_registry
 from roci.runner.hosts import pinned_model
 
@@ -137,6 +139,17 @@ class FlowTest(unittest.TestCase):
     def test_a_report_that_stays_wrong_goes_to_the_manager_not_round_for_ever(self):
         self.to_writer()
         self.assertEqual([self.report(tickets=[]) for _ in range(3)], ["write", "write", "manager"])
+
+    def test_a_job_the_manager_retried_goes_on_like_any_other(self):
+        self.to_writer()
+        self.assertEqual(self.report("failed"), "manager")
+        job = self.job()["id"]
+        for n, (tickets, step) in enumerate((([], "write"), ([self.TICKET], "approve-tickets"))):
+            if n == 0:
+                apply(self.sim.store, [RetryJob(key="agent:retry:1", job=job)], self.sim.now, self.reg)
+                self.n -= 1
+            self.assertEqual(self.report(tickets=tickets), step)
+        self.assertEqual(self.sim.goal()["facts"]["tickets"], [self.TICKET])
 
     def test_a_round_with_questions_that_are_not_right_goes_back(self):
         self.start()
@@ -276,7 +289,7 @@ class AllowedTest(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
-        self.git("add", "-A", cwd=repo)
+        self.git("add", "-A", "-f", cwd=repo)
         self.git("commit", "-qm", name, cwd=repo)
         return self.git("rev-parse", "HEAD", cwd=repo)
 

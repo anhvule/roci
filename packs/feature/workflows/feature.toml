@@ -1,0 +1,140 @@
+# One feature, one goal: the scout reads, the griller asks in rounds, the planner writes the plan, the scout
+# compares it with the code, the owner approves, the writer writes the spec and the tickets, the owner approves.
+# Where a finished job leads is decided by its `then` hook, from what the job reports (hooks.py).
+name = "feature"
+title = "Plan a feature"
+description = "Reads the sources of a feature, asks you in rounds, and writes a plan, a spec and a few tickets for you to approve."
+starts = "The form \"Feature\" on the board."
+handles = ["feature"]
+start = "scout"
+manager_may = ["scout", "grill", "plan", "compare", "write"]
+
+[step.scout]
+type = "job"
+note = "Reads the sources and the repo, without being able to change either, and writes report.md."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_scout"
+moves = { figma = "Figma could not be read" }
+on.ok = "grill"
+on.partial = "grill"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.figma]
+type = "ask"
+note = "Figma could not be read: asks you for screenshots or a PDF."
+text = "Figma could not be read for {goal.title}:\n{facts.figma}\nReply with the path of screenshots or a PDF on this machine, or go on without them."
+options = [{ id = "skip", label = "Go on without" }]
+allow_text = true
+on.skip = "grill"
+on.text = "scout"
+
+[step.look]
+type = "job"
+note = "One more look by the scout, for the question of the job before it."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_look"
+moves = { grill = "the griller asked", plan = "the planner asked", write = "the writer asked" }
+on.ok = "manager"
+on.partial = "manager"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.grill]
+type = "job"
+note = "Decides what still has to be asked before a plan can be written."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_grill"
+moves = { round = "there are questions and rounds left", look = "it lacks a fact", grill = "its report was not right" }
+on.ok = "plan"
+on.partial = "plan"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.round]
+type = "ask"
+note = "One round of questions, answered in one form."
+text = "{goal.title}, round {facts.round} of at most {facts.round_cap}. Please answer these before the plan is written."
+questions = "round_questions"
+on.answered = "grill"
+
+[step.plan]
+type = "job"
+note = "Writes plan.md from the report and your answers."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_plan"
+moves = { "approve-plan" = "the plan was compared with the code", round = "the code differs and you are asked which is right", look = "it lacks a fact", plan = "its report was not right" }
+on.ok = "compare"
+on.partial = "compare"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.compare]
+type = "job"
+note = "The scout compares the plan with the repo's default branch."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_compare"
+moves = { plan = "the plan and the code differ", round = "you are asked which is right" }
+on.ok = "approve-plan"
+on.partial = "approve-plan"
+on.failed = "approve-plan"
+on.lost = "approve-plan"
+
+[step.approve-plan]
+type = "ask"
+note = "You approve the plan, change it or drop the feature."
+text = "{facts.card}"
+options = [{ id = "approve", label = "Approve" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+allow_text = true
+on.approve = "write"
+on.change = "plan-words"
+on.drop = "end.dropped"
+on.text = "grill"
+
+[step.plan-words]
+type = "ask"
+note = "Your words go back to the grilling."
+text = "What should change in the plan for {goal.title}?"
+questions = [{ id = "change", text = "What should change?", allow_text = true }]
+on.answered = "grill"
+
+[step.write]
+type = "job"
+note = "Writes spec.md and the tickets from the approved plan."
+worker = "@route"
+more_inputs = "job_inputs"
+retries = 1
+then = "after_write"
+moves = { look = "it lacks a fact", write = "the tickets break the ticket rule" }
+on.ok = "approve-tickets"
+on.partial = "approve-tickets"
+on.failed = "manager"
+on.lost = "manager"
+
+[step.approve-tickets]
+type = "ask"
+note = "You approve the spec and the tickets, change them or drop the feature."
+text = "{facts.card}"
+options = [{ id = "approve", label = "Approve" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+allow_text = true
+on.approve = "end.done"
+on.change = "tickets-words"
+on.drop = "end.dropped"
+on.text = "write"
+
+[step.tickets-words]
+type = "ask"
+note = "Your words go back to the writer."
+text = "What should change in the spec or the tickets for {goal.title}?"
+questions = [{ id = "change", text = "What should change?", allow_text = true }]
+on.answered = "write"

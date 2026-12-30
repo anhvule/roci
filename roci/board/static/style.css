@@ -333,6 +333,7 @@ a.card:hover { text-decoration: none; border-color: var(--line-2); }
 .card-goal { flex: 1 1 100%; order: 3; min-width: 0; font-weight: 650; font-size: var(--t-sm); color: var(--ink-2); }
 a.card-goal { color: var(--accent); }
 .lead { font-size: 1.0625rem; line-height: 1.45; }
+.q-lines { white-space: pre-line; }
 .draft {
   padding: 12px 14px; border-radius: 12px; background: var(--inset); border-left: 3px solid var(--line-2);
   white-space: pre-wrap; font-size: var(--t-sm); line-height: 1.5; max-height: 320px; overflow: auto;

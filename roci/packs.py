@@ -57,7 +57,7 @@ BUILTIN_EFFECTS = {
 
 _COMMON_KEYS = {"type", "enter", "on", "note", "fires", "moves"}
 _STEP_KEYS = {
-    "job": {"worker", "mode", "inputs", "retries", "kind", "machine", "auto_merge", "more_inputs", "do"},
+    "job": {"worker", "mode", "inputs", "retries", "kind", "machine", "auto_merge", "more_inputs", "do", "then"},
     "wait": {"for", "do", "after"},
     "ask": {"text", "tags", "options", "allow_text", "questions"},
     "effect": {"effect", "payload", "resume_on_decline"},
@@ -174,6 +174,7 @@ def _parse_step(sid: str, d, path: str) -> Step:
             raise _err(path, f"{f}.auto_merge", "must be true, false or a template")
         s.more_inputs = _str(d, "more_inputs", path, f"{f}.more_inputs", required=False)
         s.do = _str(d, "do", path, f"{f}.do", required=False)
+        s.then = _str(d, "then", path, f"{f}.then", required=False)
     elif t in ("wait", "manager"):
         s.for_ = _str_list(d.get("for", []), path, f"{f}.for")
         s.do = _str(d, "do", path, f"{f}.do", required=False)
@@ -341,6 +342,8 @@ def parse_workflow(data: dict, path: str, pack: str | None = None, hooks=None,
                 needed.append(("worker", "route"))
             if s.do:
                 needed.append(("do", s.do))
+            if s.then:
+                needed.append(("then", s.then))
             if s.items:
                 needed.append(("items", s.items))
             if s.more_inputs:
@@ -648,9 +651,117 @@ def parse_pack_toml(data: dict, path: str, folder: str) -> Pack:
             raise _err(path, f"schedule[{i}].inputs", "must be a table")
     for i, cls in enumerate([t["class"] for t in triggers] + [e["class"] for e in effects]):
         _check_class_ref(folder, cls, path)
+    config = data.get("config")
     return Pack(name=name, version=version, path=folder, intake=intake, answerer=answerer,
                 space=space, space_by_input=space_by_input, triggers=triggers, effects=effects,
-                schedules=schedules, raw=data)
+                schedules=schedules, raw=data, config=dict(config) if isinstance(config, dict) else {},
+                roles=_parse_settings(data, path))
+
+
+# --- settings: how a pack's config is checked and used ---------------------------------
+
+def _parse_settings(data: dict, path: str) -> dict:
+    """Check the optional `[settings]` table of pack.toml; returns its roles. `check` names the hook
+    `(config) -> ["<key>: <problem>", ...]`, `files` the config keys that hold the path of a text file,
+    `roles` the worker of each role (a job says its role in the input `role`)."""
+    st = data.get("settings", {})
+    if not isinstance(st, dict):
+        raise _err(path, "settings", "must be a table")
+    for k in st:
+        if k not in ("check", "files", "roles"):
+            raise _err(path, f"settings.{k}", "unknown field")
+    _str(st, "check", path, "settings.check", required=False)
+    _str_list(st.get("files", []), path, "settings.files")
+    roles = st.get("roles", {})
+    if not isinstance(roles, dict) or not all(isinstance(w, str) and w for w in roles.values()):
+        raise _err(path, "settings.roles", "must be a table of role = worker")
+    return dict(roles)
+
+
+def _with_model(agent: AgentDef, args, model: str) -> list:
+    """`args` with the agent's model flag set to `model`, in place of one they pin."""
+    flag, out, args = agent.model_flag, [], list(args)
+    while args:
+        a = args.pop(0)
+        if a in ("--model", "-m", flag):
+            args = args[1:]
+        elif flag.endswith("=") and a == "-c" and args and args[0].startswith(flag):
+            args = args[1:]
+        elif not a.startswith("--model="):
+            out.append(a)
+    return out + (["-c", flag + model] if flag.endswith("=") else [flag, model])
+
+
+def apply_settings(packs, cfg=None) -> None:
+    """Put the instance's `[pack.<name>]` tables on the packs' own `[config]` (`Pack.config`), and use
+    the result as each pack's `[settings]` says: read its files, check it, and give each role its worker
+    (`workers.<role>`) and model (`models.<role>`). A wrong value is a LoadError that names its key."""
+    over = cfg.raw.get("pack") if cfg is not None else None
+    where = (cfg.path if cfg is not None else None) or "config"
+    for p in packs:
+        ptoml = os.path.join(p.path, "pack.toml")
+        mine = (over if isinstance(over, dict) else {}).get(p.name)
+        mine = mine if isinstance(mine, dict) else {}
+        p.config = {**p.config, **mine}
+        st = p.raw.get("settings") or {}
+
+        def bad(key, msg, p=p, mine=mine, ptoml=ptoml):
+            if re.split(r"[.\[]", key)[0] in mine:
+                return _err(where, f"pack.{p.name}.{key}", msg)
+            return _err(ptoml, f"config.{key}", msg)
+
+        for key in st.get("files", []):
+            v = p.config.get(key)
+            if not isinstance(v, str) or not v:
+                raise bad(key, "must be the path of a text file")
+            base = os.path.dirname(os.path.abspath(where)) if key in mine else p.path
+            f = os.path.join(base, os.path.expanduser(v))
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    p.files[key] = fh.read()
+            except (OSError, UnicodeDecodeError) as e:
+                raise bad(key, f"{f}: {getattr(e, 'strerror', None) or e}") from None
+        if st.get("check"):
+            fn = getattr(p.hooks, st["check"], None)
+            if not callable(fn):
+                raise _err(ptoml, "settings.check", f"hook {st['check']!r} is not in hooks.py")
+            for problem in fn(p.config) or []:
+                key, _, msg = problem.partition(": ")
+                raise bad(key, msg)
+        if p.roles:
+            _apply_roles(p, packs, ptoml, bad)
+
+
+def _apply_roles(p: Pack, packs, ptoml: str, bad) -> None:
+    named = {}
+    for key in ("workers", "models"):
+        named[key] = table = p.config.get(key) or {}
+        if not isinstance(table, dict):
+            raise bad(key, "must be a table of role = name")
+        for role, v in table.items():
+            if role not in p.roles:
+                raise bad(f"{key}.{role}", f"no such role (the roles are {', '.join(p.roles)})")
+            if not isinstance(v, str) or not v:
+                raise bad(f"{key}.{role}", f"must be the name of a {key[:-1]}")
+    agents = {**load_builtin_agents(), **{a.name: a for q in packs for a in q.agents.values()}}
+    for role, own in p.roles.items():
+        want = named["workers"].get(role, own)
+        q, w = next(((q, w) for q in packs for w in q.workers.values() if want == w.name or want in w.aliases),
+                    (None, None))
+        if w is None:
+            why = f"no loaded pack defines worker {want!r}"
+            raise bad(f"workers.{role}", why) if role in named["workers"] else _err(ptoml, f"settings.roles.{role}", why)
+        p.roles[role] = w.name
+        model = named["models"].get(role)
+        if not model or (not w.agents and (w.raw.get("agents") or w.raw.get("host", "none") != "none")):
+            # no model, or all its agents are off here, and then it is not live
+            continue
+        agent = agents.get(w.default_agent)
+        if agent is None:
+            raise bad(f"models.{role}", f"worker {w.name} runs no agent, so it takes no model")
+        now = w.role_args.get(role) or {}
+        args = _with_model(agent, now.get(agent.name) or w.agent_args.get(agent.name) or [], model)
+        q.workers[w.name] = replace(w, role_args={**w.role_args, role: {**now, agent.name: args}})
 
 
 def _split_class(ref: str):
@@ -1045,17 +1156,18 @@ def check_registry(packs) -> Registry:
     return Registry(packs, builtin_agents=builtin)
 
 
-def load_packs(folders, *, import_adapters: bool = False, agents_off=(), agents_allow=None) -> Registry:
+def load_packs(folders, *, import_adapters: bool = False, agents_off=(), agents_allow=None, cfg=None) -> Registry:
     """`agents_off` (`[packs] agents_off` of roci.toml): agents this install does not have. They
     are taken out of every worker's `agents` (and args), except workers named in `agents_allow`
     (`[packs] agents_allow = { <agent> = ["<worker>"] }`), so an alias that pinned one falls back
     to the worker's next agent, and a worker left with none is not live. The pack files stay as
-    they are, so another install with the agent keeps it."""
+    they are, so another install with the agent keeps it. `cfg`: the instance config, whose
+    `[pack.<name>]` tables go on the packs' own config (`apply_settings`)."""
     packs = [load_pack(f, import_adapters=import_adapters) for f in folders]
-    return registry_without(packs, agents_off, agents_allow=agents_allow)
+    return registry_without(packs, agents_off, agents_allow=agents_allow, cfg=cfg)
 
 
-def registry_without(packs, agents_off=(), agents_allow=None) -> Registry:
+def registry_without(packs, agents_off=(), agents_allow=None, cfg=None) -> Registry:
     """`check_registry(packs)` with the `agents_off` agents taken out (see `load_packs`)."""
     off = {str(a) for a in (agents_off or ())}
     allow = {str(k): {str(w) for w in (v or ())} for k, v in (agents_allow or {}).items()}
@@ -1076,6 +1188,7 @@ def registry_without(packs, agents_off=(), agents_allow=None) -> Registry:
                                for r, t in w.role_args.items()})
             drop_agents = off - kept_agents
             p.agents = {k: v for k, v in p.agents.items() if k not in drop_agents}
+    apply_settings(packs, cfg)
     reg = check_registry(packs)
     for a in (off - kept_agents):
         reg.agents.pop(a, None)
@@ -1083,9 +1196,10 @@ def registry_without(packs, agents_off=(), agents_allow=None) -> Registry:
 
 
 def load_registry(cfg, *, import_adapters: bool = False, paths=None) -> Registry:
-    """The packs of an instance config, with its `[packs] agents_off` and `agents_allow` applied."""
+    """The packs of an instance config, with its `[packs] agents_off` and `agents_allow` and its
+    `[pack.<name>]` tables applied."""
     return load_packs(paths if paths is not None else cfg.pack_paths, import_adapters=import_adapters,
-                      agents_off=agents_off(cfg), agents_allow=agents_allow(cfg))
+                      agents_off=agents_off(cfg), agents_allow=agents_allow(cfg), cfg=cfg)
 
 
 def agents_off(cfg) -> list:

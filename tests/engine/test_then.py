@@ -2,9 +2,10 @@
 
 import unittest
 
+from roci.engine import apply
 from roci.engine.evaluate import EngineError
 from roci.engine.sim import run_test
-from roci.model import Advance, SetFact
+from roci.model import Advance, RetryJob, SetFact
 from roci.packs import LoadError
 
 from ._util import job_flow, registry, run, sim_for
@@ -41,6 +42,16 @@ class ThenTest(unittest.TestCase):
         self.assertNotIn("seen", sim.goal()["facts"])
         run(sim, "J-1", ("job.result", {"verdict": "failed", "summary": "no"}))
         self.assertEqual((sim.goal()["state"], sim.goal()["facts"]["seen"]), ("dropped", ["J-1", "failed"]))
+
+    def test_it_also_follows_a_job_the_manager_retried(self):
+        flow = job_flow(then="after", on={"ok": "end.done", "partial": "end.done", "failed": "manager", "lost": "manager"})
+        sim = sim_for(self, registry(flow, hooks={"after": after}))[0]
+        run(sim, "J-1", ("job.result", {"verdict": "failed", "summary": "no"}))
+        self.assertEqual(sim.goal()["step"], "manager")
+        apply(sim.store, [RetryJob(key="agent:retry:1", job="J-1")], sim.now, sim.registry)
+        run(sim, "J-1", ("job.result", DATA))
+        self.assertEqual((sim.goal()["step"], sim.goal()["facts"]["seen"]), ("build", ["J-1", "done"]))
+        self.assertEqual(sim.store.events(type="goal.step")[-1].body["via"], "build")
 
     def test_a_result_that_is_not_a_command_is_an_error(self):
         sim = self.start(hook=lambda view, job, now: ["build"])

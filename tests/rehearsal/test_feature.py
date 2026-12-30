@@ -52,7 +52,7 @@ class FeatureTest(RehearsalCase):
         home = FeatureHome(self)
         home.start()
         with home.explained():
-            form = next(i for i in home.client.get("/v1/workflows")["intake"] if i["kind"] == "feature")
+            form = next(i for p in home.client.get("/v1/workflows")["packs"] for i in p["intake"] if i["kind"] == "feature")
             repo = form["fields"][0]
             self.assertEqual((repo["name"], repo["options"]), ("repo", ["shop"]))
             blank = {f["name"]: [] if f["kind"] == "links" else "" for f in form["fields"]}

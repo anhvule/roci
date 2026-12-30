@@ -106,6 +106,17 @@ class BoardInBrowser(_InBrowser):
         self.go("goal-" + gid)
         self.assertIn("Asked by Claude", self.text(card))
 
+    def test_a_question_keeps_its_lines(self):
+        gid = self.s["g_run"]
+        qid = self.append("question.asked", {"text": "2 tickets for Baskets:\n01 Limit\n02 List", "options": [
+            {"id": "ok", "label": "Approve"}]}, goal=gid).question
+        self.append("question.routed", {"to": "you"}, question=qid)
+        self.open("now", width=390, mobile=True)
+        for page in ("now", "goal-" + gid):
+            self.go(page)
+            lines = self.page.eval(f"document.querySelector('[data-question=\"{qid}\"] .lead').innerText")
+            self.assertEqual(lines.split("\n"), ["2 tickets for Baskets:", "01 Limit", "02 List"], page)
+
     def test_approval_lists_the_preview_and_can_open_the_full_draft(self):
         gid = self.s["g_run"]
         last_line = "Second item details"

@@ -2,7 +2,7 @@
 
 The generic orchestrator core: package `roci` (Python 3.11+, standard library only), the
 `roci` CLI, the start/stop/restart scripts, and the built-in packs (`packs/core`,
-`packs/news-digest`, `packs/jira`).
+`packs/news-digest`, `packs/jira`, `packs/feature`).
 
 One core, several instances. Each instance is a **home** folder that holds this repo as `core/`
 next to its own `instance/<name>.toml`, `packs/` and `bin/` wrappers. Today there are two:

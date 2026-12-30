@@ -130,6 +130,7 @@ ROCI_CONFIG=/path/to/<home>/instance/my-roci.toml /path/to/<home>/core/bin/stop.
 
 Existing working examples already live in this repo:
 - `packs/news-digest/` — scheduled headless agent + Telegram delivery (`manager` omitted, default on).
+- `packs/feature/` — jobs that report data, `then` hooks, rounds of questions, documents and checked settings (section 8).
 - `tests/fixtures/pack_sample/` — `wait`, `ask`, `fanout` with dependencies (`blocked_by`), custom `hooks.py`, custom effect adapter, and simulator tests.
 
 Below is a minimal, self-contained example pack (`packs/repo-check/`) that runs a headless agent to review a target repository or URL, asks you if it hits uncertainty, and notifies you when done.
@@ -199,6 +200,7 @@ on.failed = "end.parked"
 ```
 
 ### `packs/repo-check/tests/happy.json`
+A test may also carry `"config": {...}`: values over the pack's `[config]`, as an instance would set them.
 ```json
 {
   "workflow": "repo-check",
@@ -243,6 +245,7 @@ python3 core/bin/roci test packs/repo-check --with core/packs/core
 | `intake` | no | List of `{ kind = "...", workflow = "...", describe = "..." }` tables so frontdoor/chat/CLI intake can start your workflows. An entry may carry `fields`: the board then draws a form for it (below). |
 | `answerer` | no | Optional worker name that attempts to answer worker questions before escalating to the owner. |
 | `[config]` | no | Default pack config values (overridable per instance in `instance/<name>.toml` under `[pack.<name>]`). |
+| `[settings]` | no | Checks and uses the pack's config when it loads: `check`, `files`, `roles` (below). |
 | `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
 | `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
 | `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto" }`. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
@@ -281,6 +284,22 @@ name an optional field. The board does these checks; a goal started another way 
 schedule, chat) is not checked against the fields and may lack an input. A field with a missing or
 unknown key fails the pack's load, with the file and the field in the message.
 
+**Settings that are checked at load.** With a `[settings]` table a pack says what its config must be. A
+value that is not right stops the load, and the message names the file and the key
+(`instance/my-roci.toml: pack.repo-check.depth: must be 1 or more`).
+
+```toml
+[settings]
+check = "check_config"          # hook(config) -> ["<key>: <what is wrong>"]
+files = ["template"]            # config keys that hold the path of a text file
+[settings.roles]                # role -> the pack's worker for it
+checker = "checker"
+```
+
+- A path in `files` is relative to the instance's config file, or to the pack's folder for the pack's own default. The text is read once, at load.
+- With `roles`, an instance may set `[pack.<name>.workers] <role> = "<worker>"` to use a worker of its own, and `[pack.<name>.models] <role> = "<model>"`. An unknown role stops the load.
+- Hooks read all of it from `view.registry.pack("<name>")`: `.config`, `.files[<key>]` and `.roles[<role>]` (return that from `route`).
+
 ### `workers/<name>.toml`
 | Key | Required | Notes |
 |---|---|---|
@@ -302,6 +321,8 @@ The runner injects `ROCI_JOB`, `ROCI_URL`, and `ROCI_TOKEN` into every job sessi
 - `roci ask --text "<question>" [--tried "<what was tried>"] [--option id:label] [--effect id:"<what happens>"] [--recommended id]`
 - `roci progress "<status line>"`
 - `roci handoff --kind <kind> --inputs '<json>'`
+- `roci result --ok --summary "<text>" --data '<json object>'` (or `--data -` to read it from stdin): adds the output `{"name": "data", "data": {...}}`, for hooks to decide on
+- `roci doc list`, `roci doc get <name>`, `roci doc put <name> [--text "<text>"]` (without `--text` from stdin): the goal's own documents in the pack's store, linked from the goal on the board. A job reaches only those of its own goal.
 
 Owner-only commands (`say`, `answer`, `approve`, `pause`, `resume`, `stop`, `retry`, `clean`, `restart`, `set`) are blocked inside job sessions (`ROCI_JOB` set).
 
@@ -318,7 +339,7 @@ Top-level keys:
 Step types (`[step.<id>]`):
 1. `type = "job"`
    - Required: `worker` (worker name, `"@route"` to call `hooks.route(view)`, or `"@same"` to repeat the last job's worker), `on = { ok, partial, failed, lost }`.
-   - Optional: `inputs = {}`, `more_inputs = "<hook>"`, `mode = "run" | "cleanup"`, `retries = 0`, `machine`, `kind`, `do = "<hook>"`.
+   - Optional: `inputs = {}`, `more_inputs = "<hook>"`, `mode = "run" | "cleanup"`, `retries = 0`, `machine`, `kind`, `do = "<hook>"`, `then = "<hook>"`.
 2. `type = "wait"`
    - Needs `for = ["<event.type>", ...]` and/or `after = "<n><m|h|d> -> <target>"`.
    - Optional: `on."<event.type>" = "<target>"`, `do = "<hook>"`.
@@ -393,6 +414,7 @@ Hooks run inside the workflow engine and **must be pure** (no network, no disk I
 - `items(view) -> list[dict]`: returns fanout child specs:
   `{"id": "a", "kind": "child-kind", "title": "...", "inputs": {...}, "links": {...}, "blocked_by": [...]}`.
 - `do(view, event, now) -> list[Command | dict]` (on `wait` steps) or `do(view, job, now) -> list[Command | dict]` (on `job` steps): emits engine commands (`Advance`, `StartJob`, `Ask`, `RequestEffect`, `SetTimer`, etc. from `roci.model`).
+- `then(view, job, now) -> list[Command | dict]` (on `job` steps): called once the job is over, whatever its outcome, but not for a lost job that is started again. It may store facts (`SetFact`), and lead elsewhere than `on` says with `Advance(..., key=view.key("goto"))`. Name the steps it leads to in the step's `moves`, so the board can draw them.
 - `peers(view) -> Iterable[str]`: returns link values to watch across sibling goals.
 
 ### Trigger adapter (`adapters/<name>.py`)
@@ -493,7 +515,65 @@ python3 core/bin/roci replay G-1 --config instance/my-roci.toml
 
 ---
 
-## 8. Checklist for AI agents building a user's workflow
+## 8. Planning a feature (the built-in pack `feature`)
+
+For a feature that is too big for one change. You fill in a form with its sources. A scout reads them
+and the repo, you are asked in rounds what is still open, and you approve first a plan, then a spec and
+a few tickets. Nothing is written into the repo: the documents are kept in the instance's state folder
+and linked from the goal. After the second approval the goal is done; no code is written yet.
+
+It is off until an instance lists it:
+
+```toml
+[packs]
+paths = ["core/packs/core", "core/packs/feature"]
+
+[[pack.feature.repos]]
+name = "app"
+path = "~/code/app"
+branch = "main"                 # optional, default "main"
+check = "make test"             # optional: the command that checks the repo (not used yet)
+
+[pack.feature.models]           # optional, per role
+scout = "<a cheap model>"
+planner = "<a strong model>"
+```
+
+Then "Start goal" on the board has the form **Feature**.
+
+| Key under `[pack.feature]` | Default | Notes |
+|---|---|---|
+| `repos` | `[]` | The repos the form offers. |
+| `ticket_cap` | `6` | At most so many tickets. What does not fit is listed as later phases. |
+| `round_cap` | `4` | At most so many rounds of questions for a plan. What is open after that is written down as an assumption. A change you ask for at the plan's approval starts a new count. |
+| `skills` | `[]` | Skills the griller, planner and writer use when they are installed. |
+| `ticket_template` | the pack's own | A text file the tickets follow. A path is relative to the instance's config file. |
+| `source_tools` | reading tools of hosted connectors | What the scout may call to read sources. List reading tools only. When your connectors have other names, set your own list. |
+| `browser_tool` | `""` | A tool that reads a Figma page when its connector refuses because of its limit. Without one you are asked for screenshots or a PDF. |
+| `user_settings` | `false` | `true` lets the scout load your own agent settings, for MCP servers you set up yourself. **What you allowed there, the scout may then do too.** |
+| `models.<role>` | not set | The model of a role. Not set: the agent's own default. |
+| `workers.<role>` | the pack's own | A worker of your own for a role. |
+
+A wrong value, an unknown role or a template that is not there stops the load, with the key in the message.
+
+**Who may do what.** Four roles: `scout`, `griller`, `planner`, `writer`. Only the scout opens the
+sources and searches the repo. It works in a copy of the default branch, so work that is not merged is
+not read; to make the copy, Roci runs `git fetch` in your repo and touches nothing else there. The
+other three get the scout's report, the documents, and may open a file the report names. The approval
+cards say what was not read and where the documents and the code differ. What is built differently from
+the documents is always your question, never decided by an agent.
+
+**Which model for which role.** The scout reads a lot and decides nothing: a cheap model will do. The
+griller, planner and writer read little and decide a lot: give them a strong one.
+
+**Your own worker for a role.** Name it under `[pack.feature.workers]`. It gets the same inputs as the
+pack's own (`packs/feature/workers/feature-<role>.toml` shows them in use), reads and writes the
+documents with `roci doc`, and reports with `roci result --data`; its input `report_as` holds the shape
+of the report. What it may do is up to its own `args`: the limits above are the pack's workers' own.
+
+---
+
+## 9. Checklist for AI agents building a user's workflow
 
 When a user asks you to set up Roci or build a new workflow:
 

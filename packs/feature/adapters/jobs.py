@@ -1,0 +1,152 @@
+"""The feature pack's worker adapter: what each of its agents reads, and what it may do.
+
+The scout gets a copy of the repo's default branch, made with `git archive` in the state folder, so what
+is not merged is not read and nothing it does reaches the repo. The other roles may open a file in that
+copy. Nobody answers these agents, so what is not in `--allowedTools` is refused.
+
+Writes: `<state>/packs/feature/repo/<namespace>/` (the copy) and, in the repo, only what `git fetch` does.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from urllib.parse import urlsplit
+
+from roci.runner.native import NativeAdapter, render_text
+
+FETCH_TIMEOUT_S = 60
+ARCHIVE_TIMEOUT_S = 300
+DOCS = ["Bash(roci doc:*)", "Bash(roci result:*)"]
+SEARCH = ("ls", "cat", "head", "tail", "grep", "rg", "find", "sed", "awk", "diff", "git")
+NOT_COPIED = (".claude/settings.local.json", "CLAUDE.local.md")     # an agent would load them as its own settings
+OVER = ("done", "dropped")
+
+
+def _git(repo: str, *args, timeout: int = 30) -> str | None:
+    """The output of a git command in `repo`; None when it failed."""
+    try:
+        p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def find_commit(repo: str, branch: str) -> tuple[str, str]:
+    """`(commit, note)`: where the default branch is, of the remote when there is one. The note says when
+    the remote could not be asked."""
+    if _git(repo, "rev-parse", "--git-dir") is None:
+        raise RuntimeError(f"{repo} is not a git repo")
+    note = ""
+    if "origin" in (_git(repo, "remote") or "").split() and \
+            _git(repo, "fetch", "--quiet", "--no-tags", "origin", branch, timeout=FETCH_TIMEOUT_S) is None:
+        note = f"The branch could not be fetched: this is {branch} as it was at the last fetch. Say so under not_read."
+    for ref in (f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"):
+        commit = _git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+        if commit:
+            return commit, note
+    raise RuntimeError(f"{repo} has no branch {branch!r}")
+
+
+def copy_tree(repo: str, commit: str, dest: str) -> None:
+    """Put the files of `commit` in `dest`, in place of what is there. Links are left out: they could lead
+    out of the copy."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = tempfile.mkdtemp(prefix=".new-", dir=os.path.dirname(dest))
+    try:
+        with tempfile.TemporaryFile() as f:
+            subprocess.run(["git", "-C", repo, "archive", "--format=tar", commit], stdout=f, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=ARCHIVE_TIMEOUT_S, check=True)
+            f.seek(0)
+            with tarfile.open(fileobj=f, mode="r:") as tar:
+                for m in tar:
+                    path = os.path.join(tmp, m.name)
+                    if m.isdir():
+                        os.makedirs(path, exist_ok=True)
+                    elif m.isfile() and m.name not in NOT_COPIED:
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        with tar.extractfile(m) as src, open(path, "wb") as out:
+                            shutil.copyfileobj(src, out)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.rename(tmp, dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def named_files(text: str) -> list:
+    """The files and folders the owner named in an answer, as `Read` rules. A whole line may be a path with
+    spaces. A folder that holds the home folder is not opened."""
+    home, out = os.path.expanduser("~"), []
+    for line in text.splitlines():
+        whole = os.path.expanduser(line.strip())
+        found = [whole] if os.path.isabs(whole) and os.path.exists(whole) else \
+            [os.path.expanduser(w) for w in re.findall(r"(?<!\S)(?:~|/)\S*", line)]
+        for p in map(os.path.normpath, found):
+            if os.path.isfile(p):
+                out.append(f"Read(/{p})")
+            elif os.path.isdir(p) and os.path.commonpath([p, home]) != p:
+                out.append(f"Read(/{p}/**)")
+    return list(dict.fromkeys(out))
+
+
+class FeatureJob(NativeAdapter):
+    def __init__(self, worker=None):
+        super().__init__(worker)
+        self.repos: dict = {}       # job -> {repo_dir, commit, repo_note}
+
+    def before_start(self, job, worker, ctx) -> None:
+        inp = job["inputs"]
+        root = os.path.join(os.path.abspath(ctx.state_dir), "packs", "feature", "repo")
+        dest = os.path.join(root, inp["docs"])
+        self.repos = {job["id"]: {"repo_dir": dest, "commit": "", "repo_note": ""}}
+        if inp["role"] != "scout":
+            return
+        self._drop_old(root, ctx)
+        repo = os.path.expanduser(inp["repo_path"])
+        commit, note = find_commit(repo, inp["branch"])
+        copy_tree(repo, commit, dest)
+        self.repos[job["id"]].update(commit=commit, repo_note=note)
+
+    @staticmethod
+    def _drop_old(root: str, ctx) -> None:
+        """Remove the copies of features that are over."""
+        for name in os.listdir(root) if os.path.isdir(root) else []:
+            m = re.fullmatch(r"feature-g(\d+)", name)
+            if m and (ctx.client.get_goal(f"G-{m.group(1)}") or {}).get("state") in OVER:
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+
+    def job_inputs(self, job) -> dict:
+        return {**(job.get("inputs") or {}), **self.repos.get(job["id"], {})}
+
+    def kickoff(self, job, worker) -> str:
+        return render_text(worker.kickoff, {**job, "inputs": self.job_inputs(job)})
+
+    def session_cwd(self, job, worker) -> str | None:
+        inp = self.job_inputs(job)
+        return inp["repo_dir"] if inp["role"] == "scout" else None
+
+    def extra_args(self, job, worker, agent) -> list:
+        if getattr(agent, "name", None) != "claude":
+            return []
+        inp = self.job_inputs(job)
+        allowed, tools = [*DOCS, f"Read(/{inp['repo_dir']}/**)"], ["Bash", "Read"]
+        if inp["role"] == "scout":
+            tools += ["Grep", "Glob", "WebFetch"]
+            allowed += named_files(inp.get("given") or "") + list(inp.get("source_tools") or [])
+            hosts = [urlsplit(u).hostname for u in inp.get("links") or [] if isinstance(u, str)]
+            allowed += [f"WebFetch(domain:{h})" for h in dict.fromkeys(hosts) if h]
+            if inp.get("figma") and inp.get("browser_tool"):
+                allowed.append(inp["browser_tool"])
+            own, denied = bool(inp.get("user_settings")), []
+        else:
+            skills = list(inp.get("skills") or [])
+            tools += ["Skill"] if skills else []
+            allowed += [f"Skill({s})" for s in skills]
+            own, denied = bool(skills), ["--strict-mcp-config", "--disallowedTools=" + ",".join(f"Bash({c}:*)" for c in SEARCH)]
+        return ["--tools=" + ",".join(tools), "--allowedTools=" + ",".join(allowed), *denied,
+                "--setting-sources=" + ("user" if own else "local")]
