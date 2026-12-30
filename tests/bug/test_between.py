@@ -172,6 +172,10 @@ class WorseTest(Reviews):
         for part in (SEARCH, "110 users (1.1 %), 220 events", "P1", "It was P2 in G-1", "4.2.0", "shop", "G-3"):
             self.assertIn(part, e["payload"]["text"])
         self.assertEqual(self.effects("jira.create", later), [])
+        self.sim.advance(60)
+        self.sim.feed({"type": "tick"})
+        self.assertEqual((self.step(later), len(self.effects("jira.comment", later))), ("comment", 1), "it waits for the tap, and asks once")
+        self.assertNotIn("commented", self.facts(later))
 
     def test_no_second_investigation_starts_for_it(self):
         later = self.worse()
@@ -284,6 +288,26 @@ class WorseTest(Reviews):
         dropped = self.facts(later)["review"]["dropped"]
         self.assertEqual([(b["ids"], b["rule"]) for b in dropped], [(["a"], "covered")], "a bug with another open bug report is dropped as before")
 
+    def test_another_mark_on_a_crash_that_has_its_bug_report_counts_as_before(self):
+        self.reported()
+        marks = {"marks": [{"id": "b", "mark": "covered", "why": "ABC-12 is open"}, {"id": "b", "mark": "fixed", "why": "search.py:4 on main"}]}
+        later = self.review([bug("b", 110, title=SEARCH)], marks, title="Release 4.2.0, a day later")
+        self.assertEqual((self.step(later), self.effects("jira.comment", later)), ("end.done", []))
+        self.assertEqual([(b["ids"], b["rule"]) for b in self.facts(later)["review"]["dropped"]], [(["b"], "fixed")])
+
+    def test_a_merged_bug_whose_crashes_have_two_bug_reports_takes_that_of_the_largest(self):
+        for users, key in (((80, 110), "ABC-40"), ((110, 80), "ABC-12")):
+            with self.subTest(users=users):
+                self.start()
+                self.reported()
+                self.sim.feed(goal_created_event(self.sim.registry, "bug-investigation", "Search closes", source="test", actor="you", step="diagnose",
+                                                 inputs={"repo": "shop", "release": "4.2.0", "crash": "x", "crashes": ["e"]},
+                                                 links={"review": "bug-review:shop:4.2.0"},
+                                                 facts={"code": CODE, "bug": {"key": "ABC-40", "url": "https://t.example/browse/ABC-40"}}))
+                later = self.review([bug("b", users[0], title=SEARCH), bug("e", users[1], title="Search closes")],
+                                    {"merged": [{"ids": ["b", "e"], "cause": "one empty word"}]}, title="Release 4.2.0, a day later")
+                self.assertEqual(self.comment(later)["payload"]["ticket"], key)
+
     def test_a_merged_bug_takes_the_bug_report_of_any_of_its_crashes(self):
         self.reported()
         later = self.review([bug("b", 80, title=SEARCH), bug("e", 110, title="Search closes")],
@@ -299,6 +323,25 @@ class WorseTest(Reviews):
                                          facts={"code": CODE, "bug": {"key": "ABC-40", "url": "https://t.example/browse/ABC-40"}}))
         later = self.review([bug("b", 110, title=SEARCH)], title="Release 4.2.0, a day later")
         self.assertEqual(self.comment(later)["payload"]["ticket"], "ABC-40")
+
+    def test_a_bug_that_no_review_ranked_before_is_asked_about_though_it_has_a_bug_report(self):
+        self.reported()
+        self.sim.feed(goal_created_event(self.sim.registry, "bug-investigation", "A new one", source="test", actor="you", step="diagnose",
+                                         inputs={"repo": "shop", "release": "4.2.0", "crash": "x", "crashes": ["d", ["b"]]},
+                                         links={"review": "bug-review:shop:4.2.0"},
+                                         facts={"code": CODE, "bug": {"key": "ABC-40", "url": "https://t.example/browse/ABC-40"}}))
+        later = self.review([bug("d", 130, title="A new one")], title="Release 4.2.0, a day later")
+        self.assertEqual((self.step(later), self.effects("jira.comment", later)), ("card", []), "nothing says that it got worse")
+        self.assertEqual(self.facts(later)["review"]["worse"], [])
+
+    def test_an_investigation_that_names_its_crashes_in_no_list_is_passed_over(self):
+        self.reported()
+        self.sim.feed(goal_created_event(self.sim.registry, "bug-investigation", SEARCH, source="test", actor="you", step="diagnose",
+                                         inputs={"repo": "shop", "release": "4.2.0", "crash": "x", "crashes": "b"},
+                                         links={"review": "bug-review:shop:4.2.0"},
+                                         facts={"code": CODE, "bug": {"key": "ABC-40", "url": "https://t.example/browse/ABC-40"}}))
+        later = self.review([bug("b", 110, title=SEARCH)], title="Release 4.2.0, a day later")
+        self.assertEqual(self.comment(later)["payload"]["ticket"], "ABC-12")
 
     def test_without_the_trackers_pack_the_card_says_so_and_nothing_is_requested(self):
         self.start(packs=(CORE_PACK, PACK))
@@ -442,6 +485,20 @@ class ListAsOneTest(ListTest):
         self.assertEqual(self.step(), "summary")
         self.assertEqual(self.summary().splitlines()[2:], [
             "1. Checkout closes the app: fix. A comment on ABC-7: https://t.example/browse/ABC-7?focusedCommentId=5 Not attached: shot.png."])
+
+    def test_a_file_is_named_only_with_the_comment_it_belongs_to(self):
+        """Two bugs whose messages link the same issue: each gets its comment, and one of them loses a file."""
+        self.to_reports_with([entry(1, issue="ABC-7"), entry(2, "The total is wrong", issue="ABC-7")])
+        self.answer()
+        first, second = self.effects("jira.comment")
+        self.send(first, {"comment": "https://t.example/browse/ABC-7?focusedCommentId=5"})
+        self.sim.feed({"type": "effect.approved", "actor": "you", "body": {"effect": second["id"], "via": "board"}})
+        self.sim.feed({"type": "effect.failed", "actor": "core", "body": {
+            "effect": second["id"], "error": "the comment is there; not attached: /work/shot.png to ABC-7", "attempt": 1, "retryable": False,
+            "result": {"comment": "https://t.example/browse/ABC-7?focusedCommentId=6", "not_attached": [{"ticket": "ABC-7", "file": SHOT}, "x", {"ticket": "ABC-7"}]}}})
+        self.assertEqual(self.summary().splitlines()[2:], [
+            "1. Checkout closes the app: fix. A comment on ABC-7: https://t.example/browse/ABC-7?focusedCommentId=5",
+            "2. The total is wrong: fix. A comment on ABC-7: https://t.example/browse/ABC-7?focusedCommentId=6 Not attached: shot.png."])
 
     def test_a_report_that_an_open_bug_report_covers_is_on_the_card_and_not_ticked(self):
         """As one investigation with a parent creates nothing by itself for such a bug, the list does not either."""

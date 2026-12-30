@@ -831,9 +831,10 @@ def reports_card(view) -> list:
     out = []
     for e, c in _drafted(view):
         r, d = c["facts"]["report"], c["facts"]["diagnosis"]
-        out.append({"id": f"b{e['id']}", "text": f"{e['id']}. {r['title']} ({c['id']})\nVerdict: {d['verdict']}. Confidence: {d['confidence']}.\n\n{r['text']}",
-                    "options": [{"id": "create", "label": f"Comment on {_issue(e)}" if _issue(e) else "Create", "recommended": True},
-                                {"id": "skip", "label": "Leave out"}]})
+        text, covers = f"{e['id']}. {r['title']} ({c['id']})\nVerdict: {d['verdict']}. Confidence: {d['confidence']}.\n\n{r['text']}", _between_covers(e, d)
+        out.append({"id": f"b{e['id']}", "text": "\n\n".join([text, *_between_along(view, d, c), *([f"Not ticked: {covers}"] if covers else [])]),
+                    "options": [{"id": "create", "label": f"Comment on {_issue(e)}" if _issue(e) else "Create", **({} if covers else {"recommended": True})},
+                                {"id": "skip", "label": "Leave out", **({"recommended": True} if covers else {})}]})
     return out
 
 
@@ -848,11 +849,10 @@ def publish_list(view, event, now):
     new, notes = [(e, r) for e, r in rows if not _issue(e)], [(e, r) for e, r in rows if _issue(e)]
     asked = {**({"": view.effect_by_key(view.key("jira"))} if new else {}), **{e["id"]: view.effect_by_key(view.key(f"comment:{e['id']}")) for e, _ in notes}}
     if any(x is None for x in asked.values()):
-        tickets = [{"ref": f"b{e['id']}", **{k: tracker[k] for k in ("project", "type") if k in tracker}, "title": r["title"],
-                    "description": r["text"], "format": "markdown"} for e, r in new]
+        kids = {e["id"]: c for e, c in _drafted(view)}
+        tickets = [_between_ticket(tracker, e, kids[e["id"]]) for e, _ in new]
         return [*([RequestEffect(goal=view.id, kind=CREATE, key=view.key("jira"), payload={"tickets": tickets})] if new else []),
-                *(RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"comment:{e['id']}"),
-                                payload={"ticket": _issue(e), "text": f"{r['title']}\n\n{r['text']}"}) for e, r in notes)]
+                *(RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"comment:{e['id']}"), payload=_between_note(e, kids[e["id"]])) for e, _ in notes)]
     if any(x["state"] not in ("sent", "declined", "failed") for x in asked.values()):
         return []
     refused = {}
@@ -868,6 +868,7 @@ def publish_list(view, event, now):
         if i and done.get("comment"):
             made[i] = {"key": x["payload"]["ticket"], "comment": done["comment"]}
         made.update({str(t.get("ref"))[1:]: {"key": t.get("ticket"), "url": t.get("url")} for t in done.get("created") or [] if not i})
+        _between_left(made, ids, done)
         why = str(result.get("error") or "the tracker gave no reason")[:400] if x["state"] == "failed" else "the tracker did not say that it is there"
         refused.update({n: why for n in ids if n not in made})
     facts = {"made": made or None, "unmade": unmade or None, "refused": refused or None}
@@ -900,6 +901,7 @@ def _summary_text(view) -> str:
         elif n in made:
             m = made[n]
             end = f"{d['verdict']}. " + (f"A comment on {m['key']}: {m['comment']}" if m.get("comment") else " ".join(filter(None, (m["key"], m.get("url")))))
+            end += f" Not attached: {', '.join(m['left'])}." if m.get("left") else ""
         elif not view.registry.effect_def(CREATE):
             end = f"{d['verdict']}. The bug report is report.md of {c['id']}: no tracker is connected."
         else:
@@ -1180,10 +1182,7 @@ def review_rank(numbers, marks, config, earlier=None) -> dict:
         (before if known and b["band"] >= known["band"] else ranked).append(b)
     ranked.sort(key=lambda b: (b["band"], *_order(b)))
     before.sort(key=lambda b: (b["band"], *_order(b)))
-    free = numbers.get("crash_free")
-    above = free is not None and free > config["crash_free_target"]
-    for n, b in enumerate(ranked):
-        b["tick"] = n < config["review_cap"] and (b["band"] == 1 or not above)
+    _between_tick(ranked, numbers, config)
     return {"ranked": ranked, "dropped": dropped, "before": before}
 
 
@@ -1205,11 +1204,12 @@ def _review_line(b) -> str:
     return " ".join([f"P{b['band']} {b['title']}: {_met(b)}.", *(x.rstrip(".") + "." for x in (how, *more) if x), *b["links"]])
 
 
-def review_text(repo, release, numbers, result, config) -> str:
-    """The whole list: every crash with its numbers, and its band or the rule that dropped it. The card, and review.md."""
-    ranked, dropped, before = result["ranked"], result["dropped"], result["before"]
+def review_text(repo, release, numbers, result, config, tracker=True) -> str:
+    """The whole list: every crash with its numbers, and its band or the rule that dropped it. The card, and review.md.
+    `tracker`: whether a comment can be posted, for the bugs that got worse (`_between_text`)."""
+    ranked, dropped, before, worse = result["ranked"], result["dropped"], result["before"], result.get("worse") or []
     free, target, cap = numbers.get("crash_free"), config["crash_free_target"], config["review_cap"]
-    read = sum(len(b["ids"]) for b in (*ranked, *dropped, *before))
+    read = sum(len(b["ids"]) for b in (*ranked, *worse, *dropped, *before))
     if free is None:
         health, ticked = "the crash source does not say how many of them met no crash", f"The top {cap} are ticked."
     elif free > target:
@@ -1227,6 +1227,8 @@ def review_text(repo, release, numbers, result, config) -> str:
     if ranked:
         out.append("\n".join([f"Ranked ({len(ranked)}). {ticked}", *(f"{n}. [{'x' if b['tick'] else ' '}] {_review_line(b)}"
                                                                     for n, b in enumerate(ranked, 1))]))
+    if worse:
+        out.append(_between_text(worse, tracker))
     if before:
         out.append("\n".join([f"As in an earlier review, and not raised again ({len(before)}):", *(f"- {_review_line(b)}" for b in before)]))
     if dropped:
@@ -1351,15 +1353,17 @@ def review_after_judge(view, job, now):
 
 def _review_ranked(view, numbers, marks) -> list:
     config, own = _pack(view).config, {b["id"]: b["users"] for b in numbers["bugs"]}
-    result = review_rank(numbers, marks, config, _review_earlier(view))
-    seen = {i: {"band": b["band"], "users": own[i]} for b in (*result["ranked"], *result["before"]) for i in b["ids"]}
+    result = _between_rank(view, numbers, marks, config)
+    seen = {i: {"band": b["band"], "users": own[i]} for b in (*result["ranked"], *result["worse"], *result["before"]) for i in b["ids"]}
     return _go(view, "write", "it is ranked", numbers=numbers, review=result, seen=seen, problem=None, tries=None,
-               card=review_text(_text(view, "repo"), _release(view), numbers, result, config))
+               card=review_text(_text(view, "repo"), _release(view), numbers, result, config, bool(view.registry.effect_def(COMMENT))))
 
 
 def review_after_write(view, job, now):
     if not _reported(job):
         return _review_failed(view, "write", _why(view, job))
+    if _between_waits(view):
+        return _go(view, "comment", "a bug that has its bug report got worse", tries=None)
     if view.facts["review"]["ranked"]:
         return _go(view, "card", "there are bugs to tick", tries=None)
     return _go(view, "end.done", "there is none to investigate", tries=None, progress=f"{view.facts['card']}\n\nThere is none to investigate.")
@@ -1376,8 +1380,9 @@ def _review_child(view, name, b) -> CreateGoal:
     code = view.facts["code"]
     inputs = {"repo": _text(view, "repo"), "release": _text(view, "release"), "issue": "", "good_release": "", "attachments": "",
               "crash": ", ".join(b["links"]) or f"the crash {', '.join(b['ids'])} in the crash source",
-              "description": f"From the release review {view.id}, {view.goal.get('title')}: {_review_line(b)}", "band": f"P{b['band']}", "review": view.id}
-    return CreateGoal(kind="bug-investigation", title=b["title"][:200], parent=view.id, inputs=inputs, step="diagnose",
+              "description": f"From the release review {view.id}, {view.goal.get('title')}: {_review_line(b)}", "band": f"P{b['band']}", "review": view.id,
+              "crashes": list(b["ids"])}
+    return CreateGoal(kind="bug-investigation", title=b["title"][:200], parent=view.id, inputs=inputs, step="diagnose", links={"review": _review_link(view)},
                       facts={"code": {k: code[k] for k in ("commit", "ref", "note") if code.get(k)}}, key=f"{view.id}:investigate:{name}")
 
 
@@ -1432,3 +1437,133 @@ def _review_no_start(view) -> list:
     text = f"The release review {view.goal.get('title')} did not start: {why}. Start it again with that."
     return [RequestEffect(goal=view.id, kind="telegram.send", key=f"{view.id}:no-start", payload={"kind": "problem", "goal": view.id, "text": text}),
             *_go(view, "end.dropped", why)]
+
+
+# --- between a release review, a bug list and the tracker -------------------------------------------------------------
+#
+# What the three were built without: a bug that a later review finds worse and that has its bug report already gets one
+# comment there, and the bug reports of a bug list are made as those of one investigation. Every name here starts with
+# `between`. What it adds to the facts and the inputs:
+#
+#     review.worse   of a review: the bugs with a better band than in an earlier review whose investigation ended in a bug
+#                    report, each as in `ranked` with `report` {key, url, goal}. They are not in `ranked`: nobody is asked
+#     commented      of a review: {first crash id: {key, comment}} of the comments that were posted
+#     made[n].left   of a bug list: the files of a bug report or a comment that the tracker did not take
+#
+# An investigation of a review has the input `crashes` (the crash source's ids of its bug) and the link `review`, the one
+# the reviews of its release share: so a later review has it among its peers and reads its fact `bug`.
+
+def _between_tick(ranked, numbers, config) -> None:
+    """The ticks of the ranked bugs: the top `review_cap`, and above the crash-free target only those of the first band."""
+    free = numbers.get("crash_free")
+    above = free is not None and free > config["crash_free_target"]
+    for n, b in enumerate(ranked):
+        b["tick"] = n < config["review_cap"] and (b["band"] == 1 or not above)
+
+
+def _between_reports(view) -> dict:
+    """`{crash id: {key, url, goal}}`: the bug report that an investigation of a review of this release ended in, for each
+    crash the newest. An investigation that an older core started names no crash, and is not found."""
+    out = {}
+    for g in sorted(view.peers, key=lambda g: int(g["id"].rpartition("-")[2])):
+        bug, ids = (g.get("facts") or {}).get("bug") or {}, (g.get("inputs") or {}).get("crashes")
+        if bug.get("key") and isinstance(ids, list):
+            out.update({i: {"key": bug["key"], "url": bug.get("url") or "", "goal": g["id"]} for i in ids if isinstance(i, str)})
+    return out
+
+
+def _between_rank(view, numbers, marks, config) -> dict:
+    """The rank of a review, with `worse`: the bugs whose band is better than in an earlier review and that have their bug
+    report. They leave `ranked`, so no second investigation starts, and the ticks count without them. The analyst's mark
+    "covered" on such a crash is that same bug report: it does not drop the crash, or nobody would hear that it got worse."""
+    reports = _between_reports(view)
+    marks = {**marks, "marks": [m for m in marks["marks"] if not (m["mark"] == "covered" and m["id"] in reports)]}
+    result = review_rank(numbers, marks, config, _review_earlier(view))
+    worse = [{**b, "tick": False, "report": next(reports[i] for i in b["ids"] if i in reports)}
+             for b in result["ranked"] if b["was"] and any(i in reports for i in b["ids"])]
+    ranked = [b for b in result["ranked"] if all(b["ids"] != w["ids"] for w in worse)]
+    _between_tick(ranked, numbers, config)
+    return {**result, "ranked": ranked, "worse": worse}
+
+
+def _between_text(worse, tracker) -> str:
+    """The part of a review's card for the bugs that got worse."""
+    how = "A comment with the new numbers goes there, after your tap." if tracker else "No tracker is connected, so no comment is posted."
+    return "\n".join([f"Worse than in an earlier review, with a bug report already ({len(worse)}). {how} No second investigation starts.",
+                      *(f"- {_review_line(b)} Its bug report is {b['report']['key']}, of {b['report']['goal']}." for b in worse)])
+
+
+def _between_waits(view) -> bool:
+    """A bug of this review got worse, and the tracker takes a comment."""
+    return bool(view.facts["review"].get("worse")) and bool(view.registry.effect_def(COMMENT))
+
+
+def between_comment(view, event, now):
+    """The step `comment` of a review: one request per bug that got worse, a comment on its bug report with the new numbers.
+    Each waits for the owner's tap. When all are settled the card says what became of each, and the review goes on: to the
+    card when there are bugs to tick, else it is over. A comment that was declined or refused is not asked for again."""
+    rows = view.facts["review"].get("worse") or []
+    asked = [view.effect_by_key(view.key(f"worse:{n}")) for n in range(1, len(rows) + 1)]
+    if any(x is None for x in asked):
+        head = f"This bug got worse in the release {_release(view)} of {_text(view, 'repo')}, by the release review {view.id} ({view.goal.get('title')})."
+        return [RequestEffect(goal=view.id, kind=COMMENT, key=view.key(f"worse:{n}"),
+                              payload={"ticket": b["report"]["key"], "text": f"{head}\n\n{_review_line(b)}"})
+                for n, b in enumerate(rows, 1) if asked[n - 1] is None]
+    if any(x["state"] not in ("sent", "declined", "failed") for x in asked):
+        return []
+    said, done = [], {}
+    for b, x in zip(rows, asked):
+        key, result = b["report"]["key"], x.get("result") or {}
+        if x["state"] == "declined":
+            said.append(f"You declined the comment on {key}.")
+        elif x["state"] == "failed":
+            said.append(f"The tracker refused the comment on {key}: {str(result.get('error') or 'it gave no reason')[:400]}")
+        elif result.get("dry_run"):
+            said.append(f"Nothing was posted on {key}: {COMMENT} is not in [effects] live.")
+        else:
+            done[b["ids"][0]] = {"key": key, "comment": (result.get("result") or {}).get("comment")}
+            said.append(f"The comment is on {key}: {done[b['ids'][0]]['comment']}")
+    card = "\n\n".join([view.facts["card"], "\n".join(said)])
+    if view.facts["review"]["ranked"]:
+        return _go(view, "card", "the comments are settled, and there are bugs to tick", event, card=card, commented=done or None)
+    return _go(view, "end.done", "the comments are settled, and there is none to investigate", event, card=card, commented=done or None,
+               progress=f"{card}\n\nThere is none to investigate.")
+
+
+def _between_files(c) -> list:
+    """The evidence of an investigation that passed the check: what goes along with its bug report or its comment."""
+    return list(((c.get("facts") or {}).get("evidence") or {}).get("files") or [])
+
+
+def _between_ticket(tracker, e, c) -> dict:
+    """The bug report of one entry of a bug list, as `_request` makes that of one investigation: unassigned, with the project,
+    the type, the team and the labels of the config and the evidence attached. A list gives no band, so no priority."""
+    r, files = c["facts"]["report"], _between_files(c)
+    return {"ref": f"b{e['id']}", **{k: tracker[k] for k in ("project", "type", "team", "labels") if tracker.get(k)}, "title": r["title"],
+            "description": r["text"], "format": "markdown", **({"attachments": files} if files else {})}
+
+
+def _between_note(e, c) -> dict:
+    """The comment on the issue an entry links: the text and the evidence of the comment of one investigation."""
+    r, files = c["facts"]["report"], _between_files(c)
+    return {"ticket": _issue(e), "text": f"{r['title']}\n\n{r['text']}", **({"attachments": files} if files else {})}
+
+
+def _between_along(view, d, c) -> list:
+    """The lines of the second card of a bug list about the files of one bug report, as the card of one investigation has them."""
+    return _along(view, d, (c.get("facts") or {}).get("evidence") or {})
+
+
+def _between_covers(e, d) -> str:
+    """Why the bug report of an entry is not ticked: an open bug report covers its bug, as its diagnosis says. One investigation
+    with a parent creates nothing for such a bug, so a list creates nothing by itself. Never the issue its message links."""
+    said, own = str(d.get("covered") or "").strip(), _issue(e)
+    return "" if not said or (own and _key(said) == own) else f"{_key(said) or said}, an open bug report, covers this bug."
+
+
+def _between_left(made, ids, done) -> None:
+    """Notes on what a failed request made which of its files the tracker did not take (`not_attached` of its result)."""
+    for row in (r for r in done.get("not_attached") or [] if isinstance(r, dict) and r.get("file")):
+        for n in ids:
+            if n in made and made[n]["key"] == row.get("ticket"):
+                made[n] = {**made[n], "left": [*made[n].get("left", []), str(row["file"]).rpartition("/")[2]]}
