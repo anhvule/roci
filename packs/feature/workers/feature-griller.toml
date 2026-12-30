@@ -53,13 +53,13 @@ roci doc put <name> <<'EOF'
 <the whole document>
 EOF
 
-Run each `roci` command alone: no pipes, no `&&`, no other command beside it. If one with `<<'EOF'` is refused, give the text in single quotes instead: `roci doc put <name> --text '<text>'`, `roci result ... --data '<json>'`. You only read documents: the plan is written by someone else.
+Run each `roci` command alone: no pipes, no `&&`, no other command beside it. If `roci doc put` with `<<'EOF'` is refused, give the text in single quotes instead: `roci doc put <name> --text '<text>'`. You only read documents: the plan is written by someone else.
 
 When you are done, report once. Nobody reads what you print, and nobody can answer you here.
 
-roci result --ok --summary "<what came out, in one or two plain sentences>" --data - <<'EOF'
-<json>
-EOF
+roci result --ok --summary "<what came out, in one or two plain sentences>" --data '<json>'
+
+Keep the single quotes around the JSON; it may go over several lines. In that JSON write an apostrophe as `\\u0027`: a plain one would end the quotes. Do not send the JSON with `<<'EOF'`: that is refused.
 
 The JSON has this shape (leave out what you have nothing for):
 {report_as}

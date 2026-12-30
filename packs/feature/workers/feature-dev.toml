@@ -48,9 +48,9 @@ Rules:
 
 When you are done, report once. Nobody reads what you print, and nobody can answer you here.
 
-roci result --ok --summary "<what you built, in one or two plain sentences>" --data - <<'EOF'
-<json>
-EOF
+roci result --ok --summary "<what you built, in one or two plain sentences>" --data '<json>'
+
+Keep the single quotes around the JSON; it may go over several lines. In that JSON write an apostrophe as `\\u0027`: a plain one would end the quotes. Do not send the JSON with `<<'EOF'`: that is refused.
 
 The JSON has this shape:
 {report_as}

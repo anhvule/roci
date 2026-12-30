@@ -312,6 +312,17 @@ class AllowedTest(unittest.TestCase):
 
     COPY = property(lambda self: os.path.join(self.state, "packs", "feature", "repo", "feature-g1"))
 
+    def test_no_agent_is_told_to_report_its_json_in_a_heredoc(self):
+        """Claude Code refuses a heredoc that holds a JSON object, whatever `--allowedTools` says."""
+        reg = load()
+        for role, name in reg.pack("feature").roles.items():
+            with self.subTest(role):
+                kickoff = reg.worker(name, role=role).kickoff
+                if "roci result --ok" in kickoff:
+                    self.assertNotIn("--data -", kickoff)
+                    self.assertIn("--data '<json>'", kickoff)
+                    self.assertIn("`\\u0027`", kickoff, "the backslash reaches the agent")
+
     def test_the_scout_reads_and_writes_only_documents(self):
         args = self.prepare(source_tools=["mcp__notes__fetch"], links=["https://docs.example/a?b=1", "http://x.example:80/"])
         self.assertEqual(words("--tools", args), ["Bash", "Read", "Grep", "Glob", "WebFetch"])
