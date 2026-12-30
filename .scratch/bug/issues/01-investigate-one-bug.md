@@ -11,7 +11,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] An investigation started with a crash link, with a tracker issue and with a description each ends in a drafted bug report and a tap for `jira.create`
 - [ ] The checker refuses a diagnosis with no verdict, two verdicts or an uncited claim; `as-designed` creates no bug report

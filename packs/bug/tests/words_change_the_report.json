@@ -1,0 +1,251 @@
+{
+ "workflow": "bug-investigation",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Checkout",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0",
+   "crash": "https://crashes.example/c1",
+   "issue": "",
+   "description": "",
+   "good_release": "",
+   "attachments": ""
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "answer": "Say it is only on tablets."
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "report": {
+        "title": "Checkout closes the app on tablets",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-3",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "create",
+    "answer": "create"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:reword:job:1",
+   "step": "reword",
+   "inputs": {
+    "said": "- Say it is only on tablets.",
+    "source_tools": []
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:check-report:job:1",
+   "step": "check-report"
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:2"
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.create",
+   "payload": {
+    "tickets": [
+     {
+      "title": "Checkout closes the app on tablets"
+     }
+    ]
+   }
+  }
+ ],
+ "expect_goal": {
+  "state": "waiting_you",
+  "step": "publish"
+ }
+}
