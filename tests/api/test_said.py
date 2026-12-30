@@ -3,6 +3,7 @@ page is told. The workflow is that of the feature pack."""
 
 import io
 import os
+from unittest import mock
 
 from roci.cli.main import main
 from roci.model import Event
@@ -43,6 +44,15 @@ class SaidRoutes(ServerCase):
         self.assertEqual(main(["msg", g, "And round."], env={"ROCI_URL": self.srv.url}, out=out, err=out), 0)
         self.assertIn("change", out.getvalue().lower())
         self.assertEqual([e.body["text"] for e in self.store.events(type="goal.said")], ["Make it blue.", "And round."])
+
+    def test_a_hook_that_fails_does_not_take_the_page_with_it(self):
+        g = self.goal("turn", plan_given=True)
+        with mock.patch.object(self.reg.hooks_for("feature"), "take_words", side_effect=KeyError("tickets")), \
+                self.assertLogs("roci.engine.talk", "ERROR"):
+            said = self.c.get(f"/v1/goals/{g}")["said"]
+            r = self.c.post(f"/v1/goals/{g}/message", {"text": "Make it blue.", "via": "board"})
+        self.assertTrue(said["refused"])
+        self.assertEqual((r["plan"]["how"], r["sent"]), ("refuse", False))
 
     def test_a_goal_of_another_workflow_says_nothing_of_it(self):
         g = self.drive_to_jobs()

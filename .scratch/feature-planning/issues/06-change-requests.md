@@ -18,7 +18,7 @@
 
 **Blocked by:** 04, 05
 
-**Status:** resolved
+**Status:** claimed
 
 - [x] Scenario tests cover a change request in each state: during grilling of a later round (refused before the first approval), between tickets, while a dev job runs (finish, pause), with a pull request open (left alone, redo), after the last merge
 - [x] A worker-raised change request reaches the owner with the worker's reason

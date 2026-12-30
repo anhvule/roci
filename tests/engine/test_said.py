@@ -2,6 +2,7 @@
 that starts at another step with facts of an older one, and an ask step whose hook says which options it offers."""
 
 import unittest
+from unittest import mock
 
 from roci.engine import apply, talk
 from roci.model import Advance, CreateGoal, Event, MessageGoal, SetFact, WithdrawQuestion
@@ -88,6 +89,62 @@ class SaidTest(unittest.TestCase):
         self.sim.feed({"type": "goal.state", "goal": "G-1", "actor": "you", "body": {"state": "dropped"}})
         self.assertEqual(self.say()[0].how, "flow", "it was taken, and that stays so")
         self.assertEqual(self.say(key="k2")[0].how, "refuse")
+
+    def send(self, text, key):
+        """A message that is stored; the core has not run yet."""
+        return talk.message(self.sim.store, self.reg, "G-1", f"Pat (via Roci): {text}", sender="pat", key=key, now=self.sim.now)[0]
+
+    def heard(self):
+        return [c["value"] for c in self.sim.commands if c["type"] == "SetFact"]
+
+    def test_two_messages_before_the_core_runs_both_reach_it_in_order(self):
+        """The first moves the goal on. The second is for the step it is at then."""
+        self.to("fixed")
+        self.assertEqual([self.send(x, x).how for x in ("One.", "Two.", "Three.")], ["flow"] * 3)
+        self.sim.step()
+        self.assertEqual(self.heard(), ["One.", "Two.", "Three."])
+        self.assertEqual(self.sim.goal()["step"], "change")
+
+    def test_messages_to_a_paused_goal_all_reach_it_when_it_goes_on(self):
+        self.to("fixed")
+        self.sim.feed({"type": "core.paused", "body": {"scope": "G-1"}})
+        for x in ("One.", "Two."):
+            self.send(x, x)
+            self.sim.step()
+        self.assertEqual(self.heard(), [])
+        self.sim.feed({"type": "core.resumed", "body": {"scope": "G-1"}})
+        self.assertEqual(self.heard(), ["One.", "Two."])
+
+    def test_words_that_were_taken_just_before_the_end(self):
+        """The engine had decided on the end already when they came: they are words to a goal that is done."""
+        self.to("fixed")
+        st, record, plans = self.sim.store, self.sim.store.record, []
+
+        def late(ev, *a, **k):
+            if ev.type == "goal.step" and ev.body["to"] == "end.done" and not plans:
+                plans.append(self.send("Make it blue.", "late"))
+            return record(ev, *a, **k)
+        q = st.list_questions(goal="G-1", state="open")[0]["id"]
+        with mock.patch.object(st, "record", late):
+            self.sim.feed({"type": "question.answered", "question": q, "actor": "you", "body": {"by": "you", "option": "a", "answer": "a"}})
+        self.assertEqual((plans[0].how, self.sim.goal()["state"], self.sim.goal("G-2")["words"]), ("flow", "done", "Make it blue."))
+        self.assertIsNone(self.sim.goal("G-3"))
+
+    def test_an_answer_when_no_question_is_open_is_refused(self):
+        self.to("ask")
+        self.assertEqual(self.send("One.", "k1").how, "flow")
+        p = self.send("Two.", "k2")
+        self.assertEqual(p.how, "refuse")
+        self.assertIn("answered already", p.text)
+
+    def test_a_hook_that_fails_refuses_the_words(self):
+        for broken in (lambda view, text: 1 / 0, lambda view, text: ("maybe", "x"), lambda view, text: None):
+            r = registry(FLOW, hooks={"take": broken, "on_said": on_said, "then": then, "ready": ready})
+            sim = sim_for(self, r)[0]
+            with self.assertLogs("roci.engine.talk", "ERROR"):
+                p, job, ev = talk.message(sim.store, r, "G-1", "Pat (via Roci): Hi", sender="pat", key="k", now=sim.now)
+            self.assertEqual((p.how, job, ev), ("refuse", None, None))
+            self.assertIn("G-1", p.text)
 
     def test_a_job_that_ends_with_the_message_already_sees_it(self):
         """Both events in one batch: what the message noted is there for the hook of the job."""
