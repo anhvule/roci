@@ -10,7 +10,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A list given as a file and as a channel each reaches the card with the same entries
 - [ ] A repeat, a covered bug, a message marked as fixed and a message that reports nothing are on the card unticked with the reason, and start nothing unless the owner ticks them
