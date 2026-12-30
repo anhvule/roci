@@ -170,6 +170,10 @@ class _Eval:
             if want != "parked" or v.state == "open":
                 self.out.append(SetGoalState(key=self.k("state"), goal=self.gid, state=want,
                                              reason=v.entered_reason or v.step))
+                if want == "done" and self.wf.said:     # words that were taken just before are for the done goal
+                    now_open, v.goal = v.goal, {**v.goal, "state": want}
+                    self._said()
+                    v.goal = now_open
             return self.out
         step = self.wf.step(v.step)
         if step is None:

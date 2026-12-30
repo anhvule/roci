@@ -143,10 +143,12 @@ on.text = "write"
 type = "ask"
 note = "You approve the spec and the tickets, and choose whether they are created in Jira."
 text = "{facts.card}\n{facts.under}"
-options = [{ id = "approve", label = "Approve" }, { id = "jira", label = "Approve and create in Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+options = [{ id = "approve", label = "Approve" }, { id = "jira", label = "Approve and create in Jira" }, { id = "update", label = "Approve and update Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+offer = "jira_options"        # "update" when issues that are there are changed too
 allow_text = true
 on.approve = "turn"
 on.jira = "texts"
+on.update = "texts"
 on.change = "tickets-words"
 on.drop = "end.dropped"
 on.text = "write"
@@ -155,9 +157,11 @@ on.text = "write"
 type = "ask"
 note = "You approve the spec and the tickets. The builder reads Jira, so they are created there."
 text = "{facts.card}\n{facts.under}"
-options = [{ id = "jira", label = "Approve and create in Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+options = [{ id = "jira", label = "Approve and create in Jira" }, { id = "update", label = "Approve and update Jira" }, { id = "change", label = "Change" }, { id = "drop", label = "Drop" }]
+offer = "jira_options"
 allow_text = true
 on.jira = "texts"
+on.update = "texts"
 on.change = "tickets-words"
 on.drop = "end.dropped"
 on.text = "write"
@@ -216,8 +220,9 @@ on.lost = "manager"
 [step.jira]
 type = "wait"
 note = "One request creates all new issues, and waits for your tap. Then the changed ones are brought up to date."
-for = ["effect.sent", "effect.declined", "effect.failed"]
+for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
 do = "after_jira"
+after = "60d -> jira"         # an effect may be over before the goal comes here
 moves = { keys = "the issues are created", turn = "you declined, or it was a dry run: the ticket files stay", "approve-publish" = "you declined, and the builder reads Jira", "end.parked" = "Jira refused", adopt = "a change request is in Jira", "approve-change" = "you declined the issues of a change request" }
 
 [step.keys]

@@ -324,7 +324,7 @@ The runner injects `ROCI_JOB`, `ROCI_URL`, and `ROCI_TOKEN` into every job sessi
 - `roci progress "<status line>"`
 - `roci handoff --kind <kind> --inputs '<json>'`
 - `roci result --ok --summary "<text>" --data '<json object>'` (or `--data -` to read it from stdin): adds the output `{"name": "data", "data": {...}}`, for hooks to decide on
-- `roci doc list`, `roci doc get <name>`, `roci doc put <name> [--text "<text>"]` (without `--text` from stdin): the goal's own documents in the pack's store, linked from the goal on the board. A job writes only those of its own goal; `list` and `get` take `--goal G-n` to read those of another.
+- `roci doc list`, `roci doc get <name>`, `roci doc put <name> [--text "<text>"]` (without `--text` from stdin): the goal's own documents in the pack's store, linked from the goal on the board. A job writes only those of its own goal; `list` and `get` take `--goal G-n` to read those of its goal's parent, and of no other.
 
 Owner-only commands (`say`, `answer`, `approve`, `pause`, `resume`, `stop`, `retry`, `clean`, `restart`, `set`) are blocked inside job sessions (`ROCI_JOB` set).
 
@@ -413,9 +413,11 @@ step and also after the goal's end:
 
 - `take(view, text) -> (how, reply)` says what becomes of them, and must change nothing. `how` is `"take"`,
   `"answer"` (the words answer the open question, which must allow text) or `"refuse"`. The owner reads `reply`.
-  It is also called with an empty text, to show on the board whether the goal takes words now.
+  It is also called with an empty text, to show on the board whether the goal takes words now. When it fails,
+  the words are refused and the core's log says why.
 - `do(view, event, now) -> list[Command | dict]` is called once for each message that was taken
-  (`event.body["text"]`), at whatever step the goal is. A parked goal is opened first.
+  (`event.body["text"]`), at whatever step the goal is, in the order they came. The goal may have moved since
+  `take`, also to its end. A parked goal is opened first.
 - `label` names the box on the goal's page.
 - To go on from a goal that is over, `do` can return `CreateGoal(..., step="<step>", facts={...})`: the new
   goal starts at that step, with those facts.
@@ -624,7 +626,7 @@ says where to put your words instead. While a question about the plan or the tic
 1. No new ticket starts. When an agent is at work you choose: let it finish first, or pause it. A paused
    ticket keeps its branch and goes on from there.
 2. When files in the repo changed since the report, or your words name a new link or file, the scout looks at
-   that alone. With neither it does not run. What the documents say and the code does differently is asked, as for a new feature.
+   that alone. With neither it does not run. A link or a file that an agent names is not opened. What the documents say and the code does differently is asked, as for a new feature.
 3. The `replanner` drafts the changed plan, spec and tickets. It may ask one round of questions; what is
    open after that is an assumption on the card.
 4. The card shows what is added, changed and dropped. Approve, change it again, or drop the request: the
@@ -638,8 +640,8 @@ A request to a feature whose last ticket is merged starts a new feature with the
 adds tickets. A feature you dropped or stopped takes none.
 
 With tickets in Jira the button is "Approve and update Jira". New issues are created with one tap; then changed
-ones get their new title and text, and those of dropped tickets a comment, without another tap. Roci closes no
-issue. This needs `jira.update` in `[effects] live`.
+ones get their new title and text, and a comment is posted on those of dropped tickets, without another tap. The
+card names these issues and the comment before you approve. Roci closes no issue. This needs `jira.update` in `[effects] live`.
 
 **Starting from your own plan or spec.** The form has two optional fields for them, each a file path or a
 link. They are copied; your own files are never changed.

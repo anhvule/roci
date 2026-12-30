@@ -18,7 +18,7 @@
 
 **Blocked by:** 04, 05
 
-**Status:** claimed
+**Status:** resolved
 
 - [x] Scenario tests cover a change request in each state: during grilling of a later round (refused before the first approval), between tickets, while a dev job runs (finish, pause), with a pull request open (left alone, redo), after the last merge
 - [x] A worker-raised change request reaches the owner with the worker's reason
@@ -77,8 +77,27 @@ From the first approval on the owner can write to a feature what should be diffe
 
 - No real agent, Jira or code host was tried. A first run should check that the replanner keeps the text of tickets it does not change.
 - A change to a Jira issue, with its comment, is sent without a tap of its own: the approval on the card is the yes. That is what the ticket asks for, but it is the first comment Roci posts without one.
-- The scout finds a new source in the owner's words only when it is a link or a file path.
+- A new source is found only when the owner names it as a link or a file path. (Corrected after the review: before, links and paths in a dev's reason and in a ticket's title counted too.)
 - Pausing a builder of the home parks its goal. An agent of that goal that is running is not stopped.
 - Roci closes no Jira issue: that of a dropped ticket gets a comment and stays open.
 - A feature that an older version had put aside after Skip or Change stays parked until the owner writes to it or resumes it.
 - The pack suites of the homes, CI and the pull request were not done here, so those boxes are not ticked. The packs in this repo load as before; those of the homes were not tried.
+
+### After the review
+
+A review found ten things on this branch. Each has a test that failed first, and is fixed:
+
+1. An older "Pause it" no longer answers a later question. The feature notes which question it waits for (fact `busy`), and only that one counts, once it is answered.
+2. Only the owner's own words open a source. A request keeps them apart (`own`) from what a dev or Roci wrote. The claim above that the scout finds sources "in the owner's words" was wrong before this.
+3. A commit is taken from a report only when it is a hex id. Every git call of the pack that gets a revision or a branch from a fact or an input has `--end-of-options` before it, which also covers features that have another text there already.
+4. When several messages wait, the core evaluates the goal once for each, in order. That is in the core and not in the hook, because the first message may move the goal, and the next one has to be read at the step it is at then. It also holds for messages that came during a pause.
+5. A second quick message to a finished feature goes into the new goal's request. With 4 the hook sees that goal; no fixed key was needed, and after a dropped request the feature can still be taken up again.
+6. `roci doc --goal` reads only the parent of the job's goal, for `list` and `get`.
+7. The change card and the card of the second approval name the issues that get a new title and text, and those a comment is posted on, with its words. The button of the second approval says "Approve and update Jira" then. It is an option of its own (`update`), because a label cannot change; `jira` is there as before.
+8. Words taken just before the last merge was seen are words to the finished feature: they start the new goal.
+9. The step `jira` has a timer and looks again every minute, as `mark` does. A feature that waits there already goes on too.
+10. An answer when no question is open is refused, with the advice to write again. A `take` hook that fails refuses the words and is logged, so the goal's page and Telegram go on.
+
+The review's probes were run again on this version. The check with the 25 older scenarios was repeated: each still ends at the same step with the same jobs, questions and messages.
+
+All 3,014 tests pass with the leak check, none skipped, and ruff finds nothing.

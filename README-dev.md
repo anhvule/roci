@@ -281,7 +281,8 @@ goals are in the core:
 - Workflow key `said = {take, do, label}`: the owner's words to a goal go to its workflow. `talk_apply.message`
   asks the hook `take`, then records `goal.said{text, via?}` (or answers the open question) and opens a parked
   goal. `do` runs before the goal's step is looked at, for a goal that is done too. `Plan.how` is `flow` then: no job,
-  no session. A Telegram reply about such a goal gets there in any state (`Facts.goal_hears`), unless a
+  no session. A `take` that fails, or answers when no question is open, refuses the words. When several messages
+  came in one batch, `Core._goal` evaluates the goal once for each (`_to_second_message`), because the first may move it. A Telegram reply about such a goal gets there in any state (`Facts.goal_hears`), unless a
   question takes it. `GET /v1/goals/<id>` has `said {label, refused}`, a row of `/v1/workflows` has `said`.
 - `CreateGoal` and `goal.created` take `step` (not set: the workflow's start) and `facts`.
 - Ask step `offer = "<hook>"`: `hook(view) -> option ids`; the question gets only those.
@@ -795,7 +796,7 @@ ticket a branch → a review → a pull request → its merge. Switching it on a
   question by the hook, so no prompt can settle it. `ticket_problem` is the ticket rule.
 - A report that is not right goes back to its job with the reason, twice; then the manager gets it.
 - Documents are in the pack store's namespace `goal_docs_namespace(goal)` (`feature-g12`). A job token may
-  write only there; the owner's routes are as before. It may read those of another goal.
+  write only there; the owner's routes are as before. `roci doc list|get --goal` reads those of the parent of the job's goal and refuses every other.
 - Tickets in Jira: the Jira pack is optional, so the workflow names `jira.create` only in `hooks.py`. The
   second approval is one of three steps (`APPROVALS`), chosen by `_approval` from the issue type the scout
   reported. `texts` is a script job (`feature-files`, `adapters/files.py`, no agent) that reports the text
@@ -814,9 +815,12 @@ ticket a branch → a review → a pull request → its merge. Switching it on a
   `since` (`git diff` from the report's commit) → `rescan` (only when there is something new) → `replan` →
   `change-round`, once → `approve-change` → `adopt`. The fact `request` is the request at hand, `change` what the
   replanner wants. It writes drafts (`change-…`); `adopt` makes them the documents after the approval, so a
-  dropped request leaves nothing to undo. `adopt` reads the state of the pull requests before it writes.
+  dropped request leaves nothing to undo. `request.own` are the owner's words among `request.texts`: only they
+  name links and files the scout may open. `busy` is the key of the question that waits for "finish" or "pause". `adopt` reads the state of the pull requests before it writes.
 - After the last merge `on_words` creates a goal at `take-over` with the older one's facts; the script copies the documents.
 - The owner's own plan and spec: the scout copies them, `given` says what they lack, `_from` picks the first step.
+- A commit a scout reports is kept only when it is a hex id, and `--end-of-options` stands before what a git call
+  gets from a fact or an input.
 - Jira after a change: `jira_work` has the effects the step waits for. An issue belongs to the ticket's id,
   whatever its title; one that Jira was not told about yet is `behind`, and goes along with the next change.
 - With a `builder` the steps are `turn` → `hand` (the script reads the ticket's file) → `mark` (only with

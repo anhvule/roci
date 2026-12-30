@@ -144,13 +144,25 @@ def hears(store, registry, gid: str):
 
 
 def would_take(store, registry, wf, gid: str, text: str = "") -> tuple:
-    """`(how, reply)` of the workflow's `said.take` hook now: how is take, answer or refuse. Changes nothing."""
-    view = store.goal_view(gid)
-    view.registry = registry
-    how, reply = getattr(registry.hooks_for(wf.name), wf.said["take"])(view, text)
-    if how not in ("take", "answer", "refuse"):
-        raise ValueError(f"{wf.name}: hook {wf.said['take']} returned {how!r}, not take, answer or refuse")
+    """`(how, reply)` of the workflow's `said.take` hook now: how is take, answer or refuse. Changes nothing.
+    A hook that fails refuses: the goal's page and the owner's other messages do not depend on it."""
+    try:
+        view = store.goal_view(gid)
+        view.registry = registry
+        how, reply = getattr(registry.hooks_for(wf.name), wf.said["take"])(view, text)
+        if how not in ("take", "answer", "refuse"):
+            raise ValueError(f"it returned {how!r}, not take, answer or refuse")
+    except Exception:  # noqa: BLE001 — a pack's own code
+        _log.exception("%s: the hook %s of the workflow %s failed", gid, wf.said["take"], wf.name)
+        return "refuse", f"{gid} cannot take words now: its workflow failed on them. The core's log says why."
+    if how == "answer" and _takes_words(store, gid) is None:
+        return "refuse", f"The question of {gid} is answered already. Write again in a moment."
     return how, reply
+
+
+def _takes_words(store, gid: str):
+    """The goal's newest open question that takes the owner's words."""
+    return next((q for q in reversed(store.list_questions(goal=gid, state="open")) if q.get("allow_text")), None)
 
 
 def _to_workflow(store, registry, wf, gid: str, text: str, *, key: str, now: str, actor: str, source: str) -> tuple:
@@ -166,10 +178,8 @@ def _to_workflow(store, registry, wf, gid: str, text: str, *, key: str, now: str
         goal, refs = store.get_goal(gid), {"goal": gid}
         body, type_ = {"text": text, "via": source}, "goal.said"
         if how == "answer":
-            q = next((q for q in reversed(store.list_questions(goal=gid, state="open")) if q.get("allow_text")), None)
-            if q is None:
-                raise ValueError(f"{gid}: no open question takes words")
-            body, type_, refs = {"answer": text, "by": "you", "source": source}, "question.answered", {"question": q["id"]}
+            refs = {"question": _takes_words(store, gid)["id"]}
+            body, type_ = {"answer": text, "by": "you", "source": source}, "question.answered"
         ev = store.record(Event(type_, body, source=source, actor=actor, key=f"{key}:said", ts=now, **refs))
         if ev.rejected:
             return talk.Plan("refuse", f"{gid}: {ev.rejected}; nothing was sent.", gid), None, None

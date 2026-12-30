@@ -618,6 +618,13 @@ class Core:
             merged = sorted(prev | set(pseqs))
             self.store.kv_set(self.HELD_PEER + gid, json.dumps(merged))
 
+    @staticmethod
+    def _to_second_message(wf, evs) -> tuple:
+        """`(events before the owner's second message, the rest)`, for a workflow with `[said]`. The first may move
+        the goal, so the next one is for the goal as it is then."""
+        said = [i for i, e in enumerate(evs) if e.type == "goal.said"] if wf.said else []
+        return (evs[:said[1]], evs[said[1]:]) if len(said) > 1 else (evs, [])
+
     def _with_held(self, gid, evs, upto) -> list:
         held = self.store.kv_get(self.HELD + gid)
         if held is None:
@@ -725,7 +732,8 @@ class Core:
             wf = self.registry.workflow(g["workflow"])
             if wf is None:
                 raise EngineError(f"goal {gid}: workflow {g['workflow']!r} is not loaded")
-            view = self.store.goal_view(gid, evs)
+            first, later = self._to_second_message(wf, evs)
+            view = self.store.goal_view(gid, first)
             view.peer_events = [e for e in peer_evs if not self._talk_event(e)]
             self._fill_peers(view, wf)
             cmds = evaluate(view, wf, self.registry.hooks_for(wf.name), now)
@@ -744,6 +752,8 @@ class Core:
             else:
                 self.store.kv_set(self.HELD + gid, None)
                 self.store.kv_set(self.HELD_PEER + gid, None)
+                if later:
+                    self._goal(gid, later, now, rep, upto)
         except Exception as e:      # a hook or a bad workflow must not stop the other goals
             if self.strict:
                 raise

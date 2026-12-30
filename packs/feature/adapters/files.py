@@ -77,12 +77,13 @@ def since(inputs):
     repo, branch = os.path.expanduser(inputs["repo_path"]), inputs["branch"]
     ref = "refs/heads/" + branch
     if "origin" in _git(repo, "remote").split():
-        _git(repo, "fetch", "--quiet", "--no-tags", "origin", branch)
+        _git(repo, "fetch", "--quiet", "--no-tags", "--end-of-options", "origin", branch)
         ref = "refs/remotes/origin/" + branch
-    commit = _git(repo, "rev-parse", "--verify", ref + "^{commit}")
+    commit = _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
     if commit == inputs["commit"]:
         return {"commit": commit, "changed": []}
-    return {"commit": commit, "changed": _git(repo, "diff", "--name-only", "--no-renames", inputs["commit"], commit).splitlines()}
+    changed = _git(repo, "diff", "--name-only", "--no-renames", "--end-of-options", inputs["commit"], commit, "--")
+    return {"commit": commit, "changed": changed.splitlines()}
 
 
 def _names(roci, *args):

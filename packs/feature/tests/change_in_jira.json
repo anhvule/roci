@@ -645,7 +645,7 @@
    "type": "Ask",
    "key": "G-1:approve-change:ask:1",
    "question": {
-    "text": "Change request for Shared baskets:\n- Mail it, and nobody leaves.\ndone\nAdded:\n- 04 Mail the link\nChanged:\n- 02 Show who and when (after 01): It shows when\nDropped:\n- 03 Leave a basket\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\nIn Jira: 1 new issue, 1 changed, 1 told that it is not needed any more.\nDocuments and code: no differences found.\nNot read: nothing was left out.",
+    "text": "Change request for Shared baskets:\n- Mail it, and nobody leaves.\ndone\nAdded:\n- 04 Mail the link\nChanged:\n- 02 Show who and when (after 01): It shows when\nDropped:\n- 03 Leave a basket\nStays as it is:\n- 01 Share a basket by link (its pull request is open)\nWhen you tap \u201cApprove and update Jira\u201d: 1 new issue is created. ABC-9 gets a new title and a new text, in place of what is there. A comment is posted on ABC-10: \u201cThis ticket is not needed any more: the plan of the feature changed.\u201d\nDocuments and code: no differences found.\nNot read: nothing was left out.",
     "options": [
      {
       "id": "approve",

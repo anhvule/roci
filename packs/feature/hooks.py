@@ -29,11 +29,13 @@ object. What outlives a job is in the goal's facts:
 A change request (the owner's words after the first approval, or a dev that cannot build its ticket):
 
     said         the owner's words that nobody has taken up yet
+    busy         the key of the question whether the job that runs finishes before them
     write_words  the words the writer has now, before the second approval
     changes      a line for each change that was made, for the jobs after it; `before`: the same from an older goal
     requests     how many requests there were
-    request      the one that is worked on: {n, texts, back, known, skip?, redo?, asked?, scan?}. `back`: the step a dropped
-                 one goes to. `known`: the differences that were settled before. `redo`: the ticket that is built again
+    request      the one that is worked on: {n, texts, own, back, known, skip?, redo?, asked?, scan?}. `own`: those of the
+                 texts that are the owner's words: only they name sources. `back`: the step a dropped one goes to.
+                 `known`: the differences that were settled before. `redo`: the ticket that is built again
     change       what the replan job wants: {tickets, fixed, added, changed, dropped, gone, close, phases}. `tickets` has no
                  ticket that is merged or whose pull request is open: those are `fixed`
     change_card  the text of its approval
@@ -45,7 +47,7 @@ A change request (the owner's words after the first approval, or a dev that cann
 
 import re
 
-from roci.model import (GOAL_FINAL, JOB_ACTIVE, Advance, Ask, CancelJob, CreateGoal, RequestEffect, SetFact, SetGoalState,
+from roci.model import (GOAL_FINAL, JOB_ACTIVE, Advance, Ask, CancelJob, CreateGoal, MessageGoal, RequestEffect, SetFact, SetGoalState,
                         SetLink, WithdrawQuestion, goal_docs_namespace, validate_question)
 
 ROLE = {"scout": "scout", "look": "scout", "compare": "scout", "parent-read": "scout", "rescan": "scout",
@@ -63,6 +65,7 @@ PULL = re.compile(r"https://\S+?/pull/\d+")
 BUILDER_FIELDS = ("id", "jira", "title", "repo", "repo_path", "branch", "file", "feature")
 FAILED_MAX = 2          # so many failures of one ticket, and the owner is asked
 LINK = re.compile(r"https?://[^\s<>\"')\]]+")
+COMMIT = re.compile(r"[0-9a-fA-F]{1,64}")
 PATH = re.compile(r"(?<!\S)(?:~/|/[^\s/]+/)\S+")
 OWN = ("plan", "spec")  # documents of the owner's own, on the form
 NOT_NEEDED = "This ticket is not needed any more: the plan of the feature changed."
@@ -410,7 +413,8 @@ def _found(view, job, data, where) -> dict:
     kept = [d for d in view.facts.get("differences") or [] if d["job"] != job["id"]]
     known = {d["what"] for d in kept}
     new = [d for d in _dicts(data.get("differences")) if isinstance(d.get("what"), str) and d["what"].strip() not in known | {""}]
-    return {"commit": data.get("commit") or view.facts.get("commit"),
+    commit = data.get("commit")
+    return {"commit": commit if isinstance(commit, str) and COMMIT.fullmatch(commit) else view.facts.get("commit"),
             "unread": {**(view.facts.get("unread") or {}), where: unread},
             "differences": kept + [{"id": f"D{len(kept) + i}", "what": d["what"].strip(), "where": str(d.get("where") or "no place given"),
                                     "job": job["id"]} for i, d in enumerate(new, 1)]}
@@ -757,9 +761,22 @@ def _jira_left(tickets) -> tuple:
 
 
 def _jira_line(tickets, gone) -> str:
+    """All that goes to Jira with the owner's yes, in plain words."""
     new, behind = _jira_left(tickets)
-    return (f"In Jira: {len(new)} new issue{'' if len(new) == 1 else 's'}, {len(behind)} changed, "
-            f"{len(gone)} told that it is not needed any more.")
+    out = [f"{len(new)} new issue{' is' if len(new) == 1 else 's are'} created."] if new else []
+    if behind:
+        out.append(f"{', '.join(t['jira'] for t in behind)} {'gets' if len(behind) == 1 else 'each get'} a new title and a new text, "
+                   "in place of what is there.")
+    if gone:
+        out.append(f"A comment is posted on {', '.join(gone)}: “{NOT_NEEDED}”")
+    return "When you tap “Approve and update Jira”: " + " ".join(out)
+
+
+def jira_options(view) -> list:
+    """The second approval, with Jira: its button says whether issues that are there are changed too."""
+    f = view.facts
+    updates = bool(view.registry.effect_def(UPDATE) and (f.get("gone") or _jira_left(f["tickets"])[1]))
+    return [*(["approve"] if view.step == "approve-jira" else []), "update" if updates else "jira", "change", "drop"]
 
 
 def _titles(view) -> dict:
@@ -1148,16 +1165,21 @@ REPLIES = {"writing": "The writer of the tickets gets it, and you approve what c
            "now": "Taken as a change request. No new ticket starts until you approved or dropped it."}
 
 
+def _goes_on(view) -> dict | None:
+    """The goal that goes on with this finished feature."""
+    return next((c for c in view.children if c["kind"] == view.kind and c["state"] != "dropped"), None)
+
+
 def take_words(view, text):
     """`[said] take`: whether the feature takes the owner's words now, and what they are told."""
     title = view.goal.get("title")
     if view.state == "dropped" or view.step == "end.dropped":
         return "refuse", f"{title} was dropped, and a dropped feature is not taken up again. Start a new one."
     if view.state == "done" or view.step == "end.done":
-        on = next((c for c in view.children if c["kind"] == view.kind and c["state"] != "dropped"), None)
+        on = _goes_on(view)
         if on:
             return "refuse", f"{on['id']} goes on with {title}: write to that one."
-        if any(t.get("state") != "merged" for t in _tickets_now(view)) or view.state != "done":
+        if any(t.get("state") != "merged" for t in _tickets_now(view)):
             return "refuse", f"{title} is over, and its tickets are not all merged. Start a new feature."
         return "take", f"{title} is finished: a new goal goes on with its documents."
     stage = _stage(view)
@@ -1170,6 +1192,8 @@ def take_words(view, text):
 def on_words(view, event, now):
     """`[said] do`: the owner's words go where the feature is now. It may have moved since they were taken."""
     f, text = view.facts, event.body["text"]
+    if view.state == "done" and _goes_on(view):       # it was started after these words were taken
+        return [MessageGoal(goal=_goes_on(view)["id"], text=text, sender=event.actor or "you")]
     how, reply = take_words(view, text)
     if how == "refuse":
         return [RequestEffect(goal=view.id, kind="telegram.send", payload={"kind": "problem", "goal": view.id,
@@ -1188,10 +1212,11 @@ def on_words(view, event, now):
     if stage == "busy":
         b = f["build"]
         place = _place(view, b).replace("Ticket", "ticket").replace(": ", " (", 1) + ")"
-        ask = [] if f.get("said") else [Ask(goal=view.id, key=view.key(f"busy:{event.seq}"), question={
+        busy = f.get("busy") or view.key(f"busy:{event.seq}")
+        ask = [] if f.get("busy") else [Ask(goal=view.id, key=busy, question={
             "text": f"You asked for a change while {place} is being built. Let it finish first, or pause it? It goes on until you answer.",
             "options": [{"id": "finish", "label": "Let it finish"}, {"id": "pause", "label": "Pause it"}], "blocking": True})]
-        return ask + _go(view, None, "", event, said=said)
+        return ask + _go(view, None, "", event, said=said, busy=busy)
     back = view.step if view.step in ("stuck", "end.parked") else "stuck" if view.step == "request-words" else "turn"
     return _begin(view, [text], back, event)
 
@@ -1201,7 +1226,7 @@ def _withdraw(view) -> list:
 
 
 def _to_writer(view, said, event=None, **facts) -> list:
-    return _withdraw(view) + _go(view, "write", "you asked for a change", event, said=None, write_words="\n".join(said), problem=None,
+    return _withdraw(view) + _go(view, "write", "you asked for a change", event, said=None, busy=None, write_words="\n".join(said), problem=None,
                                  changes=[*(view.facts.get("changes") or []), *(ASKED + x for x in said)], **facts)
 
 
@@ -1210,21 +1235,26 @@ def _begin(view, texts, back, event=None, by="owner", **more) -> list:
     f = view.facts
     n = (f.get("requests") or 0) + 1
     mine = {k: {x: v for x, v in (f.get(k) or {}).items() if x not in OF_A_CHANGE} or None for k in ("unread", "assumptions")}
-    request = {"n": n, "texts": [*(f.get("said") or []), *texts], "by": by, "back": back,
+    said, own = f.get("said") or [], texts if by == "owner" and not more.get("skip") else []
+    request = {"n": n, "texts": [*said, *texts], "own": [*said, *own], "by": by, "back": back,
                "known": [d["id"] for d in f.get("differences") or [] if d.get("kind")]}
     request.update({k: more.pop(k) for k in ("skip",) if k in more})
     return _withdraw(view) + _go(view, "since", "a change is asked for", event, **{
-        "requests": n, "request": request, "said": None, "problem": None, "change": None,
+        "requests": n, "request": request, "said": None, "busy": None, "problem": None, "change": None,
         "looked": [x for x in f.get("looked") or [] if x != "replan"], **mine,
         "progress": "A change request is worked on. No new ticket starts until you approved or dropped it.", **more})
 
 
+def _with_words(request, words) -> dict:
+    """The request with more words of the owner."""
+    return {**request, **{k: [*request[k], *words] for k in ("texts", "own")}}
+
+
 def _again(view, event=None, said=None, **facts) -> list:
     """More words for the request that is worked on: it starts again with all of them."""
-    r = view.facts["request"]
-    r = {**r, "texts": [*r["texts"], *(said or view.facts.get("said") or [])]}
+    r = _with_words(view.facts["request"], said or view.facts.get("said") or [])
     return _withdraw(view) + _go(view, "take-over" if view.facts.get("take_over") else "since", "you asked for more", event,
-                                 request=r, said=None, problem=None, **facts)
+                                 request=r, said=None, busy=None, problem=None, **facts)
 
 
 def _with(out, begin) -> list:
@@ -1239,9 +1269,9 @@ def _or_change(view, out, back, event=None) -> list:
 
 
 def _pause(view, event=None) -> list:
-    """The owner's answer to the question whether the ticket at hand finishes first."""
-    asked = [q for q in view.questions if ":busy:" in (q.get("key") or "")]
-    if not view.facts.get("said") or not asked or asked[-1].get("option") != "pause":
+    """The owner's answer to the question whether the ticket at hand finishes first. An older one says nothing."""
+    busy = view.facts.get("busy")
+    if not busy or not any(q.get("key") == busy and q["state"] == "answered" and q.get("option") == "pause" for q in view.questions):
         return []
     b = view.facts["build"]
     child = view.child_by_key(b.get("goal_key")) if view.step == "outside" else None
@@ -1333,12 +1363,12 @@ def after_since(view, job, now):
     f, data = view.facts, _data(job) if _over(job) else {}
     r, words = {**f["request"]}, _change(view)
     more = [*(f.get("said") or []), *([words] if words else [])]
-    r["texts"] = [*r["texts"], *(x for x in more if x not in r["texts"])]
+    r = _with_words(r, [x for x in more if x not in r["own"]])
     rows = _asked(view, "approve-change")
     if rows and rows[-1][1].get("option") == "redo":
         r["redo"] = next((t["id"] for t in _tickets_now(view) if t.get("state") == "open"), None)
     known = [*(f.get("named") or []), *(x for v in view.inputs.values() for x in (v if isinstance(v, list) else [v]))]
-    new = [[u for u in dict.fromkeys(m.rstrip(".,;:!?") for x in r["texts"] for m in p.findall(x)) if u not in known] for p in (LINK, PATH)]
+    new = [[u for u in dict.fromkeys(m.rstrip(".,;:!?") for x in r["own"] for m in p.findall(x)) if u not in known] for p in (LINK, PATH)]
     r["scan"] = {"changed": _texts(data.get("changed")) if data else None, "links": new[0], "given": new[1]}
     same = data and not r["scan"]["changed"] and not any(new)
     return _go(view, "replan" if same else "rescan", "nothing is new since the report" if same else "the scout looks at what is new",
@@ -1516,7 +1546,7 @@ def _reopen(view, text) -> CreateGoal:
     keep = {k: f[k] for k in ("commit", "unread", "assumptions", "parent", "phases", "named", "gone") if f.get(k)}
     return CreateGoal(kind=view.kind, title=view.goal.get("title") or "", parent=view.id, inputs=view.inputs, words=text, by="you", step="take-over",
                       facts={**keep, "tickets": _tickets_now(view), "differences": diffs, "before": _decided(view), "plan_given": True,
-                             "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "by": "owner", "back": "end.dropped",
+                             "take_over": True, "requests": 1, "request": {"n": 1, "texts": [text], "own": [text], "by": "owner", "back": "end.dropped",
                                                                           "known": [d["id"] for d in diffs if d.get("kind")]},
                              "progress": f"Goes on from {view.id}. A change request is worked on."})
 

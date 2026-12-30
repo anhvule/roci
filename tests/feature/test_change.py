@@ -127,6 +127,7 @@ class WhenTest(ChangeCase):
         self.assertEqual(self.tap("pause"), "since")
         self.replan(ONE, TWO, THREE)
         self.assertEqual(self.tap("drop"), "build")
+        self.assertNotIn("busy", self.facts())
         self.say("Another one.")
         self.assertEqual((self.at(), self.job()["state"], self.question()["state"]), ("build", "ready", "open"))
         self.assertEqual(self.tap("finish"), "build")
@@ -1057,8 +1058,7 @@ class ScriptTest(jira.TicketFilesTest):
         self.assertEqual(self.go("texts"), {"texts": jira.TEXTS})
 
     def test_a_new_goal_takes_the_documents_over_but_no_drafts(self):
-        kind = self.c.get(f"/v1/goals/{self.job['goal']}")["goal"]["kind"]
-        old = self.c.post("/v1/goals", {"kind": kind, "title": "x", "inputs": {}, "via": "cli"})["goal"]
+        old = self.goal                 # the parent of the job's goal
         for name in ("plan.md", "tickets/07-old.md", "change-1/plan.md"):
             self.c.pack_store_put("sample", "sample-g" + old[2:], name, f"# {name}\n".encode())
         self.run_files({"task": "take-over", "from": old}, lambda *a, text="": self.roci(*a, stdin=text)[1])
