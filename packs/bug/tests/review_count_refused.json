@@ -1,0 +1,296 @@
+{
+ "workflow": "release-review",
+ "packs": [
+  "jira"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}",
+    "export": {
+     "crashes": "proj-1.crashes.shop_app",
+     "sessions": "proj-1.sessions.shop_app"
+    }
+   }
+  ],
+  "source": "bigquery",
+  "source_tools": [
+   "mcp__crashes__read"
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug"
+  }
+ },
+ "goal": {
+  "title": "Release 4.2.0",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0",
+       "branch_commit": "beef001234567890beef001234567890beef0012"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "users": 20000,
+       "crash_free": 0.991,
+       "bugs": [
+        {
+         "id": "c1",
+         "title": "Cart.total() (Cart.swift:42)",
+         "link": "",
+         "users": 120,
+         "events": 360,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c2",
+         "title": "Cart.total() (CartPad.swift:17)",
+         "link": "",
+         "users": 110,
+         "events": 330,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        },
+        {
+         "id": "c3",
+         "title": "Search.find(_:) (Search.swift:8)",
+         "link": "",
+         "users": 150,
+         "events": 450,
+         "new": false,
+         "startup": false,
+         "rising": false,
+         "releases": [
+          "4.2.0"
+         ],
+         "os": [
+          "17.4"
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "merged": [
+        {
+         "ids": [
+          "c2",
+          "c1"
+         ],
+         "cause": "The total is nil for an empty basket, src/cart.py:2"
+        }
+       ],
+       "marks": []
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "groups": [
+        {
+         "ids": [
+          "c1",
+          "c2"
+         ],
+         "users": 90
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "failed",
+    "summary": "Access Denied: Table proj-1:crashes.shop_app",
+    "outputs": []
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-1",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "stop",
+    "answer": "stop"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "StartJob",
+   "key": "G-1:count:job:1",
+   "worker": "bug-files"
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:count:job:2",
+   "worker": "bug-files"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "stuck"
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:stuck:ask:1"
+  },
+  {
+   "type": "Advance",
+   "goal": "G-1",
+   "to": "end.dropped"
+  }
+ ],
+ "expect_goal": {
+  "state": "dropped",
+  "step": "end.dropped"
+ }
+}

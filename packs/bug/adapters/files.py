@@ -7,6 +7,7 @@
 - `review`: stores the text of a release review, which a hook made, as a document.
 - `list`: reads the `list.md` of a bug list in its fixed shape (`parse_list`), or says what does not fit.
 - `summary`: stores the `summary.md` of a bug list, whose text the hooks made.
+- `numbers`, `count`: what a release review reads from the export of the crash source, by the script beside this one (`export.py`).
 - `result`: reads what the goal of a home's investigator gave, checks it against its fixed shape (`result_shape`), keeps it
   as `result.json`, and makes `report.md` again with it. With the input `good`, `check` also chooses the good release.
 
@@ -17,6 +18,7 @@ session's PATH.
 """
 
 import functools
+import importlib.util
 import json
 import os
 import re
@@ -549,9 +551,19 @@ def list_job(roci):
     return {"problems": bad} if bad else found
 
 
+def _export():
+    """The script beside this one, which queries the export of the crash source. Loaded by its path: this file runs as a script."""
+    spec = importlib.util.spec_from_file_location("bug_export", os.path.join(os.path.dirname(os.path.abspath(__file__)), "export.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def run(inputs, roci, store="", fetch=None):
     """The data to report. `roci(*args, text="")` runs a command and returns what it printed; `store` is the folder
     of the goal's documents; `fetch(path)` asks the core, for the goal of an investigator."""
+    if inputs["task"] in ("numbers", "count"):
+        return _export().run(inputs)
     if inputs["task"] == "locate":
         return locate(inputs)
     if inputs["task"] == "check":
@@ -580,6 +592,7 @@ def _call(name, *args, text=""):
 DONE = {"locate": "The code of the build is found.", "check": "The diagnosis has its shape.", "report": "The bug report is ready."}
 DONE.update(list="The list is read.", summary="The summary is stored.")
 DONE.update(review="The review is stored.")
+DONE.update(numbers="The numbers of the release are read from the export.", count="The users of the merged bugs are counted.")
 DONE.update(result="The result of the investigator is read.")
 
 

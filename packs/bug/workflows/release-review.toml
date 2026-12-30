@@ -4,7 +4,9 @@
 # rest is ranked is then computed by the `then` hook of that job (`review_rank` in hooks.py, plain code): the spec's
 # step `rank`. The owner gets one card with every crash and a tick per ranked bug, and each bug that is kept becomes a
 # goal of the kind `bug-investigation`, which starts with the code this review found. A bug that a later review ranks
-# higher and whose investigation ended in a bug report gets a comment there instead (`comment`). Before each step
+# higher and whose investigation ended in a bug report gets a comment there instead (`comment`). With `source = "bigquery"`
+# a script reads the numbers from the export of the crash source in place of the analyst (`fetch`), and counts the users
+# of each merged bug before the rank (`count`). Before each step
 # `review_look_after` (`always`) refuses a start that lacks something and repeats what waits for the owner too long.
 name = "release-review"
 title = "Review a release"
@@ -39,9 +41,9 @@ on.text = "locate"
 
 [step.fetch]
 type = "job"
-note = "The analyst reads every fatal crash of the release and its numbers from the crash source, and reports them in a fixed shape."
+note = "The analyst reads every fatal crash of the release and its numbers from the crash source, and reports them in a fixed shape. With `source = \"bigquery\"` a script queries the export instead."
 worker = "@route"
-more_inputs = "review_analyst_inputs"
+more_inputs = "export_fetch_inputs"
 then = "review_after_fetch"
 moves = { judge = "there are crashes that the numbers leave", write = "the numbers drop every crash", fetch = "it failed, or the numbers were refused, once", stuck = "the same, twice" }
 on.ok = "judge"
@@ -55,7 +57,19 @@ note = "The analyst reads the code and says what only a reader can: one cause, a
 worker = "@route"
 more_inputs = "review_analyst_inputs"
 then = "review_after_judge"
-moves = { write = "it is ranked", judge = "it failed, or the judgement was refused, once", stuck = "the same, twice" }
+moves = { write = "it is ranked", count = "the export is the source, and crashes were merged", judge = "it failed, or the judgement was refused, once", stuck = "the same, twice" }
+on.ok = "write"
+on.partial = "write"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.count]
+type = "job"
+note = "Only with `source = \"bigquery\"`: a script counts in the export how many users met any crash of a merged bug, each user once. The rank takes that number."
+worker = "bug-files"
+more_inputs = "export_count_inputs"
+then = "export_after_count"
+moves = { write = "it is ranked", count = "it failed, or the count cannot be, once", stuck = "the same, twice" }
 on.ok = "write"
 on.partial = "write"
 on.failed = "stuck"
@@ -110,4 +124,4 @@ note = "Goes on at the step that waited."
 for = ["timer.set", "tick"]
 do = "go_on"
 after = "60d -> go-on"
-moves = { locate = "it goes on", fetch = "it goes on", judge = "it goes on", write = "it goes on" }
+moves = { locate = "it goes on", fetch = "it goes on", judge = "it goes on", count = "it goes on", write = "it goes on" }
