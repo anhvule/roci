@@ -952,6 +952,29 @@ A release review (`workflows/release-review.toml`, the hooks `review_*` at the e
   have it once they are ranked; a bug with a band that is not better than before goes to `before`.
 - `review.md` is written by the script (`bug-files`, task `review`), from the text the hook made: a hook writes no document.
 
+The export as the crash source, and daily reviews (`source = "bigquery"`, `schedule = true`; the hooks `export_*` at the end of
+`hooks.py`, and `adapters/export.py`):
+
+- `adapters/export.py` queries the export through the vendor's command line (`command` makes the argv, `query` reads the rows).
+  It imports nothing of roci and runs on Python 3.9, because the script `files.py` loads it by its path for the tasks `numbers`
+  and `count`: there is no new worker. Its SQL is in four constants; the release, the days and the ids are parameters
+  (`--parameter`), and a table's name is checked at load (`EXPORT_NAME`) because it goes between backticks. Its docstring says
+  what `users`, `crash_free`, `new`, `startup` and `rising` mean there. `numbers(inputs, ask)` and `count(inputs, ask)` take the
+  function that asks, so a test gives rows and no command line runs.
+- `route` gives the step `fetch` to `bug-files` when the export is the source (`export_worker`), and `export_fetch_inputs` gives
+  it the tables. What it reports goes through `review_numbers` like the analyst's. `judge` is the analyst's as before.
+- The step `count` (only with the export, and only when `judge` merged crashes): the fact `marks` keeps the judgement,
+  `export_count_inputs` names the groups, and `export_after_count` refuses a number below the largest part or above the sum
+  (`_export_counted`), which counts as a failed step. `review_rank` takes the optional `users` of a merged entry: `_one_bug` then
+  has `exact`, and `_met` and `_review_line` say so. A review from before, or one without a count, has no `exact` and reads as it did.
+- Daily reviews are a trigger and a row, no hook. `Releases` (`[[trigger]] releases`, once an hour, on the core's machine) keeps
+  `{repo: {release: first seen}}` as its cursor and takes nothing out of it; what is there at the first look of a repo has no time
+  and starts nothing. It says `bug.release.day` with the key `bug:release:<repo>:<release>:<day>` on the days 1 to 7, a day being
+  24 hours from the first sight. `[[on_event]] release-day` starts a `release-review` for it, with a subject per day, so an open
+  review blocks none. `_export_check` (from `check_config`) stops a load with `schedule = true` and no export.
+- Tests: `tests/bug/test_export.py` (the script with the command line faked, the flow, the config, the trigger with
+  `TriggerRunner` and `OnEvent`), and `tests/rehearsal/test_bug_export.py` (a running instance with `fake_bq.py` as `bq`).
+
 ## The board (T6: `roci.board`)
 
 - `roci.board.handle(api, request)` is the hook the API calls for every `GET` outside `/v1/`. It

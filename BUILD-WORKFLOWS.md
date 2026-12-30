@@ -779,6 +779,9 @@ Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 | `supported_releases` | `[]` | Releases, or patterns such as `"4.*"`. A crash that is only on other releases is dropped. Empty: no such rule. |
 | `min_os` | `""` | Such as `"16.0"`. A crash that is only on older versions of the OS is dropped. Empty: no such rule. |
 | `analysts` | `3` | So many investigations of one review are diagnosed at once. The analyst's worker has a `cap` of its own, too. |
+| `source` | `"mcp"` | Who reads the numbers of a release review. `"mcp"`: the analyst, with `source_tools`. `"bigquery"`: a script queries the export of your crash source (below). |
+| `repos[].export` | not set | For `source = "bigquery"`: `{ crashes = "<project>.<dataset>.<table>", sessions = "<project>.<dataset>.<table>" }`, the two tables of that app's export. |
+| `schedule` | `false` | `true`: a release that is new in the export gets a review on each of its first 7 days (below). Needs `source = "bigquery"`. |
 
 A wrong value or an unknown key of `tracker` stops the load, with the key in the message.
 
@@ -914,6 +917,53 @@ the card. The review is done when all of them are over, however each ended.
 
 A later review of the same repo and release raises only what is new or moved up a band. A bug that an earlier review had in the
 same band or a better one is listed as such, without a tick.
+
+**The export as the crash source.** When your crash source exports its events to BigQuery, a script can read the numbers in
+place of the analyst: no agent lists the crashes, and the same query gives the same numbers.
+
+```toml
+[pack.bug]
+source = "bigquery"
+source_tools = ["mcp__<server>__<tool>"]    # still needed: the analyst reads the stack of a crash with it
+
+[[pack.bug.repos]]
+name = "app"
+path = "~/code/app"
+export = { crashes = "<project>.<dataset>.<table>", sessions = "<project>.<dataset>.<table>" }
+```
+
+`crashes` is the table with one row per crash event, `sessions` the one with one row per session; a review of a repo without
+them does not start, and says so. The script runs the vendor's command line `bq` on the runner's machine, in the project of the
+table, so `bq` must be installed and signed in there. It reads the last 90 days. The release goes into a query as a parameter, and
+no query reads out an identifier of a user: only counts. A query that fails is tried once more, then you are asked, with the
+vendor's words.
+
+What the numbers mean, because the export has no mark for them:
+
+| Number | From the export |
+|---|---|
+| The users of the release | The installations with a session of it. |
+| The share that met no crash | One minus the installations with a fatal crash of it, by those users. |
+| New in this release | None of its fatal events is on a release with a lower number. |
+| At startup | Of its events on this release whose session is known, half or more came in the first 5 seconds of it. |
+| Rising | More users met it on each of the last three whole days (UTC) than on the day before. |
+
+A crash has no title in the export: it is named by the function, file and line that the crash source blames, and it has no link.
+The analyst still says which crashes have one cause, which are fixed and which are inside an SDK, with `source_tools`. Crashes
+with one cause are then counted once more: how many users met any of them, each user once. The merged bug has that number, its
+band comes from it, and the card says "each user counted once" in place of "between <the largest> and <the sum>".
+
+**A review each day of a new release.** With `schedule = true` the core asks the export of each repo once an hour which releases
+have fatal crashes (`bq` must be installed and signed in on the core's machine too). A release it has not seen before gets a
+release review at once, and one more every 24 hours until it has had 7; each is an ordinary review named "Release <release> of
+<repo>, day <n>". From the second on a review raises only what is new or moved up a band, as any later review does, so a day
+with nothing new ends by itself. A review that still waits for you holds the next day's back in no way.
+
+- What the export holds when you switch this on is noted and starts nothing; so does the first look at a repo that gets its
+  `export` later. A release is noticed once: when it has no crash for a while and then one again, no second series starts.
+- A day the core was down is not made up for. `roci doctor` and the board show the trigger `releases`, with the vendor's words
+  when a query failed.
+- `schedule = true` with `source = "mcp"` stops the load and says why: without the export only an agent could see a new release.
 
 ---
 
