@@ -9,6 +9,8 @@ import os
 import time
 import unittest
 
+from roci.config import parse_config
+
 from ._cdp import Browser, find_chrome
 from ._util import BoardCase, expected_transitions
 
@@ -950,6 +952,106 @@ class BoardInBrowser(_InBrowser):
             self.page.wait_for("document.getElementById('sheet').hidden", timeout=5)
         self.no_errors()
 
+    # --- the form of an intake entry with fields ---------------------------------------------
+
+    def open_start(self, width=1200, height=900, mobile=False):
+        self.open("now", width, height, mobile)
+        self.page.eval('document.querySelector(\'[data-quick-open="goal"]\').click(); 1')
+        self.page.wait_for("!!document.querySelector('[data-quick-field=\"kind\"]')", timeout=5)
+
+    def open_form(self, *size):
+        self.open_start(*size)
+        self.pick_kind("sample-form")
+        self.page.wait_for("!!document.querySelector('[data-quick-form=\"fields\"]')", timeout=5)
+
+    def pick_kind(self, kind):
+        self.page.eval("""(() => { const k = document.querySelector('[data-quick-field="kind"]');
+          k.value = %s; k.dispatchEvent(new Event('change')); return 1; })()""" % json.dumps(kind))
+
+    def fill(self, **values):
+        for name, v in values.items():
+            sel = '[data-quick-field="title"]' if name == "title" else f'[data-form-field="{name}"]'
+            self.page.eval("""(() => { const el = document.querySelector(%s); el.value = %s;
+              el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+              return 1; })()""" % (json.dumps(sel), json.dumps(v)))
+
+    def submit_form(self):
+        self.page.eval("document.querySelector('[data-quick-submit=\"goal\"]').click(); 1")
+
+    def field_error(self, name):
+        """The message at the field, or '' when none shows."""
+        return self.page.eval("""(() => { const e = document.querySelector('[data-field-error="%s"]');
+          return e && !e.hidden && e.getClientRects().length ? e.textContent : ''; })()""" % name)
+
+    def test_start_form_on_a_phone_and_a_desktop(self):
+        for width, height, mobile in ((390, 844, True), (1440, 900, False)):
+            with self.subTest(width=width):
+                before = len(self.store.list_goals())
+                self.open_form(width, height, mobile)
+                got = json.loads(self.page.eval("""JSON.stringify([...document.querySelectorAll('[data-form-field]')]
+                    .map((e) => [e.dataset.formField, e.tagName, e.closest('label').querySelector('span').textContent]))"""))
+                self.assertEqual(got, [
+                    ["ticket", "INPUT", "Ticket"], ["place", "SELECT", "Place"], ["size", "SELECT", "Size (optional)"],
+                    ["sources", "TEXTAREA", "Sources (optional), one link per line"], ["owner", "INPUT", "Who asked (optional)"],
+                    ["notes", "TEXTAREA", "Notes (optional)"]])
+                self.assertFalse(self.has('[data-quick-field="words"]'))     # not the text box as well
+                self.assertEqual(json.loads(self.page.eval("""JSON.stringify([...document.querySelectorAll(
+                    '[data-form-field="place"] option')].map((o) => o.value))""")), ["", "north", "south"])
+                # nothing filled in: a message at each required field, and no goal
+                self.submit_form()
+                for name in ("title", "ticket", "place"):
+                    self.assertTrue(self.field_error(name), name)
+                for name in ("size", "sources", "owner", "notes"):
+                    self.assertEqual(self.field_error(name), "", name)
+                self.assertEqual(self.page.eval("document.activeElement.dataset.quickField"), "title")
+                over = json.loads(self.page.eval(OVERFLOW))
+                self.assertEqual((over["bad"], over["inner"]), ([], width))
+                # a value that is no link stops it too; filling a field in takes its message away
+                self.fill(title="From the form", ticket="not a link", place="south",
+                          sources="https://example.invalid/a\nnope")
+                self.assertEqual((self.field_error("title"), self.field_error("place")), ("", ""))
+                self.submit_form()
+                self.assertIn("http", self.field_error("ticket"))
+                self.assertIn("nope", self.field_error("sources"))
+                self.assertEqual(self.page.eval("document.activeElement.dataset.formField"), "ticket")
+                self.assertEqual(len(self.store.list_goals()), before)
+                self.fill(ticket=" https://example.invalid/t/1 ", notes="First line\nSecond line",
+                          sources="https://example.invalid/a\n\n https://example.invalid/b \n")
+                self.submit_form()
+                self.page.wait_for("document.getElementById('sheet').hidden && location.hash.startsWith('#goal-G-')", timeout=5)
+                g = self.store.get_goal(self.page.eval("location.hash.slice(6)"))
+                self.assertEqual((g["kind"], g["title"], g["workflow"]), ("sample-form", "From the form", "sample-flow"))
+                inputs = {k: v for k, v in g["inputs"].items() if k not in ("agent", "machine")}
+                self.assertEqual(inputs, {
+                    "ticket": "https://example.invalid/t/1", "place": "south", "size": "", "owner": "",
+                    "sources": ["https://example.invalid/a", "https://example.invalid/b"],
+                    "notes": "First line\nSecond line"})
+                self.assertEqual(g["links"], {"ticket": "https://example.invalid/t/1"})   # only the watched field
+                self.no_errors()
+                self.page.close()
+
+    def test_a_choice_with_no_options_says_which_config_key_to_set(self):
+        self.srv.api.config = parse_config("[pack.sample]\nplaces = []\n")
+        self.open_form()
+        self.assertIn("[pack.sample] places", self.text('[data-field-hint="place"]'))
+        self.assertFalse(self.has('[data-field-hint="size"]'))
+        self.no_errors()
+
+    def test_an_entry_without_fields_keeps_the_text_box(self):
+        self.open_start()
+        self.pick_kind("sample")
+        self.page.wait_for("!!document.querySelector('[data-quick-form=\"goal\"]')", timeout=5)
+        self.assertTrue(self.has('[data-quick-field="words"]'))
+        self.assertFalse(self.has("[data-form-field]"))
+        self.fill(title="Plain")
+        self.page.eval("document.querySelector('[data-quick-field=\"words\"]').value = 'Some words'; 1")
+        self.submit_form()
+        self.page.wait_for("document.getElementById('sheet').hidden && location.hash.startsWith('#goal-G-')", timeout=5)
+        g = self.store.get_goal(self.page.eval("location.hash.slice(6)"))
+        self.assertEqual((g["kind"], g["title"], g["words"], g["links"]), ("sample", "Plain", "Some words", {}))
+        self.assertEqual(set(g["inputs"]) - {"agent", "machine"}, set())
+        self.no_errors()
+
     # --- command center: quotas, machines, router choices, PRs, delegation, steering, rules ----
 
     def seed_command_center(self):
@@ -1054,7 +1156,7 @@ class BoardInBrowser(_InBrowser):
     def test_start_goal_previews_where_auto_will_run(self):
         self.seed_command_center()
         self.open("events")
-        # offer the part kind too (the sample pack's intake names only `sample`)
+        # offer the part kind too (the sample pack's intake does not name it)
         self.page.eval("""(() => { const real = window.fetch;
           window.fetch = async (u, o) => {
             const r = await real(u, o);

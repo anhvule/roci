@@ -1,5 +1,5 @@
 name = "sample-flow"
-handles = ["sample"]
+handles = ["sample", "sample-form"]
 start = "wait_go"
 manager_may = ["split"]
 

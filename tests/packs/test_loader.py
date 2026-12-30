@@ -262,6 +262,52 @@ class LoaderTest(unittest.TestCase):
             with self.subTest(field=field):
                 self.rejects(self.make(f"c{i}", **{"pack.toml": text}), "pack.toml", field, msg)
 
+    def with_fields(self, fields):
+        return PACK.format(name="p").replace('describe = "a thing"', f'describe = "a thing", fields = {fields}')
+
+    def test_intake_fields_load(self):
+        text = self.with_fields('[{ name = "ticket", label = "Ticket", kind = "link", required = true, watch = true }, '
+                                '{ name = "repo", label = "Repo", kind = "choice", options_from = "repos" }, '
+                                '{ name = "size", label = "Size", kind = "choice", options = ["s", "l"] }, '
+                                '{ name = "more", label = "More", kind = "links" }, '
+                                '{ name = "who", label = "Who", kind = "text" }, '
+                                '{ name = "notes", label = "Notes", kind = "long_text" }]')
+        row = load_packs([self.make(**{"pack.toml": text})]).intake()[0]
+        self.assertEqual([f["kind"] for f in row["fields"]], ["link", "choice", "choice", "links", "text", "long_text"])
+        self.assertEqual(row["fields"][0], {"name": "ticket", "label": "Ticket", "kind": "link",
+                                            "required": True, "watch": True})
+        # an empty list is the same as no list
+        self.assertEqual(load_packs([self.make("e", **{"pack.toml": self.with_fields("[]")})]).intake()[0]["fields"], [])
+
+    def test_bad_intake_fields_name_the_file_and_the_field(self):
+        ok = 'name = "a", label = "A", kind = "text"'
+        cases = [
+            ('"ticket"', "intake[0].fields", "list of tables"),
+            ('["ticket"]', "intake[0].fields[0]", "must be a table"),
+            ('[{ label = "A", kind = "text" }]', "intake[0].fields[0].name", "is required"),
+            ('[{ name = "a", kind = "text" }]', "intake[0].fields[0].label", "is required"),
+            ('[{ name = "a", label = "A" }]', "intake[0].fields[0].kind", "is required"),
+            ('[{ name = "a", label = "A", kind = "date" }]', "intake[0].fields[0].kind", "unknown kind 'date'"),
+            ('[{ name = "a b", label = "A", kind = "text" }]', "intake[0].fields[0].name", "input key name"),
+            ('[{ name = "agent", label = "A", kind = "text" }]', "intake[0].fields[0].name", "the form itself"),
+            (f"[{{ {ok} }}, {{ {ok} }}]", "intake[0].fields[1].name", "'a' is there twice"),
+            (f'[{{ {ok}, required = "yes" }}]', "intake[0].fields[0].required", "true or false"),
+            (f"[{{ {ok}, watch = 1 }}]", "intake[0].fields[0].watch", "true or false"),
+            (f"[{{ {ok}, requierd = true }}]", "intake[0].fields[0].requierd", "unknown key"),
+            (f'[{{ {ok}, options = ["x"] }}]', "intake[0].fields[0].options", "only a choice"),
+            (f'[{{ {ok}, options_from = "x" }}]', "intake[0].fields[0].options_from", "only a choice"),
+            ('[{ name = "a", label = "A", kind = "choice" }]', "intake[0].fields[0].options", "options or options_from"),
+            ('[{ name = "a", label = "A", kind = "choice", options = ["x"], options_from = "y" }]',
+             "intake[0].fields[0].options", "options or options_from"),
+            ('[{ name = "a", label = "A", kind = "choice", options = [] }]', "intake[0].fields[0].options", "at least one"),
+            ('[{ name = "a", label = "A", kind = "choice", options = [1] }]', "intake[0].fields[0].options", "list of strings"),
+            ('[{ name = "a", label = "A", kind = "choice", options_from = 3 }]', "intake[0].fields[0].options_from",
+             "non-empty string"),
+        ]
+        for i, (fields, field, msg) in enumerate(cases):
+            with self.subTest(fields=fields):
+                self.rejects(self.make(f"f{i}", **{"pack.toml": self.with_fields(fields)}), "pack.toml", field + ":", msg)
+
     def test_missing_pack_toml(self):
         root = self.make(**{"pack.toml": None})
         self.rejects(root, "pack.toml", "file", "missing")

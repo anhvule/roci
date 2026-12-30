@@ -42,10 +42,11 @@ from ..keypress import ALLOWED_KEYS
 from ..model import (GOAL_FINAL, JOB_ACTIVE, JOB_CLEANABLE, TAP_VIA, VIA, WORDS_MAX, Event,
                      GoalView, validate_inputs_set, validate_question, validate_result)
 from ..once import Once
-from ..packs import agent_disabled, agents_fully_off, agents_off, question_view
+from ..packs import agent_disabled, agents_fully_off, agents_off, option_names, question_view
 from ..quota import QuotaTracker
 from ..router import QuotaRouter
 from ..runner.naming import saved_tab_title
+from ..runtime.ctx import pack_config
 from ..runtime.effects import self_fix_status
 from ..scrub import scrub as shared_scrub
 from . import files, pack_store, tokens
@@ -1462,13 +1463,24 @@ class Api:
             out.append({
                 "name": p.name, "title": raw.get("title"), "description": raw.get("description"),
                 "answerer": p.answerer,
-                "intake": [{k: it.get(k) for k in ("kind", "workflow", "describe")} for it in p.intake],
+                "intake": [self._intake_row(p, it) for it in p.intake],
                 "schedules": [{"name": s.get("name"), "cron": s.get("cron"), "goal_kind": s.get("goal_kind"),
                                "enabled": s.get("enabled", True) is not False} for s in p.schedules],
                 "on_event": [{"name": r.get("name"), "type": r.get("type"), "goal_kind": r.get("goal_kind")}
                              for r in rows if r.get("goal_kind")],
                 "idle_ask": [{"worker": r.get("worker"), "days": r.get("days"), "goal_kind": r.get("end_kind")}
                              for r in idle if r.get("end_kind")]})
+        return out
+
+    def _intake_row(self, pack, it: dict) -> dict:
+        """One intake entry; `fields` only when it has a start form. A choice that takes its options
+        from the pack's config gets their names and nothing else of that config."""
+        out = {k: it.get(k) for k in ("kind", "workflow", "describe")}
+        if it.get("fields"):
+            out["fields"] = [{"required": False, "watch": False, **f} for f in it["fields"]]
+            for f in out["fields"]:
+                if "options_from" in f:
+                    f["options"] = option_names(pack_config(self.config, pack).get(f["options_from"]))
         return out
 
     def _effects(self) -> list:
