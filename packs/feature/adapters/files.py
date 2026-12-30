@@ -100,9 +100,13 @@ def _file_of(ticket, names, roci, folder="tickets/"):
     return found
 
 
+class NoFile(ValueError):
+    """A ticket has no file, or two."""
+
+
 def _one(found, ticket):
     if len(found) != 1:
-        raise ValueError("there {} for ticket {}{}".format(
+        raise NoFile("there {} for ticket {}{}".format(
             "are two files" if found else "is no file", ticket, ": " + ", ".join(sorted(found)) if found else ""))
     return next(iter(found.items()))
 
@@ -137,6 +141,16 @@ def take_over(inputs, roci):
 
 
 def run(inputs, roci, gh=None, store=""):
+    """`do`; for a change request a ticket without its draft is something to report, and no failure."""
+    try:
+        return do(inputs, roci, gh, store)
+    except NoFile as e:
+        if not inputs.get("drafts"):
+            raise
+        return {"missing": str(e)}
+
+
+def do(inputs, roci, gh, store):
     """The data to report. `roci(*args, text="")` and `gh(*args)` run a command and return what it printed;
     `store` is the folder of the feature's documents."""
     if inputs["task"] == "ready":

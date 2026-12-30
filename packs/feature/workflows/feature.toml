@@ -207,7 +207,7 @@ worker = "feature-files"
 more_inputs = "files_inputs"
 retries = 1
 then = "after_texts"
-moves = { keys = "all of them are in Jira already", adopt = "the same, for a change request", since = "the pull request to close was merged" }
+moves = { keys = "all of them are in Jira already", adopt = "the same, for a change request", since = "the pull request to close was merged", replan = "a draft is missing" }
 on.ok = "jira"
 on.partial = "jira"
 on.failed = "manager"
@@ -432,7 +432,7 @@ worker = "feature-files"
 more_inputs = "files_inputs"
 retries = 1
 then = "after_adopt"
-moves = { since = "the pull request to close was merged, or you asked for another change" }
+moves = { since = "the pull request to close was merged, or you asked for another change", replan = "a draft is missing" }
 on.ok = "turn"
 on.partial = "turn"
 on.failed = "manager"

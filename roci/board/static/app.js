@@ -25,7 +25,7 @@
   ];
   const DAY_MS = 86400000;
   const EVENT_TYPES = [
-    "you.said", "you.tapped", "goal.created", "goal.step", "goal.state", "job.created", "job.leased",
+    "you.said", "you.tapped", "goal.created", "goal.step", "goal.state", "goal.said", "job.created", "job.leased",
     "job.started", "job.progress", "job.waiting", "job.resumed", "job.result", "job.lost", "job.retry",
     "job.cancelled", "job.cleaned", "job.handoff", "session.started", "session.status",
     "session.reattached", "session.resumed", "session.closed", "session.input.queued",
@@ -39,13 +39,13 @@
   ];
   // The Events view opens on the events a person cares about; the rest is one tap away.
   const EVENT_GROUPS = [
-    ["main", "Main", ["you.said", "you.tapped", "goal.created", "goal.state", "job.started", "job.result",
+    ["main", "Main", ["you.said", "you.tapped", "goal.created", "goal.state", "goal.said", "job.started", "job.result",
       "job.lost", "job.retry", "job.cancelled", "job.handoff", "question.asked", "question.answered",
       "effect.requested", "effect.sent", "effect.declined", "effect.failed", "effect.reconciled", "manager.decided",
       "github.pr.merged", "github.pr.closed", "linear.mention", "jira.mention", "slack.conversation.new", "core.started",
       "core.paused", "core.resumed"]],
-    ["you", "You", ["you.said", "you.tapped"]],
-    ["goals", "Goals", ["goal.created", "goal.step", "goal.state"]],
+    ["you", "You", ["you.said", "you.tapped", "goal.said"]],
+    ["goals", "Goals", ["goal.created", "goal.step", "goal.state", "goal.said"]],
     ["jobs", "Jobs", EVENT_TYPES.filter((t) => t.startsWith("job.") || t.startsWith("session."))],
     ["questions", "Questions", EVENT_TYPES.filter((t) => t.startsWith("question."))],
     ["effects", "Effects", EVENT_TYPES.filter((t) => t.startsWith("effect."))],
@@ -596,17 +596,23 @@
     return out;
   }
 
-  // Steps to `end.done` from a step, over every way out but the manager (Infinity: never).
-  function toDone(wf, id, seen) {
-    if (id === "end.done") return 0;
-    const step = stepById(wf, id);
-    if (!step || seen.has(id)) return Infinity;
-    const next = new Set(seen).add(id);
-    let best = Infinity;
-    for (const e of exitsOf(wf, step)) {
-      if (e.to !== "manager" && e.kind !== "after") best = Math.min(best, 1 + toDone(wf, e.to, next));
+  // Steps to `end.done` from a step without passing `not`, over every way out but the manager (Infinity: never).
+  // Breadth first: a workflow with many ways back has far too many paths to try each one.
+  function toDone(wf, id, not) {
+    const seen = new Set([not, id]);
+    for (let n = 0, at = [id]; at.length; n++) {
+      if (at.includes("end.done")) return n;
+      const next = [];
+      for (const step of at.map((x) => stepById(wf, x)).filter(Boolean)) {
+        for (const e of exitsOf(wf, step)) {
+          if (e.to === "manager" || e.kind === "after" || seen.has(e.to)) continue;
+          seen.add(e.to);
+          next.push(e.to);
+        }
+      }
+      at = next;
     }
-    return best;
+    return Infinity;
   }
 
   // The step a goal goes to when all goes well. The API sorts `on` by name, so the order in
@@ -618,7 +624,7 @@
     if (step.type === "fanout") return on.all_done;
     const tos = [...new Set(exitsOf(wf, step).filter((e) => e.kind !== "after" && e.to !== "manager").map((e) => e.to))];
     const at = (t) => wf.steps.findIndex((x) => x.id === t);
-    const steps = tos.filter((t) => !t.startsWith("end.")).map((t) => [toDone(wf, t, new Set([step.id])), t])
+    const steps = tos.filter((t) => !t.startsWith("end.")).map((t) => [toDone(wf, t, step.id), t])
       .sort((x, y) => x[0] - y[0] || at(x[1]) - at(y[1]));
     if (steps.length) return steps[0][1];
     return tos.includes("end.done") ? "end.done" : tos[0] || null;
@@ -3036,6 +3042,7 @@
       case "goal.fact": return ["Noted a fact: " + (b.name || ""), ""];
       case "goal.link": return [(b.value ? "Linked: " : "Removed the link: ") + (b.name || ""), b.value || ""];
       case "goal.inputs": return ["Goal settings changed", clip(JSON.stringify(b.set || {}), 160)];
+      case "goal.said": return ["You wrote to the goal", clip(b.text, 300)];
       case "goal.words": return ["Message updated", clip(b.words || b.title || "", 160)];
       case "job.created": return ["Job queued for " + (b.worker || "?"), "Step “" + stepTitle(b.step) + "”" + (b.mode === "cleanup" ? ", cleanup" : "")];
       case "job.leased": return ["A runner took the job", b.runner || ""];
@@ -3176,17 +3183,18 @@
   // Open the goal's session, or nudge it with one line, through the goal's talk plan
   // (`POST /v1/goals/{id}/open|message`). A successful message response can confirm that the
   // input is queued. The runner delivers it when the session is at rest.
-  function sessionControls(g) {
+  const talkTo = (() => {
     const done = (r, what) => {
       const p = (r && r.plan) || {};
       if (p.how === "refuse") throw new Error(p.text || NAME + " cannot do that for this goal.");
+      if (p.how === "flow") return p.text || what;        // the goal's workflow took it, no session
       if (r && r.sent) {
         if (p.how === "busy") return "Message queued. It will go to the session when the agent is idle.";
         return clip(["Message queued.", p.text].filter(Boolean).join(" "), 160);
       }
       return clip(p.text || what, 160);
     };
-    const run = async (btn, fn, what) => {
+    return async (btn, fn, what) => {
       btn.disabled = true;
       try {
         const msg = done(await fn(), what);
@@ -3201,6 +3209,29 @@
         refreshNow();
       }
     };
+  })();
+
+  // The owner's words to a goal whose workflow takes them (`said` of the goal), or why it takes none now.
+  function saidBox(g, said) {
+    const send = (e) => {
+      e.preventDefault();
+      const box = e.currentTarget.querySelector("textarea"), det = e.currentTarget.closest("details"), text = box.value.trim();
+      if (!text) return;
+      talkTo(e.submitter || e.currentTarget.querySelector("button"), () => post("v1/goals/" + enc(g.id) + "/message", { text }), "Sent").then((ok) => {
+        if (!ok) return;
+        box.value = "";
+        det.open = false;
+      });
+    };
+    return h("details", { class: "steer edit-words", dataset: { keep: "said-" + g.id, said: g.id } },
+      h("summary", {}, icon("chat"), said.label + "…"),
+      said.refused ? h("p", { class: "muted" }, said.refused)
+        : h("form", { class: "edit-words-f", onsubmit: send },
+            h("textarea", { rows: "4", placeholder: "What should be different?", "aria-label": said.label + " for " + g.id, dataset: { keep: "said-text-" + g.id } }),
+            h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, icon("send"), "Send"))));
+  }
+
+  function sessionControls(g, said) {
     const input = h("input", { type: "text", placeholder: "Message to the session", "aria-label": "Message to the session " + g.id,
                                enterkeyhint: "send", dataset: { keep: "steer-text-" + g.id, steerInput: g.id } });
     const form = h("form", { class: "inline steer-f", dataset: { steerForm: g.id }, onsubmit: (e) => {
@@ -3208,16 +3239,16 @@
       const inp = e.currentTarget.querySelector("input");
       const text = inp.value.trim();
       if (!text) return;
-      run(e.submitter || e.currentTarget.querySelector("button"), () => post("v1/goals/" + enc(g.id) + "/message", { text }), "Message submitted").then((ok) => {
+      talkTo(e.submitter || e.currentTarget.querySelector("button"), () => post("v1/goals/" + enc(g.id) + "/message", { text }), "Message submitted").then((ok) => {
         if (ok) inp.value = "";
       });
     } }, input, h("button", { type: "submit", class: "primary" }, icon("send"), "Send"));
     return h("div", { class: "sess-ctl" },
       h("div", { class: "actions" },
         h("button", { type: "button", dataset: { sessionOpen: g.id },
-                      onclick: (e) => run(e.currentTarget, () => post("v1/goals/" + enc(g.id) + "/open"), "Opening the session") },
+                      onclick: (e) => talkTo(e.currentTarget, () => post("v1/goals/" + enc(g.id) + "/open"), "Opening the session") },
           icon("out"), "Open session")),
-      h("details", { class: "steer", dataset: { keep: "steer-" + g.id, steer: g.id } },
+      said ? null : h("details", { class: "steer", dataset: { keep: "steer-" + g.id, steer: g.id } },
         h("summary", {}, icon("chat"), "Send message…"), form));
   }
 
@@ -3236,7 +3267,7 @@
 
   // Where the goal's session is, so the owner can find it in the Herdr app, with a way to open
   // it or send it one line.
-  function sessionBlock(g, jobs, sessions) {
+  function sessionBlock(g, jobs, sessions, said) {
     const rows = jobs.map((j) => ({ j, ss: lastSession(sessions, j) })).filter((x) => x.ss);
     if (!rows.length) {
       return h("p", { class: "muted", dataset: { noSession: g.id } },
@@ -3274,7 +3305,7 @@
         badge(...WORD[stateOf(x)]), " " + stepTitle(x.j.step) + (x.j.mode === "cleanup" ? " (cleanup)" : "") + ": " + label(x.ss) + " ",
         locationName(x.ss), agentOf(x.ss) ? ", " + agentOf(x.ss) : ""))) : null,
       closeStale(g, order.filter((x) => stateOf(x) === "open")),
-      sessionControls(g));
+      sessionControls(g, said));
   }
 
   // Where the goal is in its workflow: the main path with the current step marked.
@@ -3668,7 +3699,8 @@
           usageChip,
           h("span", { class: "muted" }, "Started " + when(g.created))),
         g.words && g.words !== g.title ? h("p", { class: "quote" }, "You said: “" + clip(g.words, 600) + "”") : null,
-        editWordsCtl),
+        editWordsCtl,
+        d.said ? saidBox(g, d.said) : null),
       sto ? h("section", { class: "card story" },
         pathStrip(wf, g.step, g.state === "done"),
         g.announce ? h("p", { class: "note", dataset: { announce: g.id } }, clip(g.announce, 1500)) : null,
@@ -3687,7 +3719,7 @@
       filesSection(g, d),
       section("Session", null, !d.jobs.length && kids.length
         ? h("p", { class: "muted", dataset: { noSession: g.id } }, "This goal runs no session itself. Its child goals do: open one to see where its session is.")
-        : sessionBlock(g, d.jobs, d.sessions),
+        : sessionBlock(g, d.jobs, d.sessions, d.said),
         d.pending_messages ? h("p", { class: "note", role: "status", dataset: { sessionQueue: g.id } },
           d.pending_messages + (d.pending_messages === 1 ? " message queued" : " messages queued")) : null),
       d.jobs.length || !kids.length ? section("Jobs", d.jobs.length,

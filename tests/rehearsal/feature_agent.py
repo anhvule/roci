@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The `claude` of the feature rehearsal: it plays the feature pack's scout, griller, planner, writer,
-developer and reviewer with the pack's own workers, through the real `roci doc` and `roci result`. The
+replanner, developer and reviewer with the pack's own workers, through the real `roci doc` and `roci result`. The
 developer also commits and pushes with the real git, and opens its pull request at the fake code host.
 
 It finds its part in the job's inputs (`role`, and what the workflow gave it), as an agent finds it
@@ -36,10 +36,21 @@ def scout(inp):
     commit = inp["commit"]
     if inp["task"] == "read":
         roci("doc", "put", "report.md", text=f"# Report\n\nCommit {commit}.\nREADME.md says: \"{quoted[0]}\"\n")
+        own = [ln for ln in inp["given"].splitlines() if ln]
+        for path in own:                                # /…/plan.md or /…/spec.md
+            with open(path, encoding="utf-8") as f:
+                roci("doc", "put", os.path.basename(path), text=f.read())
+        if own:
+            return report({"commit": commit, "differences": [], "contradictions": [],
+                           "documents": {os.path.basename(p)[:-3]: {"complete": True} for p in own}})
         return report({"commit": commit, "read": ["the repo"], "failed": [], "not_read": ["docs/old.md"],
                        **({"jira": {"type": "Story", "level": 0}} if "Jira ticket" in inp["sources"] else {}),
                        "differences": [{"what": "A basket can be shared", "where": "README.md:1"}]})
     roci("doc", "get", "plan.md")
+    if inp["task"] == "rescan":
+        with open(re.search(r"as a diff|: (/\S+since\.diff)", inp["prompt"])[1], encoding="utf-8") as f:
+            assert "ticket-02.txt" in f.read()
+        roci("doc", "put", "report.md", text=f"# Report\n\nCommit {commit}.\n")
     report({"commit": commit, "not_read": [], "differences": []})
 
 
@@ -63,6 +74,16 @@ def writer(inp):
         roci("doc", "put", f"tickets/{name}.md", text=f"# {name}\n\n{inp['ticket_template']}")
     report({"tickets": [{"id": "01", "title": "Keep the limit", "minutes": 20, "blocked_by": []},
                         {"id": "02", "title": "List the basket", "minutes": 25, "blocked_by": ["01"]}]})
+
+
+def replanner(inp):
+    """Every request adds one ticket. The drafts go beside the documents."""
+    d, n = inp["drafts"], 1 + max(int(x) for x in re.findall(r"^(\d+) ", inp["states"], re.M))
+    for name in ("plan.md", "spec.md"):
+        roci("doc", "put", f"{d}/{name}", text=roci("doc", "get", name) + inp["request"] + "\n")
+    roci("doc", "put", f"{d}/tickets/{n:02}-more.md", text=f"# {n:02}: More\n")
+    rest = [{"id": i, "title": t, "minutes": 5} for i, t in re.findall(r"^(\d+) (.*): not started$", inp["states"], re.M)]
+    report({"tickets": [*rest, {"id": f"{n:02}", "title": "More", "minutes": 5, "blocked_by": ["01"]}], "changed": []}, "One ticket more.")
 
 
 def sh(*argv):
@@ -109,8 +130,10 @@ def main(argv):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, job + ".json"), "w", encoding="utf-8") as f:
         json.dump({"role": inp["role"], "args": argv[:-1], "prompt": argv[-1], "cwd": os.getcwd()}, f)
+    inp["prompt"] = argv[-1]
     told = dict(re.findall(r"^(Commit|Diff): (\S+)", argv[-1], re.M))
-    {"scout": scout, "griller": griller, "planner": planner, "writer": writer, "dev": dev, "reviewer": reviewer}[inp["role"]](
+    {"scout": scout, "griller": griller, "planner": planner, "writer": writer, "replanner": replanner, "dev": dev,
+     "reviewer": reviewer}[inp["role"]](
         {**inp, "commit": told.get("Commit", ""), "diff_file": told.get("Diff", "")})
     return 0
 

@@ -219,6 +219,23 @@ class ReplanTest(ChangeCase):
         self.assertEqual(self.report(tickets=[{**TWO, "minutes": 50}]), "replan")
         self.assertIn("50 minutes", self.job()["inputs"]["problem"])
 
+    def test_a_ticket_that_is_different_must_be_named_and_one_that_is_not_may_be_short(self):
+        self.report(commit="abc", changed=[])
+        self.assertEqual(self.report(tickets=[{**TWO, "title": "List all"}, THREE]), "replan")
+        self.assertIn("name it under `changed`", self.job()["inputs"]["problem"])
+        self.assertEqual(self.report(tickets=[{"id": "02"}, {"id": "03"}]), "approve-change")
+        self.assertIn("No ticket changes.", self.question()["text"])
+        self.approve_change()
+        self.assertEqual(self.facts()["tickets"][1:], [TWO, THREE])
+
+    def test_a_missing_draft_goes_back_to_the_job_that_forgot_it(self):
+        self.replan(TWO, THREE, FOUR)
+        self.tap("approve")
+        self.assertEqual(self.report(missing="there is no file for ticket 04"), "replan")
+        self.assertIn("no file for ticket 04", self.job()["inputs"]["problem"])
+        self.assertEqual(self.report(tickets=[TWO, THREE, FOUR]), "approve-change")
+        self.assertEqual(self.approve_change(), "merge")
+
     def test_the_cap_counts_what_is_not_merged(self):
         more = [{"id": f"1{i}", "title": "x", "minutes": 5} for i in range(6)]
         self.report(commit="abc", changed=[])
@@ -642,7 +659,8 @@ class JiraReaderTest(JiraChangeCase):
         self.assertEqual(self.report(tickets=[ONE, TWO, THREE], changed=[{"id": "01", "what": "x"}]), "replan")
         self.assertIn("Ticket 01 is with its builder", self.job()["inputs"]["problem"])
         self.assertEqual(self.report(tickets=[TWO, THREE]), "replan", "02 needs it")
-        self.assertEqual(self.report(tickets=[{**TWO, "blocked_by": []}, THREE]), "approve-change", "but it may go")
+        self.assertEqual(self.report(tickets=[{**TWO, "blocked_by": []}, THREE], changed=[{"id": "02", "what": "Alone"}]),
+                         "approve-change", "but it may go")
 
     def test_nothing_goes_on_without_jira(self):
         self.begin()
@@ -804,8 +822,8 @@ class ScriptTest(jira.TicketFilesTest):
     def test_a_missing_draft_stops_it_before_anything_is_written(self):
         self.draft("plan.md", "# New plan\n")
         calls = []
-        with self.assertRaisesRegex(ValueError, "no file for ticket 02"):
-            self.adopt(write=["02"], close=[PR(1)], gh=lambda *a: calls.append(a[1]) or '{"state": "OPEN"}')
+        got = self.adopt(write=["02"], close=[PR(1)], gh=lambda *a: calls.append(a[1]) or '{"state": "OPEN"}')
+        self.assertEqual(got, {"missing": "there is no file for ticket 02"})
         self.assertEqual(calls, ["view"], "nothing is closed")
         self.assertEqual(self.doc("plan.md"), "")
 

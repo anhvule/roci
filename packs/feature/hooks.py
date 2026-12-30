@@ -790,6 +790,8 @@ def after_texts(view, job, now):
     f, c, data = view.facts, _pack(view).config, _data(job)
     if data.get("merged"):
         return _was_merged(view, data["merged"])
+    if data.get("missing"):
+        return _no_draft(view, data["missing"])
     texts, titles, parent = data.get("texts") or {}, _titles(view), f["parent"]
     tickets, gone = _leg(view)
     rows = [{"ref": t["id"], "project": parent["key"].rpartition("-")[0], "parent": parent["key"], "title": titles[t["id"]],
@@ -1148,19 +1150,19 @@ REPLIES = {"writing": "The writer of the tickets gets it, and you approve what c
 
 def take_words(view, text):
     """`[said] take`: whether the feature takes the owner's words now, and what they are told."""
-    title, no = view.goal.get("title"), "Nothing was changed. "
+    title = view.goal.get("title")
     if view.state == "dropped" or view.step == "end.dropped":
-        return "refuse", f"{no}{title} was dropped, and a dropped feature is not taken up again. Start a new one."
+        return "refuse", f"{title} was dropped, and a dropped feature is not taken up again. Start a new one."
     if view.state == "done" or view.step == "end.done":
         on = next((c for c in view.children if c["kind"] == view.kind and c["state"] != "dropped"), None)
         if on:
-            return "refuse", f"{no}{on['id']} goes on with {title}: write to that one."
+            return "refuse", f"{on['id']} goes on with {title}: write to that one."
         if any(t.get("state") != "merged" for t in _tickets_now(view)) or view.state != "done":
-            return "refuse", f"{no}{title} is over, and its tickets are not all merged. Start a new feature."
+            return "refuse", f"{title} is over, and its tickets are not all merged. Start a new feature."
         return "take", f"{title} is finished: a new goal goes on with its documents."
     stage = _stage(view)
     if stage == "early":
-        return "refuse", (f"{no}The plan of {title} is not approved yet. Say it in the round of questions, or with Change when the "
+        return "refuse", (f"The plan of {title} is not approved yet. Say it in the round of questions, or with Change when the "
                           "plan waits for your approval.")
     return ("answer", "That is your answer: what waits for your approval is changed.") if stage == "answer" else ("take", REPLIES[stage])
 
@@ -1170,7 +1172,8 @@ def on_words(view, event, now):
     f, text = view.facts, event.body["text"]
     how, reply = take_words(view, text)
     if how == "refuse":
-        return [RequestEffect(goal=view.id, kind="telegram.send", payload={"kind": "problem", "goal": view.id, "text": reply})]
+        return [RequestEffect(goal=view.id, kind="telegram.send", payload={"kind": "problem", "goal": view.id,
+                                                                                   "text": f"Nothing was changed. {reply}"})]
     if view.state == "done":
         return [_reopen(view, text)]
     stage, said = _stage(view), [*(f.get("said") or []), text]
@@ -1373,7 +1376,10 @@ def after_replan(view, job, now):
         return _go(view, "change-round", "the change leaves something open", questions=questions, request={**r, "asked": True},
                    problem=None, **facts)
     facts["assumptions"]["replan"] += [f"Not asked, a change has one round: {q['text']}" for q in own]
-    tickets, changed = _reported_tickets(data), {str(x.get("id")): " ".join(str(x.get("what") or "").split()) for x in _dicts(data.get("changed"))}
+    old = {t["id"]: t for t in f["tickets"]}        # what a report leaves out of a ticket that is there did not change
+    tickets = [{**{k: old[t["id"]][k] for k in ("title", "minutes", "blocked_by") if t.get("id") in old and k in old[t["id"]]}, **t}
+               for t in _reported_tickets(data)]
+    changed = {str(x.get("id")): " ".join(str(x.get("what") or "").split()) for x in _dicts(data.get("changed"))}
     problem = _change_problem(view, data, tickets, changed)
     if problem:
         return _send_back(view, job, problem, differences=facts["differences"])
@@ -1395,6 +1401,8 @@ def _change_problem(view, data, tickets, changed) -> str:
             return f"Ticket {t['id']} is skipped: leave it out."
         if t.get("id") == taken and (taken in changed or _differs(old[taken], t)):
             return f"Ticket {taken} is with its builder, who read it already: leave it as it is, or drop it."
+        if t.get("id") in old and t["id"] not in changed and _differs(old[t["id"]], t):
+            return f"Ticket {t['id']} has another title or other blockers now: name it under `changed`, and store its draft."
     return ticket_problem(view, tickets, _cap(view), there=fixed) if tickets else ""
 
 
@@ -1407,7 +1415,7 @@ def _change_of(view, data, tickets, changed) -> dict:
     f, fixed, now = view.facts, _fixed(view), {t["id"]: t for t in _tickets_now(view)}
     r, b, ids = f["request"], f.get("build") or {}, [t["id"] for t in tickets]
     added = [i for i in ids if i not in now]
-    changed = [t["id"] for t in tickets if t["id"] in now and (t["id"] in changed or _differs(now[t["id"]], t))]
+    changed = [t["id"] for t in tickets if t["id"] in now and t["id"] in changed]
     dropped = [i for i in now if i not in ids and i not in fixed]
     rows = []
     for t in tickets:
@@ -1471,10 +1479,18 @@ def _was_merged(view, url) -> list:
     return _go(view, "since", f"{url} is merged by now", tickets=tickets, request=r, change=None)
 
 
+def _no_draft(view, why) -> list:
+    """The replan job named a ticket it stored no draft for. Nothing was changed yet, so it does that first."""
+    return _go(view, "replan", "a draft is missing", change=None, problem={
+        "step": "replan", "text": f"In your drafts {why}. Store the draft of every ticket that is new or changed.", "jobs": []})
+
+
 def after_adopt(view, job, now):
     """The drafts are the documents now, and the list of the request is the list of the feature."""
     if not _over(job):
         return []
+    if _data(job).get("missing"):
+        return _no_draft(view, _data(job)["missing"])
     if _data(job).get("merged"):
         return _was_merged(view, _data(job)["merged"])
     f = view.facts

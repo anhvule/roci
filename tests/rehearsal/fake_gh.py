@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The `gh` of the feature rehearsal: a code host kept in one JSON file (the first argument). It knows only what the
-feature pack may call: `pr create`, `pr view` and `pr ready`. Anything else (a merge too) is an error, and
+feature pack may call: `pr create`, `pr view`, `pr ready` and `pr close`. Anything else (a merge too) is an error, and
 every call is written down. A test merges a pull request itself, as the owner would."""
 
 import json
@@ -25,6 +25,8 @@ def main(path, argv):
         print(url)
     elif argv[:2] == ["pr", "ready"]:
         pulls[argv[2]]["isDraft"] = False
+    elif argv[:2] == ["pr", "close"]:
+        pulls[argv[2]]["state"] = "CLOSED"
     elif argv[:2] == ["pr", "view"]:
         return print(json.dumps(pulls[argv[2]]))
     else:
