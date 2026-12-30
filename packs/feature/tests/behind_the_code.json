@@ -458,7 +458,10 @@
   },
   {
    "type": "Ask",
-   "key": "G-1:approve-plan:ask:1"
+   "key": "G-1:approve-plan:ask:1",
+   "question": {
+    "text": "The plan for Shared baskets is written (plan.md): done\nDocuments and code:\n- Baskets have a share link: already built.\n- The basket limit is 20, the ticket says 50: built differently. The code is right.\n- There is no mailer any more: no longer possible. Mail was removed, so the plan has no mail.\nNot read: nothing was left out."
+   }
   },
   {
    "type": "StartJob",

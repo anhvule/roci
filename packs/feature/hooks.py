@@ -283,9 +283,9 @@ def _lines(items, more="report.md", most=LIST_MAX) -> str:
 
 
 def _short(text, most=300) -> str:
-    """The text on one line, cut between two words when it is too long."""
+    """The text on one line, cut when it is too long: between two words, or in a word that fills the line."""
     text = " ".join(str(text).split())
-    return text if len(text) <= most else text[:most].rpartition(" ")[0].rstrip(",;:") + " ..."
+    return text if len(text) <= most else (text[:most].rpartition(" ")[0].rstrip(",;:") or text[:most]) + " ..."
 
 
 def _flat(groups) -> list:
@@ -331,7 +331,8 @@ def _card(view, head, facts, known=None) -> str:
     plan = [q for _, q in _asked(view, "approve-plan")][-1:] if known is None else []
     seen = set(str(plan[0].get("text") or "").splitlines()) if plan and plan[0].get("option") == "approve" else set()
     old = len(diffs) + len(unread) + len(assumed)
-    diffs, unread, assumed = ([x for x in xs if f"- {_short(x)}" not in seen] for xs in (diffs, unread, assumed))
+    diffs, unread, assumed = ([x for x in xs if "- " + " ".join(x.split()) not in seen] for xs in (diffs, unread, assumed))
+    # Whole lines only: of one that was cut the owner saw no more than its beginning, so it is shown again.
     same = old > len(diffs) + len(unread) + len(assumed)        # the owner approved those with the plan
     return "\n".join([head,
                       *(["Documents and code:\n" + _lines(diffs)] if diffs else [] if same else ["Documents and code: no differences found."]),
@@ -388,8 +389,8 @@ def job_inputs(view) -> dict:
             out["report_as"] = REPORTS[step][:-1] + _OWN_REPORT
         more = OWN_TASK.format(docs=", ".join(f"the {k} at {v}" for k, v in own.items()), names=" and ".join(f"{k}.md" for k in own)) \
             if own and step == "scout" else ""
-        # The compare step reads no sources. Notes may name one that has no field of its own.
-        opens = step != "compare" and bool(rows or "://" in out["notes"])
+        # The compare step reads no sources. The notes, or the question of one more look, may name one that has no field.
+        opens = step == "look" or (step == "scout" and bool(rows or inp.get("notes")))
         return {**out, "task_text": TASKS[step] + more, "question": (f.get("look") or {}).get("question") or "none",
                 "sources": "\n".join(f"- {r}" for r in rows) or "none: there are only the notes and the repo",
                 "given": "\n".join(given), "links": links, "figma": opens and bool(lists["figma"]), "browser_tool": c["browser_tool"],

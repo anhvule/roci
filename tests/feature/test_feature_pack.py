@@ -226,6 +226,24 @@ class FlowTest(unittest.TestCase):
         self.report()
         self.assertRegex(self.card(), r"sharing \.\.\.$")
 
+    def test_a_long_line_without_a_space_is_cut_and_not_lost(self):
+        self.start()
+        self.report(not_read=["https://chat.example/" + "a" * 400])
+        for _ in range(3):
+            self.report()
+        self.assertRegex(self.card(), r"- https://chat\.example/a{200,} \.\.\.")
+
+    def test_a_long_line_that_only_begins_like_an_approved_one_is_shown(self):
+        same = "The basket is shared with everyone who has the link " * 6
+        self.start()
+        self.report()
+        self.report(assumptions=[same + "and guests may read it."])
+        self.report()
+        self.report()
+        self.tap("approve")
+        self.report(tickets=[self.TICKET], assumptions=[same + "and guests may delete it."])
+        self.assertIn("Assumed:\n- The basket is shared", self.card())
+
     def test_an_agent_that_runs_again_is_told_what_it_assumed_itself(self):
         """Its new report takes the place of the old one, so it has to say again what still holds."""
         self.start()
@@ -239,13 +257,19 @@ class FlowTest(unittest.TestCase):
         self.assertIn("From the planner", own)
 
     def test_the_connectors_are_only_for_a_look_at_the_sources(self):
-        for inputs, there in (({}, False), ({"jira": "SHOP-1"}, True), ({"notes": "See https://notes.example/a"}, True)):
+        for inputs, there in (({}, False), ({"jira": "SHOP-1"}, True), ({"notes": "See SHOP-12 and the thread in #baskets"}, True)):
             with self.subTest(inputs):
                 self.start(**inputs)
                 self.assertEqual(bool(self.job()["inputs"]["source_tools"]), there)
                 for _ in range(3):
                     self.report()
                 self.assertEqual((self.job()["step"], self.job()["inputs"]["source_tools"]), ("compare", []))
+
+    def test_one_more_look_can_open_a_source_that_only_its_question_names(self):
+        self.start()
+        self.report()
+        self.assertEqual(self.report(scout="What does SHOP-9 say about guests?"), "look")
+        self.assertTrue(self.job()["inputs"]["source_tools"])
 
     def test_the_only_repo_needs_no_choice_and_an_unknown_one_parks_with_the_reason(self):
         self.start(repo="")
