@@ -11,7 +11,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] With no `investigator` the step is skipped and nothing else changes
 - [ ] Each value of `reproduction` and `control` reaches the report in a scenario

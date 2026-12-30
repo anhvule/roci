@@ -1,0 +1,14 @@
+# One job, then the goal is done. A job that fails parks it, as a home's own investigator would.
+name = "stand-in"
+title = "Stand-in investigator"
+handles = ["stand-in-investigator", "stand-in-fixer"]
+start = "run"
+manager = false
+
+[step.run]
+type = "job"
+worker = "stand-in"
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "end.parked"
+on.lost = "end.parked"
