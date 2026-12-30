@@ -8,7 +8,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The script is tested with the command line faked
 - [ ] A release already seen starts no second series of reviews
