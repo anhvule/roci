@@ -1055,13 +1055,17 @@ class TelegramService:
             with self.store.tx() as c:
                 c.execute("UPDATE tg_sent SET msg_id = ?, buttons = ? WHERE id = ?",
                           (mid, json.dumps(out.buttons, sort_keys=True), rid))
-            self._set_meta(rid, digest=out.digest(), **(meta or {}))
+            if meta:
+                self._set_meta(rid, **meta)
             if self.console:
                 self.store.kv_set(KV_CONSOLE + str(rid), "1")
             if several:
                 self.store.kv_set(KV_PARTS + str(rid), json.dumps(
                     {"ref": ref, "kind": kind, "reply_to": mid, "next": 2, "tries": 0, "thread": thread,
                      "parts": out.parts[1:], "rows": out.rows}, sort_keys=True))
+            # After the queue: stopped before it, the row has no digest, and the next sync puts the buttons on part 1.
+            self._set_meta(rid, digest=out.digest())
+            if several:
                 try:
                     self.send_parts(rid)
                 except TelegramError as e:
@@ -1079,14 +1083,15 @@ class TelegramService:
         key = KV_PARTS + str(rid)
         with self._lock:
             raw = self.store.kv_get(key)
-            if not raw:
-                return
+            if not raw or (self.console and not self.store.kv_get(KV_CONSOLE + str(rid))):
+                return          # nothing waits, or a live bot sent the message: its parts are for that one
             q = json.loads(raw)
             moves = "rows" in q         # not in the queue of an older core: its first part has the buttons
             while q["parts"]:
                 last = moves and len(q["parts"]) == 1
+                rows = self._rows_now(rid, q["rows"]) if last else None
                 try:
-                    pm = self._send(q["parts"][0], self._rows_now(rid, q["rows"]) if last else None, quiet=True,
+                    pm = self._send(q["parts"][0], rows, quiet=True,
                                     reply_to=q["reply_to"], thread=q.get("thread"))
                 except TelegramError as e:
                     q["tries"] += 1
@@ -1106,8 +1111,9 @@ class TelegramService:
                 if self.console:
                     self.store.kv_set(KV_CONSOLE + str(prid), "1")
                 if last:
-                    self._set_meta(rid, keys=pm)
                     moves = False
+                    if rows:
+                        self._set_meta(rid, keys=pm)
                 q["parts"].pop(0)
                 q["next"] += 1
                 q["tries"] = 0

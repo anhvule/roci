@@ -820,6 +820,42 @@ class FixRoundTest(unittest.TestCase):
         self.assertEqual(len(parts), 3)
         self.assertEqual([keyboard_datas(m) for m in parts], [[], [], []])
 
+    def test_a_stop_before_the_parts_are_queued_leaves_the_buttons_on_the_first_part(self):
+        w = World(self, describe=lambda e: self.LONG)
+        w.svc.bot = w.bot = LiveBot()
+        self.quiet_logs(w.svc)
+        eid = w.effect(w.goal(actor="core", source="core"))
+        kv_set = w.store.kv_set
+
+        def killed(key, value):
+            if key.startswith("telegram:parts:"):
+                raise KeyboardInterrupt
+            return kv_set(key, value)
+        w.store.kv_set = killed
+        with self.assertRaises(KeyboardInterrupt):
+            w.svc.sync()
+        w.store.kv_set = kv_set
+        w.svc.sync()
+        row = w.svc.find(eid, "approval")
+        self.assertEqual(w.bot.edits[-1]["msg_id"], row["msg_id"])
+        self.assertTrue(keyboard_datas(w.bot.edits[-1]))
+
+    def test_a_console_run_leaves_the_waiting_part_of_a_live_message(self):
+        from roci.telegram.service import TelegramService
+        w, eid, row = self.long(PartBot({3}, TelegramError("sendMessage: network error (timed out)")))
+        console = ConsoleBot()
+        TelegramService(w.store, config(), bot=console, registry=w.reg, clock=w.clock).sync()
+        self.assertFalse(any("Full text 3/3" in m["text"] for m in console.sent))
+        w.svc.sync()
+        last = [m for m in w.bot.sent if "Full text 3/3" in m["text"]]
+        self.assertEqual([bool(keyboard_datas(m)) for m in last], [True])
+
+    def test_a_long_message_without_buttons_is_edited_with_one_call(self):
+        w = World(self)
+        w.svc.bot = w.bot = LiveBot()
+        rid = w.svc.post("X-1", "brief", R.View("text", "d" * 9000))
+        self.assertNotIn("keys", json.loads(w.store.kv_get(f"telegram:row:{rid}")))
+
     def test_a_long_message_sent_before_the_buttons_moved_still_works(self):
         """Its buttons are on the first part, and nothing says where."""
         w, eid, row = self.long(LiveBot())
