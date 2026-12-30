@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The `claude` of the bug rehearsal: it plays the bug pack's analyst with the pack's own workers, through the real
-`roci doc` and `roci result`. Its first diagnosis has no verdict, so the checker sends it back.
+`roci doc` and `roci result`. Its first diagnosis has no verdict, so the checker sends it back. Of a bug list it makes
+one entry per line of the file, and the second one a repeat of the first.
 
 The arguments, the prompt and the folder of each job are written to `$HOME/jobs/<job>.json`. Standard library only.
 """
@@ -34,6 +35,15 @@ def reword(inp):
     roci("doc", "put", "report.md", text=roci("doc", "get", "report.md").replace("# The total is wrong", "# " + inp["said"][2:], 1))
 
 
+def split(inp):
+    path = next(row.partition(": ")[2] for row in inp["sources"].splitlines() if row.startswith("- File: "))
+    with open(path, encoding="utf-8") as f:             # the one file it is allowed to read
+        lines = [x[2:].strip() for x in f if x.startswith("- ")]
+    entries = [f"## {n}. {x}\n\n**From:** line {n}\n**Mark:** {'repeat of 1' if n == 2 else 'none'}\n\n### What happens\n{x}\n\n### Steps\n1. Refund.\n"
+               for n, x in enumerate(lines, 1)]
+    roci("doc", "put", "list.md", text="# The list of the rehearsal\n\n" + "\n".join(entries))
+
+
 def main(argv):
     if argv[:2] == ["auth", "status"]:
         print(json.dumps({"loggedIn": True}))
@@ -47,7 +57,7 @@ def main(argv):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, job + ".json"), "w", encoding="utf-8") as f:
         json.dump({"args": argv[:-1], "prompt": argv[-1], "cwd": os.getcwd()}, f)
-    {"diagnose": diagnose, "reword": reword}[inp["task"]](inp)
+    {"diagnose": diagnose, "reword": reword, "split": split}[inp["task"]](inp)
     roci("result", "--ok", "--summary", "A rehearsal.")
     return 0
 

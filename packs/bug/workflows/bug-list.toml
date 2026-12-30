@@ -1,0 +1,104 @@
+# Many bugs at once, as a tester wrote them: the analyst splits the file or the chat into bugs and writes list.md, a script
+# reads it, and the owner gets one card with every bug, ticked. Each ticked one becomes a goal `bug-investigation`, which
+# shows no card of its own: when all are over, one card has every drafted bug report, and one tap creates them. The summary
+# is the last message and the document summary.md. Nothing is written to the chat.
+# What is decided is in hooks.py, under "A bug list". A step that fails is tried once more, then the owner is asked (`stuck`).
+name = "bug-list"
+title = "A list of bugs"
+description = "Splits a tester's list of bugs, in a file or a chat, into bugs. Each one you tick is investigated, and one card has every drafted bug report."
+starts = "The form \"Bug list\" on the board."
+handles = ["bug-list"]
+start = "split"
+manager = false
+always = "list_look_after"
+peers = "list_peers"
+
+[step.split]
+type = "job"
+note = "Reads the file or the chat and writes list.md: one entry per bug, repeats and covered ones marked. It writes nothing to the chat."
+worker = "@route"
+more_inputs = "split_inputs"
+then = "after_split"
+moves = { split = "it failed once", stuck = "it failed twice" }
+on.ok = "check-list"
+on.partial = "check-list"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.check-list]
+type = "job"
+note = "A script reads list.md and refuses one that is not in its shape."
+worker = "bug-files"
+more_inputs = "list_files_inputs"
+then = "after_check_list"
+moves = { card = "the bugs are read", split = "the list is refused", "check-list" = "it failed once", stuck = "it failed or was refused twice", "end.done" = "there is no bug in it" }
+on.ok = "card"
+on.partial = "card"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.card]
+type = "ask"
+note = "Every bug with a tick: you untick what should not be investigated, and answer what a bug lacks."
+text = "{facts.card}"
+questions = "list_card"
+on.answered = "fanout"
+
+[step.fanout]
+type = "wait"
+note = "Each ticked bug is a goal of its own. The list waits until all of them are over."
+for = ["timer.set", "tick", "goal.state"]
+do = "follow_list"
+after = "60d -> fanout"       # the timer also calls the hook right after the goal comes here
+moves = { reports = "all are over, and bug reports are drafted", summary = "all are over, or none was ticked" }
+
+[step.reports]
+type = "ask"
+note = "Every drafted bug report, ticked: one answer creates them all, after your tap on exactly what will be there."
+text = "{goal.title}: the investigations are over, and these bug reports are drafted. What you leave ticked is created."
+questions = "reports_card"
+on.answered = "publish"
+
+[step.publish]
+type = "wait"
+note = "The bug reports are created in the tracker with one tap. A bug whose message links an issue gets a comment there instead."
+for = ["timer.set", "tick", "effect.sent", "effect.declined", "effect.failed"]
+do = "publish_list"
+after = "60d -> publish"
+moves = { summary = "they are created, or you declined", refused = "the tracker refused some" }
+
+[step.refused]
+type = "ask"
+note = "The tracker refused something: you try what is missing again, or finish without it."
+text = "{facts.wait.text}"
+options = [{ id = "retry", label = "Try again" }, { id = "finish", label = "Finish without them" }]
+on.retry = "publish"
+on.finish = "summary"
+
+[step.summary]
+type = "job"
+note = "A script stores summary.md: each bug, its verdict and its issue. It is the last message too."
+worker = "bug-files"
+more_inputs = "list_files_inputs"
+then = "after_summary"
+moves = { "end.done" = "it is stored", summary = "it failed once", stuck = "it failed twice" }
+on.ok = "end.done"
+on.partial = "end.done"
+on.failed = "stuck"
+on.lost = "stuck"
+
+[step.stuck]
+type = "ask"
+note = "A step did not work: you try it again, or stop."
+text = "{facts.wait.text}"
+options = [{ id = "retry", label = "Try again" }, { id = "stop", label = "Stop" }]
+on.retry = "go-on"
+on.stop = "end.dropped"
+
+[step.go-on]
+type = "wait"
+note = "Goes on at the step that waited."
+for = ["timer.set", "tick"]
+do = "go_on"
+after = "60d -> go-on"
+moves = { split = "it goes on", "check-list" = "it goes on", summary = "it goes on" }

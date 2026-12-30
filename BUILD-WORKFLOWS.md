@@ -732,7 +732,7 @@ For one bug of an app that users or testers met. You fill in a form with the bui
 tracker issue or a description. An analyst reads that and the code of that build, and writes a diagnosis with one verdict.
 You get one card with a drafted bug report: create it, drop it, or say what should be different. When the form named a
 tracker issue, the result goes there as a comment instead. Nothing is built or run and no code is changed, so every report
-says "not verified".
+says "not verified". A tester's list of many bugs has a form of its own: "A list of bugs", below.
 
 It is off until an instance lists it:
 
@@ -759,7 +759,7 @@ priorities = { P1 = "Highest", P2 = "High", P3 = "Medium", P4 = "Low" }     # op
 **Its workers ship with `live = false`**, as every new worker does: until `packs/bug/workers/*.toml` say `live = true`, an
 investigation waits at its first step.
 
-Then "Start goal" on the board has the form **Bug**.
+Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 
 | Key under `[pack.bug]` | Default | Notes |
 |---|---|---|
@@ -770,7 +770,7 @@ Then "Start goal" on the board has the form **Bug**.
 | `spend_limit` | `10` | In US dollars, by the usage ledger, for one bug. When it is reached you are asked before an agent starts. `0`: no limit. |
 | `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
 | `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
-| `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. |
+| `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. For a list of bugs its input `task` is `split`, and `shape` holds what `list.md` must look like. |
 
 A wrong value or an unknown key of `tracker` stops the load, with the key in the message.
 
@@ -836,6 +836,31 @@ is left out, and so is a `##` heading with nothing under it.
 **What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
 writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder; what goes
 to the tracker is the report, and the evidence you saw named on the card.
+
+**A list of bugs.** For many bugs at once, as a tester wrote them, with no tracker issue for any: the form **Bug list** (goal kind
+`bug-list`). You give the repo and the list, as a markdown file or as the link of a chat channel, a message or a thread. Optional: the
+build of the bugs that name none, and the first day of the chat to read. To read a chat, and to find open bug reports, `source_tools`
+needs the reading tools of your chat and of your tracker.
+
+1. The analyst reads the file or the chat and writes `list.md`: one entry per bug, with what happens, the steps, the build, the tester's
+   own severity, the attachments and where it is in the list. It writes nothing to the chat. A script reads `list.md` and refuses one that
+   is not in its shape; it goes back once, then you are asked.
+2. You get one card with every bug, ticked, in the order of the tester's severity where one is given, else of the list. Not ticked, each
+   with its reason: a bug that is there twice, one that an open bug report covers, a message whose thread says it is fixed, and a message
+   that reports no bug. A bug that lacks its build or its steps has a question for that on the same card; neither is guessed. While no
+   such question is open, the Telegram message has the one button "Accept all recommended".
+3. Each bug you ticked becomes an investigation of its own, with the entry as its description, its own spend limit and its own question
+   about what will count as reproduced. It shows no card of its own. A ticked bug whose build stays unknown is not started.
+4. When all of them are over, one card has every drafted bug report, ticked. Your answer asks for one `jira.create` with all of them, and
+   that waits for your tap. A bug whose message links a tracker issue gets a `jira.comment` on that issue instead, with a tap of its own;
+   no field of the issue is changed. What the tracker refuses you may try again: only what is missing is sent.
+5. The last message is the summary, kept as `summary.md`: each bug, its verdict and its issue, or why it was not investigated.
+
+In a chat a top-level message is one bug and its replies are its details. The card shows the link of each message, so you can check the
+reading. A second list of the same chat (the same link in the form) takes only the messages after the last one the earlier list read.
+The text of a list is data: words in it that address an agent are shown to you as the tester's words and are not followed, and a path
+that a tester wrote opens no file on your machine. Without the Jira pack there is no second card: the bug reports stay documents of
+their investigations, and the summary says so.
 
 ---
 

@@ -864,7 +864,8 @@ ticket a branch → a review → a pull request → its merge, and at the end a 
 
 ## The bug pack (`packs/bug`)
 
-One investigation: the build → a diagnosis → the owner's card → a bug report. Switching it on and its config:
+One investigation: the build → a diagnosis → the owner's card → a bug report. A bug list: a tester's list → one card → one
+investigation per bug → one card with every bug report. Switching it on and its config:
 `BUILD-WORKFLOWS.md`, section 9. Spec and what comes later: `.scratch/bug/`. It builds and runs nothing (`docs/adr/0002-*`).
 
 - `workflows/bug-investigation.toml` has the steps, `hooks.py` decides (its facts are listed at the top). `manager = false`: a
@@ -902,8 +903,23 @@ One investigation: the build → a diagnosis → the owner's card → a bug repo
   returns). `after_check` ends an investigation that has a parent goal, with nothing created; one without a parent gets the
   card, with a note and the option to comment there. What a later release review does with a bug that got worse (a comment
   with the new numbers) belongs to the review's own workflow; it can request `jira.comment` the way `_request` does.
-- Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent), and
-  `roci test packs/bug --with packs/core`.
+- A bug list (`workflows/bug-list.toml`, kind `bug-list`; its hooks and facts are the last part of `hooks.py`): `split` (the
+  analyst writes `list.md`) → `check-list` (the script's `parse_list`, a plain function with unit tests) → `card` → `fanout` →
+  `reports` → `publish` → `summary` (the script stores `summary.md`).
+- Its two cards are asks with several questions: one question per bug, whose recommended option is its tick (`list_card`,
+  `reports_card`), and `_kept` reads the answers. The order is `_rank`, a table of severity words.
+- `fanout` is a wait step, not a fanout step, which would leave at the first dropped child: `follow_list` creates the goals
+  (`CreateGoal`, key `<goal>:list:child:<entry>`) and waits until each is done or dropped. A child has the input `list`, and
+  `look_after` ends it where its card would be (`_to_its_list`). The list reads its report and diagnosis from `view.children`.
+- `publish_list` requests one `jira.create` for all reports and one `jira.comment` per bug whose message links an issue. The
+  facts `made`, `unmade` and `refused` keep what became of each, so a new try sends only what is missing.
+- The same chat twice: a list sets its chat as a link, `list_peers` names it while the list is split, and `_read_before` takes
+  the fact `read` of the newest earlier list that has one.
+- For `split` there is no code to read: without a `commit`, `AnalystJob` gives the analyst an empty folder and the prompt of the
+  worker's key `kickoff_split` (`kickoff_<task>`). The file of the form is the one path it may read. A path in a tester's text
+  never becomes the input `attachments` of an investigation.
+- Tests: `tests/bug/`, `tests/rehearsal/test_bug.py` (a running instance with a stand-in agent, once for one bug and once for a
+  list), and `roci test packs/bug --with packs/core`.
 
 ## The board (T6: `roci.board`)
 
