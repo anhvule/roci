@@ -36,8 +36,8 @@ drop rules and ranks the rest into four bands from the share of users affected, 
 is new in the release, at startup, or rising. The owner gets one card with the whole list, the top
 ones ticked, and taps once. Each kept bug becomes an investigation.
 
-A **bug list** (kind `bug-list`) takes many bugs at once as a tester wrote them: pasted text, a
-file or a link. An analyst splits it into bugs, merges repeats and marks those an open bug report
+A **bug list** (kind `bug-list`) takes many bugs at once as a tester wrote them: a markdown file,
+or the messages of a chat channel. An analyst splits it into bugs, merges repeats and marks those an open bug report
 already covers. The owner gets one card with the list, all ticked, and taps once. Each kept bug
 becomes an investigation, and at the end the owner gets one summary to send back to the tester.
 
@@ -88,15 +88,22 @@ The pack never builds an app, never drives a simulator and never changes product
 23. As an owner, "Fix it" on the card hands the diagnosis to a fixer the home names, so the cause
     is not worked out a second time.
 24. As an owner, no bug report shows a real user's identifier from the crash events.
-25. As an owner, I paste or attach a tester's list of bugs, with no tracker issue for any of them,
+25. As an owner, I give a tester's list of bugs as a markdown file or as a chat channel, with no tracker issue for any of them,
     and each becomes an investigation I ticked.
 26. As an owner, a bug named twice in the list, or one an open bug report already covers, is
     shown as such on the card and starts nothing by itself.
 27. As an owner, a bug in the list that lacks its release or its steps is asked about once, on the
     same card, instead of being guessed.
-28. As an owner, when the investigations of a list are over I get one summary: each bug, its
-    verdict and its bug report, to send back to the tester.
-29. As the owner of another home, I switch the pack on with my own repo, crash source, tracker
+28. As an owner, when the investigations of a list are over I get one card with every drafted bug
+    report, ticked, and one tap creates them all; then one summary with each bug, its verdict and
+    its issue key, to send back to the tester.
+29. As an owner, a bug a tester found on a test build names that build (a build number, a branch
+    or a commit), not only a release.
+30. As an owner, a reported behaviour that is intended ends with the verdict `as-designed`, citing
+    what shows it is intended, and creates no bug report.
+31. As an owner, an issue a tester filed gets a comment and the evidence only: no field, label or
+    status of it is changed.
+32. As the owner of another home, I switch the pack on with my own repo, crash source, tracker
     project, investigator and fixer, and nothing in the pack names anyone's.
 
 ## Implementation Decisions
@@ -112,7 +119,7 @@ feature pack.
 
 | Key | Default | Notes |
 |---|---|---|
-| `repos` | `[]` | Tables: `name`, `path`, `branch`, `tag` (pattern such as `"v{release}"`). |
+| `repos` | `[]` | Tables: `name`, `path`, `branch`, `tag` (pattern such as `"v{release}"`), `build_ref` (a command that prints the commit of a build number; optional). |
 | `source` | `"mcp"` | `"bigquery"`: a script queries the export. `"mcp"`: the analyst reads through `source_tools`. |
 | `source_tools` | `[]` | Reading tools the analyst may call, for the crash source and the tracker. |
 | `investigator` | `{}` | A goal kind and its inputs. Empty: no reproduction. |
@@ -138,9 +145,11 @@ Repo (choice, required), release (text, required), crash link, tracker issue (wa
 description, last good release, attachments (paths). A hook refuses a start with none of the three
 sources.
 
-### From a release to code
+### From a release or a build to code
 
-The repo's `tag` pattern gives the tag. With no matching tag the owner is asked once and the answer
+The form's field takes a release, a build number, a branch or a commit. A commit or a branch is
+used as it is; a build number goes through the repo's `build_ref` command; else the repo's `tag`
+pattern gives the tag. With no matching tag the owner is asked once and the answer
 is kept as a fact; a nearby tag is never guessed. The analyst reads in a copy of that tag, as the
 feature pack's scout reads a copy of the default branch: `git fetch` in the owner's repo and
 nothing else there. Nothing is built.
@@ -154,7 +163,9 @@ the investigator's kind; skipped without one) → `review` (job, reviewer) → `
 
 The diagnosis follows a fixed shape that a checker script accepts or refuses: a cause, each claim
 cited to an evidence file or `file:line`, the affected release and its tag, and exactly one
-verdict.
+verdict: `fix`, `not-code`, `cannot-reproduce`, `elsewhere`, or `as-designed` (the behaviour is
+intended; the diagnosis cites the spec, the design or the code that shows it). An investigator
+returns only the first four.
 
 ### The investigator
 
@@ -210,18 +221,29 @@ crashes only.
 
 ### A bug list
 
-The form: repo (choice, required), release (text; the default for bugs that name none), the list
-(long text), files (paths) and a link (read through `source_tools`). At least one of the three.
+The form: repo (choice, required), build (text; the default for bugs that name none), a file (the
+path of a markdown file) and a channel (a link to a chat channel, a message or a thread, with an
+optional first day). One of the two is required.
 
-`split` (job, analyst: one entry per bug in a fixed shape: title, what happens, steps, release,
-the tester's own severity when given, attachments; repeats merged; "an open bug report covers it"
-marked) → `card` (an ask with ticks, all ticked except repeats and covered ones; entries that lack
-a release or steps carry a question on the same card) → `fanout` (one `bug-investigation` per kept
-bug, source: description) → `summary` (a message to the owner) → done.
+`split` (job, analyst: one entry per bug in a fixed shape: title, what happens, steps, build, the
+tester's own severity when given, attachments, and where it came from; repeats merged; "an open
+bug report covers it" marked) → `card` (an ask with ticks, all ticked except repeats and covered
+ones; entries that lack a build or steps carry a question on the same card) → `fanout` (one
+`bug-investigation` per kept bug, source: description) → `reports` (one card with every drafted
+bug report, ticked; one tap creates them all) → `summary` (a message to the owner) → done.
+
+A channel is read by the analyst through the reading tools in `source_tools`; the pack writes
+nothing to the chat. A top-level message is one bug unless it is itself a list; its replies are
+details of that bug; its images and videos are that bug's evidence. A message that reports
+nothing is listed on the card as "not a bug report", unticked. A message whose thread says it is
+fixed, or that carries a done mark, is listed unticked with that reason. One that links a tracker
+issue becomes a comment on that issue instead of a new bug report. The card gives each message's
+link, so the owner can check the reading. A markdown file is free text; the analyst splits it. A later bug list of the same
+channel takes only messages after the last one read, kept as a fact per channel.
 
 There are no crash numbers, so no drop rule by floors and no band: the order is the tester's
 severity when given, else the list's own. `review_cap` does not apply; the spend limit of each
-investigation does. Each investigation ends in its own bug report, since no tracker issue exists.
+investigation does.
 
 ### Jira (core)
 
@@ -254,7 +276,7 @@ config keys. No stored event changes its meaning and nothing is renamed.
   not a crash; each answer of the card; an open bug report found; the spend limit; a failed step.
   For a release review: each drop rule; each band and lift; the floors at their edges; above and
   below the target; merged bugs with both sources; a second review; a bug that got worse. For a
-  bug list: text, a file and a link; a repeat; a covered bug; an entry without a release; an
+  bug list: a file and a channel; a second list of the same channel; a repeat; a covered bug; an entry without a release; an
   unticked entry; the summary.
 - **The rank hook and the diagnosis checker: unit tests** on fixed inputs.
 - **The fetch script:** a unit test with the command line faked.
@@ -268,6 +290,8 @@ config keys. No stored event changes its meaning and nothing is renamed.
 - Building an app, a simulator, a recording, sanitizers, a bisect: the investigator's.
 - Fixing a bug. "Fix it" only hands it over.
 - Non-fatal errors and hangs in a release review.
+- Posting to a chat channel, such as the summary as a reply to the tester.
+- Reading a channel on a schedule.
 - Starting an investigation by itself when a tester files an issue. The owner starts it from the
   form; a trigger on new tracker issues is a later step.
 - Moving a tracker issue's status, assigning it, or closing it. A tracker other than Jira.
@@ -280,4 +304,7 @@ config keys. No stored event changes its meaning and nothing is renamed.
   waits for the harness's own tickets (in the harness repo, `.scratch/bug-reproduction/`): an
   investigate run that its autopilot can start, a control ref, the recording check, and the means
   for a bug that does not reproduce.
+- **Order across the two repos.** Ticket 01 here first; then 03, 04 and 07 side by side, and the
+  harness's first ticket at the same time; then 02 here with the home's workflow; the harness's
+  other tickets after that.
 - The workflows the first plan was drawn from were not on the machine where this was written.

@@ -4,7 +4,7 @@
 
 - An optional `attachments` list on `jira.create` and `jira.comment`. The card names each file and its size. A payload without it is sent as before.
 - The bug report is created unassigned with the config's project, type, team, labels and the priority mapped from the band.
-- An issue given in the form: the card offers Comment on the issue, with the evidence attached, and creates no new issue.
+- An issue given in the form: the card offers Comment on the issue, with the evidence attached, and creates no new issue. No field, label or status of that issue is changed.
 - An open bug report that covers the bug: nothing is created in a review, a question in a hand-started investigation. One that got worse gets a comment behind a tap.
 
 **Blocked by:** 01

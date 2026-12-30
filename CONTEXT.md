@@ -66,6 +66,10 @@ _Avoid_: Issue, defect, incident, crash (for the general case)
 A tagged version of an app that users run.
 _Avoid_: Tag version, build, version
 
+**Build**:
+The exact code a bug was met on: a release, or a test build named by its number, branch or commit.
+_Avoid_: Version, binary
+
 **Investigation**:
 The work on one bug, from its evidence to a diagnosis, ending in a bug report, a comment on the issue it came from, or nothing.
 _Avoid_: Repro job, analysis
@@ -75,7 +79,7 @@ What an investigation produces: the cause, the evidence it cites, the reproducti
 _Avoid_: Analysis, report, findings
 
 **Verdict**:
-A diagnosis's conclusion, exactly one of: fix (the cause is in this repo), not-code, cannot-reproduce, or elsewhere.
+A diagnosis's conclusion, exactly one of: fix (the cause is in this repo), not-code, cannot-reproduce, elsewhere, or as-designed (the behaviour is intended).
 _Avoid_: Result, outcome, judgement
 
 **Reproduction**:
@@ -107,5 +111,5 @@ One of four ranks, P1 to P4, a release review gives a bug from the share of user
 _Avoid_: Score, severity
 
 **Bug list**:
-Many bugs handed over at once as a tester wrote them, with no tracker issue, which the owner turns into investigations with one tap.
+Many bugs handed over at once as a tester wrote them, in a file or a chat channel, with no tracker issue, which the owner turns into investigations with one tap.
 _Avoid_: Batch, QA sheet, bug bash
