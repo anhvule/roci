@@ -732,7 +732,8 @@ For one bug of an app that users or testers met. You fill in a form with the bui
 tracker issue or a description. An analyst reads that and the code of that build, and writes a diagnosis with one verdict.
 You get one card with a drafted bug report: create it, drop it, or say what should be different. When the form named a
 tracker issue, the result goes there as a comment instead. Nothing is built or run and no code is changed, so every report
-says "not verified". A tester's list of many bugs has a form of its own: "A list of bugs", below.
+says "not verified", unless your home has an investigator: "Your own investigator", below. A tester's list of many bugs has a
+form of its own: "A list of bugs", below.
 
 It is off until an instance lists it:
 
@@ -772,6 +773,9 @@ Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 | `remind_after` | `["1d", "3d"]` | A question that waits for you is said again after each of these times. `[]`: never. |
 | `models.analyst` | not set | The model of the analyst. Not set: the agent's own default. |
 | `workers.analyst` | the pack's own | A worker of your own. It gets the same inputs (`packs/bug/workers/bug-analyst.toml` shows them in use) and writes the same documents. For a list of bugs its input `task` is `split`, and `shape` holds what `list.md` must look like. |
+| `investigator` | `{}` | `kind` and `inputs` of the goal that reproduces a bug on a real build ("Your own investigator", below). Empty: nothing is reproduced. |
+| `fixer` | `{}` | `kind` and `inputs` of the goal that "Fix it" on the card starts. Empty: no such button. |
+| `investigators` | `1` | So many goals of the investigator work at once. |
 | `min_users` | `5` | A release review (below) drops a crash that fewer users met. |
 | `min_share` | `0.0005` | And one that a smaller share of the release's users met, unless it is new in that release. |
 | `crash_free_target` | `0.995` | While a larger share of the release's users met no crash, only bugs of the band P1 are ticked. |
@@ -838,12 +842,103 @@ started, such as a release review, nothing is created and you are not asked: the
 report.
 
 A template of your own may use `{title}`, `{build}`, `{reproduction}`, `{confidence}`, `{what}`, `{affected}`, `{steps}`,
-`{observation}`, `{cause}`, `{tried}` and `{source}`. Its first line, `# ...`, is the title. A line whose names are all empty
-is left out, and so is a `##` heading with nothing under it.
+`{observation}`, `{cause}`, `{tried}` and `{source}`, and for what an investigator found `{control}`, `{suspect}` and `{notes}`.
+Its first line, `# ...`, is the title. A line whose names are all empty is left out, and so is a `##` heading with nothing
+under it.
 
 **What it may do.** The analyst reads the copy, the files you listed under Attachments and what `source_tools` allow. It
 writes only the goal's documents: `diagnosis.md`, `report.md` and `evidence/...`. They stay in the state folder; what goes
 to the tracker is the report, and the evidence you saw named on the card.
+
+**Your own investigator.** The pack builds no app and runs none. Reproducing a bug is the work of a goal kind of your own
+packs, which knows your build, your test runner and your devices. You name it, and what it is given:
+
+```toml
+[pack.bug.investigator]
+kind = "app-repro"                  # a goal kind that one of your packs handles
+
+[pack.bug.investigator.inputs]      # the inputs of that goal; the names are yours
+checkout = "{repo_path}"
+ref = "{tag}"
+control_ref = "{good_tag}"
+diagnosis = "{diagnosis}"
+expect = "{observation}"
+device = "a phone"                  # a value without a placeholder is passed on as it is, also a number, a list or a table
+```
+
+| Placeholder | What it holds |
+|---|---|
+| `{repo}`, `{repo_path}` | The repo's `name` and `path` of your config. |
+| `{release}` | The field "Release" of the form. |
+| `{tag}` | What to check out for the build: its tag, or the full commit when the build is a branch, a commit or a build number. |
+| `{good_release}`, `{good_tag}` | The good release (below) and what to check out for it. Both empty when there is none: then there is no control run. |
+| `{diagnosis}` | The full path of `diagnosis.md`. It names the steps, the cause and what was tried by reading. |
+| `{observation}` | What counts as reproduced, as you agreed it. |
+| `{goal}` | The investigation, such as `G-12`. |
+
+An unknown placeholder or key stops the load. With an investigator, a diagnosis with the verdict `fix` or `cannot-reproduce`
+is followed by a goal of that kind, under the investigation and with the title of the diagnosis, before any card. For a bug
+that is no crash that is after you agreed what counts as reproduced. The other verdicts end as before, and nothing is
+reproduced.
+
+Your goal says what it found in this shape, as its document `result.json` (`roci doc put result.json`) or as the data of its
+last job (`roci result --ok --data -`):
+
+```json
+{"verdict": "fix", "reproduction": "proven", "control": "passed",
+ "suspect": "abc1234", "tried": ["An empty basket."], "evidence": ["/full/path/of/a/file"], "notes": "It fails each time."}
+```
+
+| Key | Values |
+|---|---|
+| `verdict` | `fix`, `not-code`, `cannot-reproduce` or `elsewhere`. It becomes the verdict of the investigation; the card says so when the analyst read it differently. |
+| `reproduction` | `proven`: a check that captures the bug failed on the build. `not-verified`: nothing made it fail. `proven` does not go with `cannot-reproduce`. |
+| `control` | `passed`: the same check passes on the good release. `failed`: it fails there too. `not-run`. |
+| `suspect` | Optional: the change that brought the bug, as a commit or in words. |
+| `tried` | Optional: a list of what was tried. It is added to what the analyst tried. |
+| `evidence` | Optional: full paths of files, such as a log or a recording. They go along with the bug report after the same check as every other file. |
+| `notes` | Optional: text for the report. An e-mail address or a device id in it is refused. |
+
+The three first keys are required, and a key that is not in this list is not read. A result that does not fit parks the
+investigation, with what is wrong as the reason: nothing is guessed from it. Resume the investigation when your kind is
+mended, and it is asked again with a new goal. When the investigator's goal is parked or dropped itself, you are asked: "Try
+again" starts a new one, or takes the result of the old one when you resumed it and it is done by then.
+
+What you then get:
+
+- `fix`: the card, with the reproduction, the control run, the suspect change, what was tried and the notes. A report whose
+  reproduction is proven no longer says "not verified".
+- `cannot-reproduce`: the same card, with what was tried and the option "Ask the investigator again", which starts a new goal.
+- `not-code`, `elsewhere`: a message with what the investigator found. No bug report.
+
+**The good release** is the release the control run is made on. It is, in this order: the one you named on the form ("Last good
+release": a release, a branch or a commit); for a crash, the newest release without an event of it, as the analyst read it
+from the crash source; the newest tag of the repo's `tag` pattern in the history of the build, other than its own. One you
+named that is not in the repo is not replaced by a nearby one: there is no control run, and the message says why. A control
+run that failed means the bug is **also present on** the good release. The card and the report say so, and in a release
+review the band loses its lift for "new in this release".
+
+`investigators` says how many goals of the investigator work at once; the others wait, in the order they were started. In a
+release review none starts before every bug you kept has its diagnosis. The spend limit counts what the investigator's goal
+spent, as far as the usage ledger has it: you are asked before one starts, and one that works is not stopped. The Stop button
+drops the investigator's goal too. When no loaded pack has the kind, you are asked, with its name.
+
+**Fix it.** The pack changes no code. With a fixer the card of a bug with the verdict `fix` has one more option:
+
+```toml
+[pack.bug.fixer]
+kind = "app-fix"                    # a goal kind that one of your packs handles
+
+[pack.bug.fixer.inputs]
+diagnosis = "{diagnosis}"           # the full path of diagnosis.md
+result = "{result}"                 # the full path of result.json; empty without an investigator
+repo = "{repo}"
+release = "{release}"
+ticket = "{issue}"                  # the key of the issue of the form, or of the open bug report that covers the bug; else empty
+```
+
+"Fix it" starts a goal of that kind under the investigation, with the title of the bug report, and the investigation is done.
+Nothing is created in the tracker. The option is not offered when no loaded pack has the kind.
 
 **A list of bugs.** For many bugs at once, as a tester wrote them, with no tracker issue for any: the form **Bug list** (goal kind
 `bug-list`). You give the repo and the list, as a markdown file or as the link of a chat channel, a message or a thread. Optional: the
