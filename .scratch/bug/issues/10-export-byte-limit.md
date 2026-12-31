@@ -9,7 +9,7 @@
 
 **Blocked by:** 06
 
-**Status:** needs-triage
+**Status:** claimed
 
 - [ ] Every query carries the limit: tested with the command line faked, for each place that queries
 - [ ] A refused query is a failure with the key and the limit in its words, and nothing runs again

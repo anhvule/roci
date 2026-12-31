@@ -1,7 +1,10 @@
 """The export of the crash source as the source of a release review (`source = "bigquery"`), and the daily reviews of a new
 release (`schedule = true`). The vendor's command line is faked: no query runs, and no crash source or tracker is asked."""
 
+import io
 import json
+import os
+import re
 import subprocess
 import sys
 import unittest
@@ -27,6 +30,11 @@ BQ = '[pack.bug]\nsource = "bigquery"\nsource_tools = ["mcp__crashes__read"]\n' 
 DAILY = BQ.replace("[pack.bug]\n", "[pack.bug]\nschedule = true\n")
 INPUTS = {"task": "numbers", "release": "4.2.0", **TABLES}
 RELEASE = [{"users": "20000", "crashed": "180"}]
+KEY, DEFAULT = "max_bytes_billed", 10_000_000_000      # the limit of the bytes one query may bill, and what it is when nothing is set
+OWN = BQ.replace("[pack.bug]\n", "[pack.bug]\nmax_bytes_billed = 5_000_000\n")
+OVER = ("BigQuery error in query operation: Error processing job 'proj-1:bqjob_r1f3_1': Query exceeded limit for bytes billed: "
+        "5000000. 20971520 or higher required.")
+REFUSED = {"over_limit": {"key": KEY, "limit": 5_000_000, "needs": 20_971_520}}
 ROW = {"id": "c1", "frame": {"file": "Cart.swift", "line": "42", "symbol": "Cart.total()"}, "users": "120", "events": "360",
        "releases": ["4.2.0", "4.1.0"], "os": ["17.4", "16.2"], "timed": "300", "early": "40", "day1": "10", "day2": "20", "day3": "30"}
 
@@ -42,6 +50,11 @@ def hooks():
 
 def row(name="c1", **more):
     return {**ROW, "id": name, **more}
+
+
+def limits(calls):
+    """The limit that each command line carries: one flag of the vendor's, or none."""
+    return [[a for a in argv if "bytes_billed" in a] for argv in calls]
 
 
 class Asked:
@@ -158,7 +171,7 @@ class ScriptTest(unittest.TestCase):
     def test_the_command_line_gets_the_query_and_its_parameters_as_arguments(self):
         argv = self.x.command("SELECT 1", {"release": "4.2.0", "days": 90, "ids": ["a", 'b"c']}, "proj-1")
         self.assertEqual(argv, ["bq", "--quiet", "--headless", "--format=json", "--project_id=proj-1", "query", "--nouse_legacy_sql",
-                                f"--max_rows={self.x.MAX_ROWS}", "--parameter=release:STRING:4.2.0", "--parameter=days:INT64:90",
+                                f"--max_rows={self.x.MAX_ROWS}", f"--maximum_bytes_billed={DEFAULT}", "--parameter=release:STRING:4.2.0", "--parameter=days:INT64:90",
                                 '--parameter=ids:ARRAY<STRING>:["a", "b\\"c"]', "SELECT 1"])
 
     def test_what_the_command_line_prints_is_read_as_rows(self):
@@ -174,6 +187,52 @@ class ScriptTest(unittest.TestCase):
             with self.subTest(why), self.assertRaises(RuntimeError) as cm:
                 self.x.query("SELECT 1", {}, "proj-1", run(code, out, err))
             self.assertIn(why, str(cm.exception))
+
+    def test_the_command_line_carries_the_limit_as_a_flag_of_the_query(self):
+        for limit, flags in ((5_000_000, ["--maximum_bytes_billed=5000000"]), (1, ["--maximum_bytes_billed=1"]), (0, [])):
+            with self.subTest(limit):
+                argv = self.x.command("SELECT 1", {"days": 3}, "proj-1", limit)
+                self.assertEqual(limits([argv]), [flags])
+                self.assertEqual(argv[-1], "SELECT 1")
+                self.assertEqual([a for a in argv if a not in flags], [a for a in self.x.command("SELECT 1", {"days": 3}, "proj-1") if "bytes_billed" not in a])
+                for flag in flags:
+                    self.assertGreater(argv.index(flag), argv.index("query"), "it is a flag of the command `query`")
+        self.assertEqual(self.x.MAX_BYTES, DEFAULT)
+        self.assertEqual(limits([self.x.command("SELECT 1", {}, "proj-1")]), [[f"--maximum_bytes_billed={DEFAULT}"]], "no limit named: the default one")
+
+    def refused(self, words, limit=5_000_000, err=""):
+        """The error of a query that the command line answers with these words, and what was sent."""
+        seen = []
+        with self.assertRaises(RuntimeError) as cm:
+            self.x.query("SELECT 1", {"days": 3}, "proj-1", lambda argv: seen.append(argv) or (1, words, err), limit)
+        return cm.exception, seen
+
+    def test_a_query_over_the_limit_fails_with_the_key_the_limit_and_what_it_needed(self):
+        for words, err in ((OVER, ""), ("", OVER), ("Waiting on bqjob_r1f3_1 ... (0s) Current status: DONE\n" + OVER, "")):
+            with self.subTest(words=words, err=err):
+                e, seen = self.refused(words, err=err)
+                for part in (KEY, "[pack.bug]", "5,000,000 bytes", "20,971,520"):
+                    self.assertIn(part, str(e))
+                self.assertLessEqual(len(str(e)), 500, "the summary of a job holds so much")
+                self.assertEqual(e.data, REFUSED)
+                self.assertEqual(limits(seen), [["--maximum_bytes_billed=5000000"]], "asked once, and not again with a higher limit")
+
+    def test_what_it_needed_is_said_only_when_the_vendor_says_it(self):
+        for words in ("Query exceeded limit for bytes billed: 5000000.", '{"reason": "bytesBilledLimitExceeded", "message": "refused"}'):
+            with self.subTest(words):
+                e, seen = self.refused(words)
+                self.assertEqual(re.findall(r"\d[\d,]*", str(e)), ["5,000,000"], "the limit, and no number that is guessed")
+                self.assertIn(KEY, str(e))
+                self.assertEqual(e.data, {"over_limit": {"key": KEY, "limit": 5_000_000, "needs": None}})
+                self.assertEqual(len(seen), 1)
+
+    def test_another_failure_is_not_blamed_on_the_limit(self):
+        for words, limit in (("Access Denied: Table proj-1:crashes.shop_app", 5_000_000), (OVER, 0)):
+            with self.subTest(words, limit=limit):
+                e, _ = self.refused(words, limit)
+                self.assertIn(words[-40:], str(e), "the vendor's words")
+                self.assertNotIn(KEY, str(e))
+                self.assertFalse(getattr(e, "data", None))
 
 
 class JobTest(unittest.TestCase):
@@ -209,6 +268,59 @@ class JobTest(unittest.TestCase):
         with self.bq(["Not found: Table proj-1:crashes.shop_app"]), self.assertRaises(RuntimeError) as cm:
             self.files.run(dict(INPUTS), None)
         self.assertIn("Not found: Table", str(cm.exception))
+
+    def sent(self):
+        return limits(argv for argv, _ in self.calls)
+
+    def both(self, **limit):
+        """The task `numbers`, then the task `count` with two groups: four queries."""
+        with self.bq([RELEASE, [row()], [{"users": "200"}], [{"users": "31"}]]):
+            self.files.run({**INPUTS, **limit}, None)
+            self.files.run({"task": "count", "release": "4.2.0", **TABLES, "groups": [["c1", "c2"], ["c7", "c8"]], **limit}, None)
+        return self.sent()
+
+    def test_every_query_of_both_tasks_carries_the_limit_of_its_inputs(self):
+        self.assertEqual(self.both(**{KEY: 5_000_000}), [["--maximum_bytes_billed=5000000"]] * 4)
+
+    def test_a_job_that_names_no_limit_gets_the_default_one(self):
+        self.assertEqual(self.both(), [[f"--maximum_bytes_billed={DEFAULT}"]] * 4, "a job that an older core made")
+
+    def test_with_zero_no_query_carries_a_limit(self):
+        self.assertEqual(self.both(**{KEY: 0}), [[]] * 4)
+
+    def test_after_a_query_over_the_limit_nothing_runs_again(self):
+        with self.bq([OVER, [row()]]), self.assertRaises(RuntimeError) as cm:
+            self.files.run({**INPUTS, KEY: 5_000_000}, None)
+        self.assertEqual((cm.exception.data, self.sent()), (REFUSED, [["--maximum_bytes_billed=5000000"]]), "the query about the crashes is not sent")
+        self.calls.clear()
+        groups = [["c1", "c2"], ["c7", "c8"], ["c9", "c0"]]
+        with self.bq([[{"users": "200"}], OVER, [{"users": "31"}]]), self.assertRaises(RuntimeError) as cm:
+            self.files.run({"task": "count", "release": "4.2.0", **TABLES, "groups": groups, KEY: 5_000_000}, None)
+        self.assertEqual((cm.exception.data, self.sent()), (REFUSED, [["--maximum_bytes_billed=5000000"]] * 2), "the third group is not counted")
+
+    def result(self, answers, **limit):
+        """What the script says to the core at the end of a job `numbers`: the arguments of `roci result`, and what it is given."""
+        said = []
+        job = io.BytesIO(json.dumps({"job": {"inputs": {**INPUTS, **limit}}}).encode())
+        with self.bq(answers), mock.patch.object(self.files, "_call", lambda name, *args, text="": said.append((name, args, text)) or ""), \
+                mock.patch("urllib.request.urlopen", lambda *a, **kw: job), mock.patch.dict(os.environ, {"ROCI_URL": "http://127.0.0.1:1", "ROCI_JOB": "J-1"}), \
+                mock.patch.object(sys, "argv", ["files.py"]):
+            self.files.main()
+        [(name, args, text)] = said
+        self.assertEqual((name, args[:3]), ("roci", ("result", "--failed", "--summary")))
+        return args[3:], text
+
+    def test_the_job_fails_with_the_key_and_the_limit_and_reports_that_it_was_the_limit(self):
+        (summary, *rest), text = self.result([OVER], **{KEY: 5_000_000})
+        for part in (KEY, "5,000,000", "20,971,520"):
+            self.assertIn(part, summary)
+        self.assertEqual((rest, json.loads(text)), (["--data", "-"], REFUSED))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_job_that_fails_for_another_reason_reports_its_words_only(self):
+        (summary, *rest), text = self.result(["Not found: Table proj-1:crashes.shop_app"])
+        self.assertIn("Not found: Table", summary)
+        self.assertEqual((rest, text), ([], ""))
 
     def test_each_task_has_its_last_words(self):
         self.assertTrue(self.files.DONE["numbers"] and self.files.DONE["count"])
@@ -262,6 +374,24 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(load('[pack.bug]\nsource = "bigquery"\n' + SHOP).pack("bug").config["repos"], [
             {"name": "shop", "path": "/work/shop", "tag": "v{release}"}], "a repo may have no export")
         self.assertEqual(load('[pack.bug]\nsource = "mcp"\n' + SHOP + EXPORT).pack("bug").config["source"], "mcp")
+
+    def test_the_limit_has_a_default_and_a_config_without_it_loads_as_before(self):
+        for text in ("", SHOP, BQ, DAILY):
+            with self.subTest(text):
+                self.assertEqual(load(text).pack("bug").config[KEY], DEFAULT)
+        self.assertEqual(export().MAX_BYTES, DEFAULT, "what a job without the key gets is the default of the key")
+
+    def test_the_limit_an_owner_may_set(self):
+        for text, n in (("0", 0), ("1", 1), ("5_000_000", 5_000_000), ("5_000_000_000_000", 5 * 10 ** 12)):
+            with self.subTest(text):
+                self.assertEqual(load(f"[pack.bug]\n{KEY} = {text}\n").pack("bug").config[KEY], n)
+
+    def test_a_limit_that_is_no_whole_number_of_bytes_or_below_zero_stops_the_load(self):
+        for text in ("-1", "-5_000_000", "1.5", "10e9", "5000000.0", '"10GB"', '"5000000"', "true", "false", "[5000000]", "{ bytes = 5000000 }"):
+            with self.subTest(text), self.assertRaises(LoadError) as cm:
+                load(f"[pack.bug]\n{KEY} = {text}\n")
+            self.assertIn(f"home.toml: pack.bug.{KEY}: ", str(cm.exception))
+            self.assertIn("bytes", str(cm.exception))
 
     def test_daily_reviews_without_the_export_stop_the_load_and_say_why(self):
         for text in ("schedule = true", 'schedule = true\nsource = "mcp"'):
@@ -319,7 +449,7 @@ class FlowTest(unittest.TestCase):
         self.start()
         self.assertEqual(self.report(CODE), "fetch")
         job = self.jobs("fetch")[-1]
-        self.assertEqual((job["worker"], job["inputs"]), ("bug-files", {"task": "numbers", "release": "4.2.0", **TABLES}))
+        self.assertEqual((job["worker"], job["inputs"]), ("bug-files", {"task": "numbers", "release": "4.2.0", **TABLES, KEY: DEFAULT}))
 
     def test_what_the_script_reports_is_checked_as_what_the_analyst_reports(self):
         self.start()
@@ -344,7 +474,7 @@ class FlowTest(unittest.TestCase):
     def test_the_users_of_a_merged_bug_are_counted_before_the_rank(self):
         self.assertEqual(self.to_count(), "count")
         job = self.jobs("count")[-1]
-        self.assertEqual((job["worker"], job["inputs"]), ("bug-files", {"task": "count", "release": "4.2.0", **TABLES, "groups": [["b", "a"]]}))
+        self.assertEqual((job["worker"], job["inputs"]), ("bug-files", {"task": "count", "release": "4.2.0", **TABLES, "groups": [["b", "a"]], KEY: DEFAULT}))
         self.assertEqual(self.report({"groups": [{"ids": ["a", "b"], "users": 100}]}), "write")
         card = self.sim.goal()["facts"]["card"]
         self.assertIn("1. [x] P1 Crash a: 100 users (1 %), 220 events. P1 by its share. 2 crashes with one cause, each user counted once: one total.", card)
@@ -373,6 +503,61 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.sim.goal()["step"], "count")
         self.assertEqual(self.report({"groups": [{"ids": ["b", "a"], "users": 110}]}), "write")
         self.assertIn("110 users (1.1 %)", self.sim.goal()["facts"]["card"])
+
+    def over(self):
+        """The script's report of a query that the vendor refused for the limit."""
+        return self.report(REFUSED, verdict="failed", summary=f"The query would bill more than `{KEY}` under [pack.bug] allows, 5,000,000 bytes: it needs 20,971,520.")
+
+    def retry(self):
+        self.sim.feed({"type": "question.answered", "question": self.questions()[-1]["id"], "actor": "you",
+                       "body": {"by": "you", "option": "retry", "answer": "retry"}})
+        return self.sim.goal()["step"]
+
+    def test_fetch_and_count_are_given_the_limit_the_owner_set_and_no_other_job_is(self):
+        for text, limit in ((OWN, 5_000_000), (OWN.replace("5_000_000", "0"), 0), (BQ, DEFAULT)):
+            with self.subTest(limit):
+                self.assertEqual(self.to_count(text), "count")
+                self.assertEqual([self.jobs(s)[-1]["inputs"][KEY] for s in ("fetch", "count")], [limit, limit])
+                self.assertEqual([KEY in self.jobs(s)[-1]["inputs"] for s in ("locate", "judge")], [False, False])
+
+    def test_with_the_analyst_as_the_source_no_job_is_given_a_limit(self):
+        self.assertEqual(self.to_count(OWN.replace('source = "bigquery"\n', "")), "write")
+        self.assertEqual([j["step"] for j in self.sim.store.list_jobs(goal="G-1") if KEY in j["inputs"]], [])
+
+    def test_a_query_over_the_limit_is_the_owners_at_once_and_nothing_runs_again(self):
+        self.start(OWN)
+        self.report(CODE)
+        self.assertEqual(self.over(), "stuck")
+        self.assertEqual(len(self.jobs("fetch")), 1, "not once more: the same query with the same limit would be refused again")
+        text = self.questions()[-1]["text"]
+        for part in (KEY, "5,000,000", "20,971,520", "Try it again, or stop the review?"):
+            self.assertIn(part, text)
+        self.assertNotIn("twice", text)
+        self.assertEqual(self.retry(), "fetch", "the owner's own try, after the key or the tables were changed")
+        self.assertEqual([j["inputs"][KEY] for j in self.jobs("fetch")], [5_000_000, 5_000_000], "never with a higher limit")
+        self.assertEqual(self.over(), "stuck", "and at once again")
+        self.assertEqual(len(self.jobs("fetch")), 2)
+        self.assertEqual(self.retry(), "fetch")
+        self.assertEqual(self.report(numbers([bug("a", 60), bug("b", 50)])), "judge", "and it goes on when the query is let through")
+
+    def test_a_count_over_the_limit_is_the_owners_at_once_too(self):
+        self.to_count(OWN)
+        self.assertEqual(self.over(), "stuck")
+        self.assertEqual(len(self.jobs("count")), 1)
+        text = self.questions()[-1]["text"]
+        for part in (KEY, "5,000,000", "Counting the users of the merged bugs did not work."):
+            self.assertIn(part, text)
+        self.assertNotIn("card", self.sim.goal()["facts"])
+        self.assertEqual(self.retry(), "count")
+        self.assertEqual(self.report({"groups": [{"ids": ["b", "a"], "users": 100}]}), "write")
+
+    def test_only_the_limit_ends_the_tries_early(self):
+        self.start(OWN)
+        self.report(CODE)
+        self.assertEqual(self.report({"over_limit": None, "note": "x"}, verdict="failed", summary="the query timed out"), "fetch", "once more, as before")
+        self.assertEqual(self.over(), "stuck")
+        self.assertEqual(len(self.jobs("fetch")), 2)
+        self.assertIn("did not work, twice", self.questions()[-1]["text"])
 
     def test_with_the_analyst_as_the_source_nothing_is_counted(self):
         for source in ("", 'source = "mcp"\n'):
@@ -504,6 +689,32 @@ class DailyTest(unittest.TestCase):
         self.assertIn("Access Denied", row["last_error"])
         self.fails = ""
         self.assertEqual(self.poll(at(2, 1)), [("shop", "4.3.0", 1)])
+
+    def test_the_query_of_the_trigger_carries_the_limit(self):
+        own = DAILY.replace("[pack.bug]\n", "[pack.bug]\nmax_bytes_billed = 5_000_000\n")
+        for text, flags in ((DAILY, [f"--maximum_bytes_billed={DEFAULT}"]), (own, ["--maximum_bytes_billed=5000000"]), (own.replace("5_000_000", "0"), [])):
+            with self.subTest(flags):
+                self.calls.clear()
+                self.watch(text)
+                self.poll()
+                self.poll(at(2))
+                self.assertEqual(limits(self.calls), [flags, flags], "the first look, which reads every day the export has, and each later one")
+
+    def test_a_query_over_the_limit_is_a_failed_poll_that_names_the_key_and_no_poll_asks_for_more(self):
+        self.watch(DAILY.replace("[pack.bug]\n", "[pack.bug]\nmax_bytes_billed = 5_000_000\n"))
+        self.poll()
+        self.releases["proj-1.crashes.shop_app"].append("4.3.0")
+        self.fails = OVER
+        for hour in (0, 1):
+            with self.assertLogs("roci.triggers", "WARNING"):
+                self.assertEqual(self.poll(at(2, hour)), [])
+        row = self.store.cursor_get("trigger:bug:releases")
+        self.assertEqual(row["fails"], 2)
+        for part in (KEY, "[pack.bug]", "5,000,000", "20,971,520"):
+            self.assertIn(part, row["last_error"])
+        self.assertEqual(limits(self.calls), [["--maximum_bytes_billed=5000000"]] * 3, "each poll asks the same once, never with a higher limit")
+        self.fails = ""
+        self.assertEqual(self.poll(at(2, 2)), [("shop", "4.3.0", 1)], "nothing is forgotten")
 
     def test_each_day_starts_a_review_of_that_release_also_while_an_earlier_one_is_open(self):
         self.watch()
