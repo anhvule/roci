@@ -1745,13 +1745,14 @@ def review_analyst_inputs(view) -> dict:
             "kickoff": REVIEW_KICKOFF}
 
 
-def _review_failed(view, step, why, **facts) -> list:
-    """`step` did not work, or what it reported was refused: once more, and after that it is the owner's."""
+def _review_failed(view, step, why, final=False, **facts) -> list:
+    """`step` did not work, or what it reported was refused: once more, and after that it is the owner's. `final`: it is the
+    owner's at once, because once more would end the same."""
     tries = dict(view.facts.get("tries") or {})
     tries[step] = tries.get(step, 0) + 1
-    if tries[step] < TRIES:
+    if tries[step] < TRIES and not final:
         return _go(view, step, f"once more: {why}", tries=tries, **facts)
-    what = f"{DOES[step]} did not work, twice"
+    what = f"{DOES[step]} did not work" + (", twice" if tries[step] >= TRIES else "")
     text = f"{view.goal.get('title')}: {what}.\n{why}\nTry it again, or stop the review?"
     return _go(view, "stuck", f"{what}: {why}", tries=None, wait={"to": step, "text": text}, **facts)
 
@@ -1776,7 +1777,7 @@ def review_after_locate(view, job, now):
 def review_after_fetch(view, job, now):
     """The numbers in their shape: the analyst judges what they leave. When they leave nothing, it does not run."""
     if not _reported(job):
-        return _review_failed(view, "fetch", _why(view, job))
+        return _review_failed(view, "fetch", _why(view, job), final=export_over_limit(job))
     got, bad = review_numbers(_data(job))
     if bad:
         return _review_refused(view, "fetch", bad)
@@ -1901,11 +1902,16 @@ def _review_no_start(view) -> list:
 #
 # Daily reviews are no hook: the trigger `releases` (adapters/export.py) says `bug.release.day`, and `[[on_event]]` in pack.toml
 # starts a review for it. `_export_check` stops the load when they are switched on without the export.
+#
+# Each query may bill `max_bytes_billed` bytes and no more: `fetch` and `count` get the key as an input, and the trigger reads
+# it from the config. A job whose query the vendor refused for it reports `over_limit` beside its words (`export_over_limit`):
+# that is the owner's at once, not once more, because the same query with the same limit is refused again.
 
 EXPORT_SOURCES = ("mcp", "bigquery")
 EXPORT_TABLES = ("crashes", "sessions")
 EXPORT_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_$-]+){2}")       # <project>.<dataset>.<table>: it goes into a query between backticks
 EXPORT_WORKER = "bug-files"
+EXPORT_LIMIT = "max_bytes_billed"
 DOES.update(count="Counting the users of the merged bugs")
 
 
@@ -1918,6 +1924,8 @@ def _export_check(config) -> list:
         out.append("schedule: must be true or false")
     elif config["schedule"] and config.get("source") != "bigquery":
         out.append('schedule: needs source = "bigquery". With "mcp" only an agent can see a new release, so no review starts by itself')
+    if type(config.get(EXPORT_LIMIT)) is not int or config[EXPORT_LIMIT] < 0:
+        out.append(f"{EXPORT_LIMIT}: must be a whole number of bytes, the most that one query of the export may bill, or 0 for no limit")
     for i, r in enumerate(config.get("repos") or []):
         tables = r.get("export") if isinstance(r, dict) else None
         if tables is not None and not (isinstance(tables, dict) and sorted(tables) == sorted(EXPORT_TABLES)
@@ -1943,11 +1951,22 @@ def export_fetch_inputs(view) -> dict:
     """What the step `fetch` is given: the tables for the script, or what the analyst gets."""
     if not _export_on(view):
         return review_analyst_inputs(view)
-    return {"task": "numbers", "release": _release(view), **_export_tables(view)}
+    return {"task": "numbers", "release": _release(view), **_export_tables(view), **_export_limit(view)}
 
 
 def export_count_inputs(view) -> dict:
-    return {"task": "count", "release": _release(view), **_export_tables(view), "groups": [m["ids"] for m in view.facts["marks"]["merged"]]}
+    return {"task": "count", "release": _release(view), **_export_tables(view), "groups": [m["ids"] for m in view.facts["marks"]["merged"]],
+            **_export_limit(view)}
+
+
+def _export_limit(view) -> dict:
+    """The input of a job that queries the export: how many bytes one query of it may bill."""
+    return {EXPORT_LIMIT: _pack(view).config[EXPORT_LIMIT]}
+
+
+def export_over_limit(job) -> bool:
+    """Of a job that failed: the vendor refused a query of it for the limit. The script reports that beside its words."""
+    return bool(_data(job).get("over_limit"))
 
 
 def _export_counted(view, data) -> tuple:
@@ -1970,7 +1989,7 @@ def _export_counted(view, data) -> tuple:
 def export_after_count(view, job, now):
     """The users of each merged bug are counted: from there the rank, as after `judge`."""
     if not _reported(job):
-        return _review_failed(view, "count", _why(view, job))
+        return _review_failed(view, "count", _why(view, job), final=export_over_limit(job))
     marks, bad = _export_counted(view, _data(job))
     if bad:
         return _review_refused(view, "count", bad)

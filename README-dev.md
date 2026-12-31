@@ -1035,8 +1035,19 @@ The export as the crash source, and daily reviews (`source = "bigquery"`, `sched
   and starts nothing. It says `bug.release.day` with the key `bug:release:<repo>:<release>:<day>` on the days 1 to 7, a day being
   24 hours from the first sight. `[[on_event]] release-day` starts a `release-review` for it, with a subject per day, so an open
   review blocks none. `_export_check` (from `check_config`) stops a load with `schedule = true` and no export.
+- The byte limit of a query (`max_bytes_billed`, a whole number of bytes, 0 for none; `_export_check` refuses anything else).
+  `command` and `query` take it as their last argument and send it as `--maximum_bytes_billed`, a flag of `bq query`; left out,
+  it is `MAX_BYTES`, the default of the key, so no caller sends a query without one by forgetting it. It reaches the three
+  places that query in two ways: `export_fetch_inputs` and `export_count_inputs` give it to the job as the input
+  `max_bytes_billed` (a job that an older core made has none and gets `MAX_BYTES`), and `Releases` reads it from
+  `ctx.pack_config`. A query the vendor refuses for it raises `OverLimit` (`OVER` finds the vendor's words, `NEEDS` what the
+  query would have needed, when it is said). Nothing in the script catches it, so no later query of the job runs. `files.py`
+  reports its `data`, `{"over_limit": {key, limit, needs}}`, with `roci result --failed --data -`, and `export_over_limit`
+  reads that: `_review_failed(..., final=True)` sends the review to `stuck` at the first failure, because once more would be
+  refused again. For the trigger it is a failed poll like any other; the next poll sends the same query with the same limit.
 - Tests: `tests/bug/test_export.py` (the script with the command line faked, the flow, the config, the trigger with
-  `TriggerRunner` and `OnEvent`), and `tests/rehearsal/test_bug_export.py` (a running instance with `fake_bq.py` as `bq`).
+  `TriggerRunner` and `OnEvent`), and `tests/rehearsal/test_bug_export.py` (a running instance with `fake_bq.py` as `bq`,
+  which refuses a query under the `needs` of its answers file).
 
 ## The board (T6: `roci.board`)
 

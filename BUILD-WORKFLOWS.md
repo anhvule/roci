@@ -788,6 +788,7 @@ Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 | `source` | `"mcp"` | Who reads the numbers of a release review. `"mcp"`: the analyst, with `source_tools`. `"bigquery"`: a script queries the export of your crash source (below). |
 | `repos[].export` | not set | For `source = "bigquery"`: `{ crashes = "<project>.<dataset>.<table>", sessions = "<project>.<dataset>.<table>" }`, the two tables of that app's export. |
 | `schedule` | `false` | `true`: a release that is new in the export gets a review on each of its first 7 days (below). Needs `source = "bigquery"`. |
+| `max_bytes_billed` | `10_000_000_000` | For `source = "bigquery"`: the most bytes one query of the export may bill, here 10 GB. The vendor refuses a query over it before it runs (below). A whole number of bytes. `0`: no limit, which takes this protection away. |
 
 A wrong value or an unknown key of `tracker` stops the load, with the key in the message.
 
@@ -1058,6 +1059,23 @@ table, so `bq` must be installed and signed in there. It reads the last 90 days.
 no query reads out an identifier of a user: only counts. A query that fails is tried once more, then you are asked, with the
 vendor's words.
 
+**The byte limit of a query.** The vendor bills a query by the bytes it reads, and one wrong table name can make that a lot. So
+every query the pack sends carries `max_bytes_billed` as the command line's own limit (`--maximum_bytes_billed`): the two
+queries of a review, each count of a merged bug, and the hourly query of the schedule. The vendor then refuses a query that
+would bill more, before it runs. Such a review is not tried once more: you are asked at once, and the words name the key, the
+limit and what the query would have needed, when the vendor says it. Nothing is asked again with a higher limit, and no number
+is guessed. When your export is that large, raise the key, restart the instance so that it reads the config, and tap "Try
+again"; when it is not, look at the tables the repo names. For the schedule a refused query is a failed poll: `roci doctor` and the board show the same words, and the next poll
+asks the same with the same limit.
+
+```toml
+[pack.bug]
+max_bytes_billed = 50_000_000_000    # 50 GB for one query. Not set: 10 GB
+```
+
+`max_bytes_billed = 0` sends every query without a limit. Then nothing stops a query that reads far more than you meant, and
+you learn what it cost from the vendor's bill. A value that is no whole number of bytes, or below zero, stops the load.
+
 What the numbers mean, because the export has no mark for them:
 
 | Number | From the export |
@@ -1082,7 +1100,7 @@ with nothing new ends by itself. A review that still waits for you holds the nex
 - What the export holds when you switch this on is noted and starts nothing; so does the first look at a repo that gets its
   `export` later. A release is noticed once: when it has no crash for a while and then one again, no second series starts.
 - A day the core was down is not made up for. `roci doctor` and the board show the trigger `releases`, with the vendor's words
-  when a query failed.
+  when a query failed, also one that was over `max_bytes_billed`.
 - `schedule = true` with `source = "mcp"` stops the load and says why: without the export only an agent could see a new release.
 
 **A bug that got worse.** When a later review gives a bug a better band than an earlier one did, and the investigation that an

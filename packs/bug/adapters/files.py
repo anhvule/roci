@@ -608,7 +608,8 @@ def main():
     try:
         data = run(inputs, roci, sys.argv[1] if len(sys.argv) > 1 else "", _fetch)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
-        roci("result", "--failed", "--summary", str(e)[:500])
+        more = getattr(e, "data", None)     # of a query of the export that was over its limit: the hook reads it, and does not try once more
+        roci("result", "--failed", "--summary", str(e)[:500], *(("--data", "-") if more else ()), text=json.dumps(more) if more else "")
         return
     said = " ".join(["Refused:", *data["problems"]]) if data.get("problems") else data.get("missing") or DONE[inputs["task"]]
     roci("result", "--ok", "--summary", said[:500], "--data", "-", text=json.dumps(data))
