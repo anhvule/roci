@@ -6,7 +6,8 @@
 # goal of the kind `bug-investigation`, which starts with the code this review found. A bug that a later review ranks
 # higher and whose investigation ended in a bug report gets a comment there instead (`comment`). With `source = "bigquery"`
 # a script reads the numbers from the export of the crash source in place of the analyst (`fetch`), and counts the users
-# of each merged bug before the rank (`count`). Before each step
+# of each merged bug before the rank (`count`). A query of the export that the vendor refuses for its byte limit
+# (`max_bytes_billed`) is yours at once, not tried once more. Before each step
 # `review_look_after` (`always`) refuses a start that lacks something and repeats what waits for the owner too long.
 name = "release-review"
 title = "Review a release"
@@ -45,7 +46,7 @@ note = "The analyst reads every fatal crash of the release and its numbers from 
 worker = "@route"
 more_inputs = "export_fetch_inputs"
 then = "review_after_fetch"
-moves = { judge = "there are crashes that the numbers leave", write = "the numbers drop every crash", fetch = "it failed, or the numbers were refused, once", stuck = "the same, twice" }
+moves = { judge = "there are crashes that the numbers leave", write = "the numbers drop every crash", fetch = "it failed, or the numbers were refused, once", stuck = "the same, twice; or a query of the export was over its byte limit" }
 on.ok = "judge"
 on.partial = "judge"
 on.failed = "stuck"
@@ -69,7 +70,7 @@ note = "Only with `source = \"bigquery\"`: a script counts in the export how man
 worker = "bug-files"
 more_inputs = "export_count_inputs"
 then = "export_after_count"
-moves = { write = "it is ranked", count = "it failed, or the count cannot be, once", stuck = "the same, twice" }
+moves = { write = "it is ranked", count = "it failed, or the count cannot be, once", stuck = "the same, twice; or a query of the export was over its byte limit" }
 on.ok = "write"
 on.partial = "write"
 on.failed = "stuck"

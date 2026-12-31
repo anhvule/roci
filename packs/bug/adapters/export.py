@@ -20,6 +20,10 @@ The tables are the two the vendor exports, named per repo in the config (`export
 The release, the days and the ids of the crashes go as parameters of a query, never into its text. Only counts are read out:
 no query selects an identifier of a user. A crash has no title in the export, so it is named by the frame that is blamed.
 
+Every query carries the limit of the bytes it may bill (`max_bytes_billed` under `[pack.bug]`, as the command line's own
+`--maximum_bytes_billed`), so the vendor refuses a query over it before it runs. Such a query is an `OverLimit`: it is the
+owner's to read, and nothing here asks again, with that limit or a higher one. With 0 no query carries a limit.
+
 Python 3.9 can run it, and it imports nothing of roci: as a job it starts with the `python3` of the session's PATH.
 """
 
@@ -36,6 +40,10 @@ TIMEOUT_S = 300
 REVIEW_DAYS = 7             # a new release gets a review on each of its first days, so many
 ALL_DAYS, NEW_DAYS = 3650, 3    # the trigger's first look at an export takes every release it has; after that the last days are enough
 EVENT = "bug.release.day"
+KEY = "max_bytes_billed"        # the key under [pack.bug], and the input of a job: the most bytes one query may bill. 0: no limit
+MAX_BYTES = 10_000_000_000      # its default in pack.toml, and what a job gets that names none (one an older core made)
+OVER = re.compile(r"exceeded limit for bytes billed|bytesBilledLimitExceeded", re.I)       # the vendor's words for a query over the limit
+NEEDS = re.compile(r"(\d+) or higher required")                                            # and for what it would have needed
 
 WINDOW = "event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days DAY)"
 RELEASE_SQL = """SELECT
@@ -82,8 +90,19 @@ WHERE error_type = 'FATAL' AND application.display_version IS NOT NULL AND {wind
 
 # --- the command line ---------------------------------------------------------------------------------
 
-def command(sql, params, project):
-    """The command line of one query. A parameter that is a text is a STRING, a whole number an INT64, a list an ARRAY<STRING>."""
+class OverLimit(RuntimeError):
+    """The vendor refused a query because it would bill more than the limit. `data` is what the job reports beside its words."""
+
+    def __init__(self, limit, needs):
+        super().__init__("`{} query` was refused: the query would bill more than `{}` under [pack.bug] allows, {:,} bytes{}. It did not run, and it "
+                         "is not asked again with a higher limit. If the export is that large, raise the key; if not, look at the tables the "
+                         "repo names.".format(BQ, KEY, limit, ", and needs {:,} or more".format(needs) if needs else ""))
+        self.data = {"over_limit": {"key": KEY, "limit": limit, "needs": needs}}
+
+
+def command(sql, params, project, limit=MAX_BYTES):
+    """The command line of one query, which may bill `limit` bytes and no more; with 0 it has no limit. A parameter that is a
+    text is a STRING, a whole number an INT64, a list an ARRAY<STRING>."""
     args = []
     for name, v in params.items():
         if isinstance(v, (list, tuple)):
@@ -92,15 +111,19 @@ def command(sql, params, project):
             kind, text = "INT64" if isinstance(v, int) else "STRING", str(v)
         args.append("--parameter={}:{}:{}".format(name, kind, text))
     return [BQ, "--quiet", "--headless", "--format=json", "--project_id=" + project, "query", "--nouse_legacy_sql",
-            "--max_rows={}".format(MAX_ROWS), *args, sql]
+            "--max_rows={}".format(MAX_ROWS), *(["--maximum_bytes_billed={}".format(limit)] if limit else []), *args, sql]
 
 
-def query(sql, params, project, run):
+def query(sql, params, project, run, limit=MAX_BYTES):
     """The rows of a query. `run(argv)` runs a command line and returns `(exit code, what it printed, its errors)`, with the code
-    None when it could not be run or took too long. Anything but rows is an error, with the vendor's words."""
-    code, out, err = run(command(sql, params, project))
+    None when it could not be run or took too long. Anything but rows is an error, with the vendor's words; a query that the
+    vendor refuses for `limit` is an `OverLimit`, with what it would have needed when the vendor says so. It is asked once."""
+    code, out, err = run(command(sql, params, project, limit))
     if code is None:
         raise RuntimeError("`{}` could not be run, or took too long: it must be installed and signed in on this machine.".format(BQ))
+    if code != 0 and limit and OVER.search(err + "\n" + out):
+        needs = NEEDS.search(err + "\n" + out)
+        raise OverLimit(limit, int(needs.group(1)) if needs else None)
     if code != 0:
         raise RuntimeError("`{} query` failed: {}".format(BQ, (err.strip() or out.strip() or "exit code {}".format(code))[-400:]))
     try:
@@ -185,8 +208,9 @@ def count(inputs, ask):
 
 
 def run(inputs, ask=None):
-    """The data a job reports. Without `ask` the command line itself is asked, in the project of the table."""
-    ask = ask or (lambda sql, params: query(sql, params, inputs["crashes"].split(".")[0], _local))
+    """The data a job reports. Without `ask` the command line itself is asked, in the project of the table, with the limit
+    of the job's inputs on each query."""
+    ask = ask or (lambda sql, params: query(sql, params, inputs["crashes"].split(".")[0], _local, inputs.get(KEY, MAX_BYTES)))
     return count(inputs, ask) if inputs["task"] == "count" else numbers(inputs, ask)
 
 
@@ -206,7 +230,8 @@ class Releases:
     Its cursor is `{repo: {release: when it was first seen}}`, and nothing is ever taken out of it, so a release that was seen
     starts no second series. What an export holds at the first look is noted with no time: it starts nothing. A day is 24 hours
     from when the release was noticed, and a day the core was down is not made up for. A query that fails is a failed poll:
-    the cursor stays, and the next poll looks again.
+    the cursor stays, and the next poll looks again. Its query carries the limit of the config too; one that the vendor refuses
+    for it is such a failed poll, and the next poll asks the same with the same limit.
     """
 
     def poll(self, cursor, ctx):
@@ -228,7 +253,8 @@ class Releases:
                 continue
             name, first = repo["name"], repo["name"] not in seen
             known = seen.setdefault(name, {})
-            rows = query(RELEASES_SQL.format(window=WINDOW, crashes=table), {"days": ALL_DAYS if first else NEW_DAYS}, table.split(".")[0], run)
+            rows = query(RELEASES_SQL.format(window=WINDOW, crashes=table), {"days": ALL_DAYS if first else NEW_DAYS}, table.split(".")[0], run,
+                         config.get(KEY, MAX_BYTES))
             for release in _texts(r.get("release") for r in rows):
                 known.setdefault(release, "" if first else now)
             for release, since in known.items():
