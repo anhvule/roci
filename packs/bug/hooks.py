@@ -594,7 +594,8 @@ INV_HOW = {"named": "you named it", "source": "the newest release without it, as
 INV_SHAPE = ("**Good release:** <only for a crash: the newest release before this build that has no event of it, among the releases with "
              "enough users to tell; or: none>")
 INV_RULE = '\n- "Good release" is what the crash source shows, never a guess. Leave the line out when the bug is no crash or the source does not tell.'
-INV_SAYS = ("it still says that the cause is not verified", "it still says how it was reproduced, with the control run and the suspect change")
+INV_SAYS = ("it still says that the cause is not verified", "it still says how it was reproduced, with the control run and the suspect change, "
+            "and that what comes from the diagnosis was read before that run")
 DOES.update(result="Reading the result of the investigator")
 
 
@@ -686,14 +687,16 @@ def inv_next(view, good) -> str:
 
 
 def inv_lines(view, d) -> list:
-    """What the investigator found, for the card and the last message: the reproduction, the control run, the suspect change,
-    what was tried and its notes. Nothing without a result."""
+    """What the investigator found, for the card and the last message: who ran it when it is proven, the reproduction, the
+    control run, the suspect change, what was tried and its notes. Nothing without a result."""
     r, good = view.facts.get("result"), view.facts.get("good") or {}
     if not r:
         return []
     where = f"{good['release']} ({INV_HOW.get(good.get('how'), 'the good release')})" if good.get("release") else "the good release"
     rows = [f"The analyst read it as {d['read_as']}; the investigator's verdict is {d['verdict']}."] if d.get("read_as") else []
-    rows.append(f"Reproduction: proven on {_build(view)}." if r["reproduction"] == "proven"
+    proven, ran = r["reproduction"] == "proven", view.child_by_key(inv_key(view, (view.facts.get("repro") or {}).get("read")))
+    rows += [f"Run by the investigator{' ' + ran['id'] if ran else ''}, after the diagnosis was written:"] if proven else []
+    rows.append(f"Reproduction: proven on {_build(view)}." if proven
                 else f"Reproduction: not verified. The investigator could not make it fail on {_build(view)}.")
     rows.append({"passed": f"Control run: passed on {where}.", "not-run": "Control run: not run.",
                  "failed": f"Control run: failed on {where}: the bug is also present on {good.get('release') or 'it'}."}[r["control"]])

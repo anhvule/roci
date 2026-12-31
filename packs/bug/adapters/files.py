@@ -41,6 +41,7 @@ NONE = re.compile(r"(?:none|unknown|n/a|not known)\W*", re.I)
 URL = re.compile(r"https?://\S+")
 USER = re.compile(r"[\w.+-]+@(?!\d)[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.I)
 NOT_VERIFIED = "not verified: found by reading the evidence and the code, and nothing was run"
+READ_BEFORE = "What comes from the diagnosis below is what the reading found before the investigator's run, also where it says that nothing was run."
 FETCH_TIMEOUT_S = 120
 SNIFF = 8000                # a file with a zero byte this early is no text, as git decides it
 
@@ -256,6 +257,14 @@ def fill(template, values):
     return "".join(p for p in parts if not p.startswith("## ") or p.partition("\n")[2].strip()).strip()
 
 
+def read_before(text):
+    """A report whose reproduction is proven, with the words that its diagnosis was read before that run: over its first part,
+    or under its title when it has no parts. The diagnosis is taken as it is, so it may say that nothing was run."""
+    at = text.find("\n## ")
+    at = at if at >= 0 else text.find("\n")
+    return "{}\n\n{}\n\n{}".format(text[:at].rstrip(), READ_BEFORE, text[at:].lstrip("\n")) if at >= 0 else text
+
+
 def finish(text, roci, verified=False):
     """Check a bug report, add that nothing verified it when it does not say so, and store it. `verified`: an investigator
     proved the reproduction, so nothing is added."""
@@ -341,8 +350,10 @@ def check_job(inputs, roci, store="", result=None):
     values = {k: v for k, v in found.items() if isinstance(v, str)}
     words = result_words(result, inputs, values["tried"]) if result else {"reproduction": NOT_VERIFIED, "control": "", "suspect": "", "notes": ""}
     text = fill(inputs["report_template"], {**values, "build": inputs["build"], "source": inputs["source"], **words})
+    text = text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text)
+    proven = bool(result and result["reproduction"] == "proven")
     along = "\n".join([inputs.get("attachments") or "", *(result["evidence"] if result else [])])
-    out = {**finish(text if text.startswith("# ") else "# {}\n\n{}".format(found["title"], text), roci, bool(result and result["reproduction"] == "proven")),
+    out = {**finish(read_before(text) if proven else text, roci, proven),
            "diagnosis": found, "evidence": evidence(names, store, along)}
     if store:
         out["paths"] = {"diagnosis": os.path.join(store, "diagnosis.md")}
@@ -424,14 +435,17 @@ def _where(good):
 
 def result_words(result, inputs, tried=""):
     """What the template gets of a result: `reproduction`, `control`, `suspect`, `tried` and `notes`. A template from before
-    that has no place for the control run or the suspect change gets them with the reproduction."""
-    good, build = inputs.get("good") or {}, inputs["build"]
-    out = {"reproduction": "proven: a check that captures the bug failed on {}".format(build) if result["reproduction"] == "proven"
+    that has no place for the control run or the suspect change gets them with the reproduction. Of a proven one, what the
+    analyst tried by reading is kept apart from what the investigator tried."""
+    good, build, proven = inputs.get("good") or {}, inputs["build"], result["reproduction"] == "proven"
+    heads = ("By reading, before the run:\n", "\nBy the investigator:\n") if proven and tried else ("", "")
+    ran = "\n".join("- " + t for t in result["tried"])
+    out = {"reproduction": "proven: a check that captures the bug failed on {}, run by the investigator".format(build) if proven
            else "not verified: the investigator could not make it fail on {}".format(build),
            "control": {"passed": "passed on {0}: the bug is not there", "failed": "failed on {0}: the bug is also present on {1}",
                        "not-run": "not run"}[result["control"]].format(_where(good), good.get("release") or "it"),
            "suspect": result["suspect"], "notes": result["notes"],
-           "tried": "\n".join(filter(None, [tried, *("- " + t for t in result["tried"])]))}
+           "tried": "\n".join(h + t for h, t in zip(heads, (tried, ran)) if t)}
     for key, label in (("control", "Control run"), ("suspect", "Suspect change")):
         if out[key] and "{" + key + "}" not in inputs["report_template"]:
             out["reproduction"] += ". {}: {}".format(label, out[key])

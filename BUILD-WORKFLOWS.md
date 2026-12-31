@@ -929,7 +929,10 @@ again" starts a new one, or takes the result of the old one when you resumed it 
 What you then get:
 
 - `fix`: the card, with the reproduction, the control run, the suspect change, what was tried and the notes. A report whose
-  reproduction is proven no longer says "not verified".
+  reproduction is proven no longer says "not verified": the card and the report say that the investigator ran it and on
+  which build. `diagnosis.md` is never rewritten, and it may say that nothing was run. So the report has a line over its
+  first part: what comes from the diagnosis was read before that run. "What was tried" then keeps the two apart. A
+  result that proves nothing changes none of this: the report says "not verified", as before.
 - `cannot-reproduce`: the same card, with what was tried and the option "Ask the investigator again", which starts a new goal.
 - `not-code`, `elsewhere`: a message with what the investigator found. No bug report.
 
