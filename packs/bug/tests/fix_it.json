@@ -335,7 +335,7 @@
      }
     ],
     "allow_text": true,
-    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: passed on 4.1.0 (the tag before).\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** passed on 4.1.0\n\nIt becomes a comment on ABC-7: no issue is created, and nothing else of ABC-7 is changed.\n\nReply with words to change it."
+    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nRun by the investigator G-2, after the diagnosis was written:\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: passed on 4.1.0 (the tag before).\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** passed on 4.1.0\n\nIt becomes a comment on ABC-7: no issue is created, and nothing else of ABC-7 is changed.\n\nReply with words to change it."
    }
   },
   {

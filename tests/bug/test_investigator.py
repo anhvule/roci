@@ -4,6 +4,7 @@ its result. "Fix it" hands the diagnosis on to a fixer the home names. The stand
 
 import json
 import os
+import re
 import tempfile
 import unittest
 
@@ -26,6 +27,7 @@ PATHS = {"diagnosis": "/state/bug-g1/diagnosis.md"}
 RESULT = {"verdict": "fix", "reproduction": "proven", "control": "passed", "suspect": "abc1234", "tried": ["An empty basket."],
           "evidence": ["/state/run/recording.mp4"], "notes": "It fails each time."}
 PROVEN = {"title": "Checkout closes the app", "text": "**Reproduction:** proven"}
+READ_BEFORE = "What comes from the diagnosis below is what the reading found before the investigator's run, also where it says that nothing was run."
 NO_FILES = {"files": [], "unchecked": [], "held": []}
 
 
@@ -303,7 +305,12 @@ class ReproduceTest(Flow):
                     "**Reproduction:** proven", "Verdict: fix."):
             self.assertIn(row, text)
         self.assertNotIn("Not verified", text)
+        self.assertIn(f"Run by the investigator {self.child()['id']}, after the diagnosis was written:\nReproduction: proven", text)
         self.assertEqual(self.options(), ["create", "drop"])
+
+    def test_a_result_that_proves_nothing_is_worded_as_before(self):
+        self.to_card(verdict="cannot-reproduce", reproduction="not-verified", control="not-run")
+        self.assertNotIn("Run by the investigator", self.questions()[-1]["text"])
 
     def test_each_value_of_the_reproduction_and_the_control_run_is_on_the_card(self):
         for result, rows in (({"reproduction": "proven", "control": "passed"}, ("Reproduction: proven on 4.2.0", "Control run: passed on 4.1.0 (the tag before).")),
@@ -350,6 +357,7 @@ class ReproduceTest(Flow):
         self.assertEqual(self.tap(text="Name the basket."), "reword")
         self.assertNotIn("not verified", self.jobs("reword")[-1]["inputs"]["task_text"])
         self.assertIn("how it was reproduced", self.jobs("reword")[-1]["inputs"]["task_text"])
+        self.assertIn("read before that run", self.jobs("reword")[-1]["inputs"]["task_text"], "the words over the diagnosis stay too")
         self.assertEqual(self.report(), "check-report")
         inp = self.jobs("check-report")[-1]["inputs"]
         self.assertEqual((inp["verified"], inp["attachments"]), (True, "/state/run/recording.mp4"))
@@ -862,6 +870,47 @@ class ScriptTest(unittest.TestCase):
                 for row in rows:
                     self.assertIn(row, text)
                 self.assertNotIn(absent, text)
+
+    def not_run(self):
+        """The scenario whose diagnosis says "not run" while its result is proven: its diagnosis is stored here, in its shape.
+        Returns the reports the scenario has from the script, before and after the result."""
+        with open(os.path.join(PACK, "tests", "investigator_proves_what_was_not_run.json"), encoding="utf-8") as f:
+            events = json.load(f)["events"]
+        checked, found = (e["body"]["outputs"][0]["data"] for e in events if e.get("job") in ("J-3", "J-5") and e["type"] == "job.result")
+        d = checked["diagnosis"]
+        self.docs["diagnosis.md"] = (
+            f"# {d['title']}\n\n**Build:** {BUILD}\n**Verdict:** fix\n**Crash:** yes\n**Confidence:** high\n\n## What happens\n{d['what']}\n\n"
+            f"## Steps\n{d['steps']}\n\n## Observation\n{d['observation']}\n\n## Cause\n{d['cause']}\n\n## What was tried\n{d['tried']}\n")
+        return checked["report"], found["report"]
+
+    def test_a_diagnosis_that_says_not_run_does_not_contradict_a_proven_result(self):
+        _, want = self.not_run()
+        diagnosis = self.docs["diagnosis.md"]
+        self.says({**RESULT, "evidence": []})
+        got = self.result(source="Crash: https://crashes.example/c1")["report"]
+        self.assertEqual(got, want, "the report on the card of the scenario is the one the script makes")
+        over = got["text"].index(READ_BEFORE)
+        self.assertLess(got["text"].index("run by the investigator"), over)
+        self.assertLess(over, min(m.start() for m in re.finditer("not run or measured|Nothing was run", got["text"])), "each such sentence is under it")
+        self.assertEqual(self.docs["diagnosis.md"], diagnosis, "the record of the analyst is not rewritten")
+
+    def test_without_a_result_or_with_one_that_proves_nothing_the_words_are_as_before(self):
+        want, _ = self.not_run()
+        self.assertEqual(self.files.run(self.inputs("check", source="Crash: https://crashes.example/c1"), self.roci, self.store)["report"], want)
+        self.says({**RESULT, "reproduction": "not-verified"})
+        text = self.result()["report"]["text"]
+        self.assertNotIn(READ_BEFORE, text)
+        self.assertIn("## What was tried\n- Read each caller. Nothing was run.\n- An empty basket.", text)
+
+    def test_a_template_of_the_home_has_the_words_over_the_diagnosis_too(self):
+        self.not_run()
+        self.says(RESULT)
+        for template in ("# {title}\n\n**Reproduction:** {reproduction}\n\n## Cause\n{cause}\n", "# {title}\n\n{cause}\n", "{cause}\n", "## Cause\n{cause}\n"):
+            with self.subTest(template):
+                r = self.result(report_template=template)["report"]
+                self.assertEqual((r["title"], r["text"].count(READ_BEFORE)), ("Checkout closes the app", 1))
+                self.assertLess(r["text"].index(READ_BEFORE), r["text"].index("not run or measured"))
+        self.assertIn("empty", "\n".join(self.result(report_template="# {title}\n")["problems"]), "they do not fill an empty report")
 
     def test_with_no_good_release_the_control_run_names_none(self):
         self.says({**RESULT, "control": "not-run"})
