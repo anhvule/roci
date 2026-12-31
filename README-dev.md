@@ -935,6 +935,9 @@ facts are listed at its top). Without `[pack.bug.investigator]` and `[pack.bug.f
   the verdict is `fix` or `cannot-reproduce` and no fact `result` is there yet. So the steps before it need no second path.
 - `reproduce` is a wait step (`inv_follow`): it creates the goal of the home's kind with `CreateGoal` (key
   `<goal>:investigator:<n>`) and follows it by its state. `inv_state` says where that stands, from the fact `repro` and the child.
+- "Try again" after the child was parked opens it again (`SetGoalState`, `n` stays) when `inv_resumes` says that it can go on;
+  else it is dropped and a new one is created, as after a dropped one. Then `repro.new` says why, and `inv_new` puts that in the
+  progress and on the card. A child at `end.parked` of a workflow with `manager = false` cannot go on: the core would drop it.
 - A hook reads no document and no job of another goal, so the step `result` is a job of `bug-files` (task `result`): it asks the
   API for the child (`GET /v1/goals/<id>`), takes its document `result.json` or the data of its last job, checks it
   (`result_shape`), stores it as the investigation's own `result.json` and makes `report.md` again (`result_words`).
