@@ -10,7 +10,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A scenario test: stuck, try again, the same investigator goal goes on and no second one exists
 - [ ] With no parked goal a new one is created as today
