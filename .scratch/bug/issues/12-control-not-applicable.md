@@ -11,7 +11,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] Scenario tests: not applicable with a reason, each old value, an unknown value
 - [ ] The result shape's documentation names the value and the reason's key

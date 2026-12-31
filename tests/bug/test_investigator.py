@@ -325,6 +325,22 @@ class ReproduceTest(Flow):
                 for row in rows:
                     self.assertIn(row, self.questions()[-1]["text"])
 
+    def test_a_control_run_that_is_not_applicable_is_never_worded_as_passed(self):
+        for result, row in (({"control": "not-applicable", "control_reason": "The basket came with 4.2.0."},
+                             "Control run: not applicable. 4.1.0 (the tag before) does not have the feature, so it could not be compared: The basket came with 4.2.0."),
+                            ({"control": "not-applicable"},
+                             "Control run: not applicable. 4.1.0 (the tag before) does not have the feature, so it could not be compared. The investigator gave no reason."),
+                            ({"control": "skipped"}, 'Control run: not verified. The investigator gave "skipped", which is no known result of a control run.'),
+                            ({"control": "skipped", "control_reason": "No device."},
+                             'Control run: not verified. The investigator gave "skipped", which is no known result of a control run: No device.')):
+            with self.subTest(**result):
+                self.__dict__.pop("sim", None)
+                self.assertEqual(self.to_card(**result), "card")
+                text = self.questions()[-1]["text"]
+                self.assertIn(row + "\n", text)
+                self.assertNotIn("Control run: passed", text)
+                self.assertNotIn("the bug is not there", text)
+
     def test_the_evidence_of_the_investigator_goes_along_with_the_bug_report(self):
         self.to_reproduce()
         self.end()
@@ -687,7 +703,10 @@ class ShapeTest(unittest.TestCase):
         self.refused("verdict: ", verdict=None)
         self.refused("reproduction: ", reproduction="yes")
         self.refused("reproduction: ", reproduction=True)
-        self.refused("control: ", control="ok")
+        self.refused("control: ", control=None)
+        self.refused("control: ", control=True)
+        self.refused("control: ", control=" ")
+        self.refused("control_reason: ", control="not-applicable", control_reason=["x"])
         self.refused("suspect: ", suspect=["abc"])
         self.refused("tried: ", tried="everything")
         self.refused("tried: ", tried=[1])
@@ -698,6 +717,24 @@ class ShapeTest(unittest.TestCase):
         for whole in (None, [], "fix", 3):
             with self.subTest(whole=whole):
                 self.assertIn("an object", "\n".join(self.files.result_shape(whole)[1]))
+
+    def test_a_control_run_that_is_not_applicable_has_its_reason_beside_it(self):
+        got, bad = self.files.result_shape({**RESULT, "control": "not-applicable", "control_reason": " The basket\ncame with 4.2.0. "})
+        self.assertEqual((got, bad), ({**RESULT, "control": "not-applicable", "control_reason": "The basket came with 4.2.0."}, []))
+        got, bad = self.files.result_shape({**RESULT, "control": "not-applicable"})
+        self.assertEqual((got, bad), ({**RESULT, "control": "not-applicable", "control_reason": ""}, []), "a missing reason costs no second run")
+
+    def test_a_control_word_it_does_not_know_is_kept_as_it_was_given(self):
+        for word in ("skipped", "Passed", "n/a"):
+            with self.subTest(word):
+                got, bad = self.files.result_shape({**RESULT, "control": word})
+                self.assertEqual((got["control"], bad), (word, []))
+
+    def test_with_a_value_from_before_the_reason_is_not_read(self):
+        for control in ("passed", "failed", "not-run"):
+            for reason in ("x", ["x"], None):
+                with self.subTest(control=control, reason=reason):
+                    self.assertEqual(self.files.result_shape({**RESULT, "control": control, "control_reason": reason}), ({**RESULT, "control": control}, []))
 
     def test_a_missing_key_is_named(self):
         bad = "\n".join(self.files.result_shape({})[1])
@@ -871,6 +908,36 @@ class ScriptTest(unittest.TestCase):
                     self.assertIn(row, text)
                 self.assertNotIn(absent, text)
 
+    def test_a_control_run_that_is_not_applicable_reaches_the_report_with_its_reason(self):
+        for change, good, row in (
+                ({"control": "not-applicable", "control_reason": "The basket came with 4.2.0."}, BEFORE,
+                 "not applicable: 4.1.0 (tag v4.1.0) does not have the feature, so it could not be compared: The basket came with 4.2.0."),
+                ({"control": "not-applicable"}, {"release": "", "tag": "", "how": "before"},
+                 "not applicable: the good release does not have the feature, so it could not be compared. The investigator gave no reason."),
+                ({"control": "skipped"}, BEFORE, 'not verified: the investigator gave "skipped", which is no known result of a control run.')):
+            for template, label in ((self.template, "**Control run:** "), ("# {title}\n\n**Reproduction:** {reproduction}\n\n## Cause\n{cause}\n", "Control run: ")):
+                with self.subTest(**change, template=template[:40]):
+                    self.child["jobs"] = []
+                    self.says({**RESULT, **change})
+                    data = self.result(good=good, report_template=template)
+                    self.assertIn(label + row, data["report"]["text"])
+                    self.assertNotIn("passed", data["report"]["text"])
+                    self.assertNotIn("the bug is not there", data["report"]["text"])
+                    self.assertEqual(json.loads(self.docs["result.json"]), data["result"])
+
+    def test_the_report_on_the_card_of_each_scenario_is_the_one_the_script_makes(self):
+        for name in ("investigator_control_not_applicable", "investigator_control_unknown"):
+            with self.subTest(name):
+                with open(os.path.join(PACK, "tests", name + ".json"), encoding="utf-8") as f:
+                    events = json.load(f)["events"]
+                gave, found = (e["body"]["outputs"][0]["data"] for e in events if e.get("job") in ("J-4", "J-5") and e["type"] == "job.result")
+                self.child["jobs"] = []
+                self.says(gave)
+                data = self.result()
+                self.assertEqual(data["result"], found["result"])
+                row = next(line for line in found["report"]["text"].split("\n") if line.startswith("**Control run:**"))
+                self.assertIn(row, data["report"]["text"].split("\n"))
+
     def not_run(self):
         """The scenario whose diagnosis says "not run" while its result is proven: its diagnosis is stored here, in its shape.
         Returns the reports the scenario has from the script, before and after the result."""
@@ -964,10 +1031,12 @@ class ScriptTest(unittest.TestCase):
 
     def test_also_when_the_template_of_the_home_has_no_place_for_them(self):
         """The card shows what was tried and the notes, and result.json keeps them, whatever the report holds."""
-        for key, said in (("notes", "Signed in as ann@shop.example."), ("tried", ["The account of ann@shop.example."])):
+        for key, said, more in (("notes", "Signed in as ann@shop.example.", {}), ("tried", ["The account of ann@shop.example."], {}),
+                                ("control_reason", "ann@shop.example has no basket there.", {"control": "not-applicable"}),
+                                ("control", "ann@shop.example", {})):
             with self.subTest(key):
                 self.child["jobs"] = []
-                self.says({**RESULT, key: said})
+                self.says({**RESULT, **more, key: said})
                 data = self.result(report_template="# {title}\n\n**Reproduction:** {reproduction}\n\n## Cause\n{cause}\n")
                 self.assertIn("identifier", "\n".join(data["problems"]))
                 self.assertNotIn("result.json", self.docs)
