@@ -87,7 +87,7 @@ A check that captures a bug: it fails on the release that has the bug; one that 
 _Avoid_: Repro attempt, replay, recording
 
 **Control run**:
-A reproduction run on a release believed to be free of the bug, where it must pass.
+A reproduction run on a release believed to be free of the bug, where it must pass. When that release does not have the feature the bug is in, the control run is not applicable: nothing was compared, and it counts neither as passed nor as failed.
 _Avoid_: Baseline, comparison run
 
 **Investigator**:
