@@ -7,6 +7,6 @@ icon = "FIL"
 backend = "headless"
 host = "none"
 cap = 2
-live = false
+live = true
 adapter = "adapters.files.BugFiles"
 args = ["python3"]

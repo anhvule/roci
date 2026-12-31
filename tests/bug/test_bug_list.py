@@ -653,9 +653,9 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(sorted(k for k in reg.kinds if k.startswith("bug")), ["bug-investigation", "bug-list"])
         self.assertFalse(reg.workflow("bug-list").manager)
 
-    def test_no_worker_is_new_and_none_is_live(self):
+    def test_no_worker_is_new_and_each_is_live(self):
         self.assertEqual(sorted((w.name, w.live) for n, w in load().workers.items() if n.startswith("bug-")),
-                         [("bug-analyst", False), ("bug-files", False), ("bug-reviewer", False)])       # the reviewer is that of an investigation
+                         [("bug-analyst", True), ("bug-files", True), ("bug-reviewer", True)])       # the reviewer is that of an investigation
 
 
 class SplitJobTest(unittest.TestCase):

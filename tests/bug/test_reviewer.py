@@ -41,10 +41,10 @@ class ConfigTest(unittest.TestCase):
                 load(text)
             self.assertIn("home.toml: pack.bug.reviewer: ", str(cm.exception))
 
-    def test_its_worker_ships_switched_off_and_names_no_model(self):
+    def test_its_worker_is_live_and_names_no_model(self):
         reg = load()
         w = reg.workers[reg.pack("bug").roles["reviewer"]]
-        self.assertEqual((w.name, w.live, pinned_model("claude", w.args)), ("bug-reviewer", False, None))
+        self.assertEqual((w.name, w.live, pinned_model("claude", w.args)), ("bug-reviewer", True, None))
 
     def test_the_role_takes_a_model_and_a_worker_of_the_home(self):
         reg = load('[pack.bug.models]\nreviewer = "a-model"\n')

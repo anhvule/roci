@@ -758,8 +758,9 @@ labels = ["crash"]                          # optional
 priorities = { P1 = "Highest", P2 = "High", P3 = "Medium", P4 = "Low" }     # optional: your tracker's names
 ```
 
-**Its workers ship with `live = false`**, as every new worker does: until `packs/bug/workers/*.toml` say `live = true`, an
-investigation waits at its first step.
+**Its workers are live** (`live = true` in `packs/bug/workers/*.toml`): once an instance lists the pack and names a repo, an
+investigation starts real sessions. An instance that should not run them yet leaves the pack out of `[packs] paths`, or
+pauses it with `roci pause bug`.
 
 Then "Start goal" on the board has the forms **Bug** and **Bug list**.
 
@@ -859,8 +860,7 @@ you, not to the tracker: reply with words when the report should say less. It ma
 the copy of the code and the files that go along; it can store no document and opens no source. A reviewer that fails, is
 lost or does not say what it found is not tried again and does not hold the card back: the card says "Not reviewed", with
 the reason. At the spend limit no reviewer starts and you are not asked to raise the limit for it: the card says so. Its
-worker `bug-reviewer` ships with `live = false` like the others, so with `reviewer = true` and that worker not live an
-investigation waits at the step `review`. Without the key nothing of this happens.
+worker `bug-reviewer` is live like the others, and runs only with `reviewer = true`. Without the key nothing of this happens.
 
 A template of your own may use `{title}`, `{build}`, `{reproduction}`, `{confidence}`, `{what}`, `{affected}`, `{steps}`,
 `{observation}`, `{cause}`, `{tried}` and `{source}`, and for what an investigator found `{control}`, `{suspect}` and `{notes}`.

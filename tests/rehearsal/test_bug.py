@@ -29,7 +29,7 @@ class BugHome(Home):
                 self.git("tag", tag)
         super()._build()
         workers = os.path.join(self.core, "packs", "bug", "workers")
-        for name in os.listdir(workers):        # they ship with `live = false`
+        for name in os.listdir(workers):        # they are live now; a copy from before 2026-12-31 has `live = false`
             with open(os.path.join(workers, name), encoding="utf-8") as f:
                 text = f.read()
             with open(os.path.join(workers, name), "w", encoding="utf-8") as f:
