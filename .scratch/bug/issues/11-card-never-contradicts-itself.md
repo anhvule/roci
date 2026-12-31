@@ -10,7 +10,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] A scenario test with a diagnosis that says "not run" and a proven result: the card and the report do not contradict each other
 - [ ] Without a result the card is as before

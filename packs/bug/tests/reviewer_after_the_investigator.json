@@ -355,7 +355,7 @@
      }
     ],
     "allow_text": true,
-    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: passed on 4.1.0 (the tag before).\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nA reviewer read the report against the evidence, and found that it says more than the evidence shows (1):\n- The report calls the cause certain. The diagnosis infers it from one line. [src/cart.py:2]\nThe reviewer changed nothing.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** passed on 4.1.0\n\nReply with words to change it."
+    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nRun by the investigator G-2, after the diagnosis was written:\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: passed on 4.1.0 (the tag before).\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nA reviewer read the report against the evidence, and found that it says more than the evidence shows (1):\n- The report calls the cause certain. The diagnosis infers it from one line. [src/cart.py:2]\nThe reviewer changed nothing.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** passed on 4.1.0\n\nReply with words to change it."
    }
   }
  ],
