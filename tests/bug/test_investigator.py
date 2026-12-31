@@ -327,9 +327,9 @@ class ReproduceTest(Flow):
 
     def test_a_control_run_that_is_not_applicable_is_never_worded_as_passed(self):
         for result, row in (({"control": "not-applicable", "control_reason": "The basket came with 4.2.0."},
-                             "Control run: not applicable. 4.1.0 (the tag before) does not have the feature, so it could not be compared: The basket came with 4.2.0."),
+                             "Control run: not applicable: 4.1.0 (the tag before) does not have the feature, so it could not be compared: The basket came with 4.2.0."),
                             ({"control": "not-applicable"},
-                             "Control run: not applicable. 4.1.0 (the tag before) does not have the feature, so it could not be compared. The investigator gave no reason."),
+                             "Control run: not applicable: 4.1.0 (the tag before) does not have the feature, so it could not be compared. The investigator gave no reason."),
                             ({"control": "skipped"}, 'Control run: not verified. The investigator gave "skipped", which is no known result of a control run.'),
                             ({"control": "skipped", "control_reason": "No device."},
                              'Control run: not verified. The investigator gave "skipped", which is no known result of a control run: No device.')):
