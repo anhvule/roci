@@ -578,8 +578,8 @@ def _remind(view, now) -> list:
 #
 #     good      {release, tag, how, missing?}: the release of the control run, as the script chose it (adapters/files.py)
 #     paths     {diagnosis, result}: where the two documents lie, for the inputs of the investigator and the fixer
-#     repro     {n, read, asked, unfit}: the investigator's goals so far; the one whose result was read; the one whose end the
-#               owner was asked about; why the last result was refused
+#     repro     {n, read, asked, unfit, new?}: the investigator's goals so far; the one whose result was read; the one whose end the
+#               owner was asked about; why the last result was refused; why "Try again" started a new goal and resumed none
 #     result    {verdict, reproduction, control, suspect, tried, evidence, notes, control_reason?}: what the investigator found.
 #               Its verdict becomes that of `diagnosis`, which keeps the analyst's as `read_as` when the two differ.
 #               `control_reason` is there when `control` is `not-applicable`, or a word that the pack does not know
@@ -710,6 +710,7 @@ def inv_lines(view, d) -> list:
     where = f"{good['release']} ({INV_HOW.get(good.get('how'), 'the good release')})" if good.get("release") else "the good release"
     rows = [f"The analyst read it as {d['read_as']}; the investigator's verdict is {d['verdict']}."] if d.get("read_as") else []
     proven, ran = r["reproduction"] == "proven", view.child_by_key(inv_key(view, (view.facts.get("repro") or {}).get("read")))
+    rows += [inv_new(view)] if inv_new(view) else []
     rows += [f"Run by the investigator{' ' + ran['id'] if ran else ''}, after the diagnosis was written:"] if proven else []
     rows.append(f"Reproduction: proven on {_build(view)}." if proven
                 else f"Reproduction: not verified. The investigator could not make it fail on {_build(view)}.")
@@ -768,7 +769,7 @@ def inv_child(view):
 
 def inv_state(view) -> str:
     """Where the reproduction stands: `works`; `read` (its goal is done and the result is not read yet); `ended` (its goal is
-    parked or dropped and the owner was not asked yet); or `start`: a new goal is to be created."""
+    parked or dropped and the owner was not asked yet); or `start`: a new goal is to be created, or the parked one resumed."""
     r, child = view.facts.get("repro") or {}, inv_child(view)
     if not child:
         return "start"
@@ -779,8 +780,21 @@ def inv_state(view) -> str:
     return "start" if r.get("asked") == r["n"] else "ended"
 
 
+def inv_resumes(view, child) -> bool:
+    """Whether a goal of the investigator is parked and goes on when it is opened. What it then does is its own workflow's
+    business. The core drops one that is opened at `end.parked` of a workflow without a manager, unless a declined tap led there."""
+    wf = view.registry.workflow(child["workflow"]) if child and child["state"] == "parked" else None
+    return bool(wf) and (child["step"] != "end.parked" or wf.manager or any(s.resume_on_decline for s in wf.steps.values()))
+
+
+def inv_new(view) -> str:
+    """That "Try again" started a new goal, and why it did not resume the one before. Empty when it did not."""
+    why, child = (view.facts.get("repro") or {}).get("new"), inv_child(view)
+    return f"A new investigator was started, {child['id']}: {why}." if why and child else ""
+
+
 def inv_starts(view) -> bool:
-    """A goal of the investigator is about to start: the spend limit is looked at first, as before an agent's job."""
+    """A goal of the investigator is about to start or to be resumed: the spend limit is looked at first, as before an agent's job."""
     return view.step == "reproduce" and bool(inv_on(view)) and inv_state(view) == "start"
 
 
@@ -847,12 +861,13 @@ def inv_link(view, on) -> list:
 
 def inv_follow(view, event, now):
     """Creates the goal of the investigator and follows it: done, and the script reads its result; parked or dropped, and the
-    owner is asked. A new goal starts on the first visit, after "Ask the investigator again", after the owner's "Try again", and
-    when the owner resumes an investigation that a result which did not fit had parked."""
+    owner is asked. After the owner's "Try again" a parked goal is resumed, with what it has. A new goal starts when none is
+    parked or the parked one cannot be resumed, on the first visit, after "Ask the investigator again", and when the owner
+    resumes an investigation that a result which did not fit had parked."""
     c, d = inv_on(view), view.facts["diagnosis"]
     r, child, state = dict(view.facts.get("repro") or {}), inv_child(view), inv_state(view)
     if state == "works":
-        said = f"{d['title']}\nIts investigator {child['id']} reproduces it."
+        said = "\n".join([f"{d['title']}\nIts investigator {child['id']} reproduces it.", *([inv_new(view)] if inv_new(view) else [])])
         return inv_set(view, event, progress=said)
     if state == "read":
         return inv_link(view, False) + _go(view, "result", f"its investigator {child['id']} is done", event)
@@ -866,6 +881,9 @@ def inv_follow(view, event, now):
     wait, queued = inv_waits(view)
     if wait:
         return [*inv_link(view, queued), *inv_set(view, event, progress=f"{d['title']}\n{wait}")]
+    if inv_resumes(view, child):
+        return [SetGoalState(goal=child["id"], state="open", reason="its investigation tries it again", key=view.key("resume")), *inv_link(view, True),
+                *inv_set(view, event, repro={k: v for k, v in r.items() if k != "asked"})]
     repo, code, good, n = _repo(view), view.facts["code"], view.facts.get("good") or {}, r.get("n", 0) + 1
     kind, _, ref = code["ref"].partition(" ")
     known = {"repo": repo["name"], "repo_path": repo["path"], "release": _release(view), "tag": ref if kind == "tag" else code["commit"],
@@ -873,8 +891,9 @@ def inv_follow(view, event, now):
              "observation": d["observation"], "goal": view.id}
     drop = [SetGoalState(goal=child["id"], state="dropped", reason="its investigation asks the investigator again", key=view.key("drop"))] \
         if child and child["state"] == "parked" else []
+    new = {"parked": "was parked and could not be resumed", "dropped": "was dropped"}.get(child["state"] if child else "")
     return [*drop, *inv_link(view, True), CreateGoal(kind=c["kind"], title=d["title"][:200], parent=view.id, inputs=inv_filled(c, known), key=inv_key(view, n)),
-            *inv_set(view, event, repro={"n": n, **{k: r[k] for k in ("read", "asked") if k in r}})]
+            *inv_set(view, event, repro={"n": n, **{k: r[k] for k in ("read", "asked") if k in r}, **({"new": f"{child['id']} {new}"} if new else {})})]
 
 
 def inv_after_result(view, job, now):

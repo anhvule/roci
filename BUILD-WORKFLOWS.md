@@ -926,8 +926,15 @@ last job (`roci result --ok --data -`):
 that is not in this list is shown as "not verified" with that word (and the `control_reason`, when there is one), never as
 passed. Any other result that does not fit parks the investigation, with what is wrong as the reason: nothing is guessed
 from it. Resume the investigation when your kind is
-mended, and it is asked again with a new goal. When the investigator's goal is parked or dropped itself, you are asked: "Try
-again" starts a new one, or takes the result of the old one when you resumed it and it is done by then.
+mended, and it is asked again with a new goal.
+
+When the investigator's goal is parked or dropped itself, you are asked. "Try again" resumes a parked one: the same goal goes
+on, with what it already has, such as a ticket it made. What it does then is up to your kind. When you resumed it yourself and
+it is done by then, its result is taken. A new goal starts only when the old one was dropped, or is parked and cannot be
+resumed; the message of the investigation and the card then say that a new one was started, and why. A goal cannot be resumed
+when it is parked at `end.parked` of a workflow with `manager = false`: the core drops such a goal when it is opened (unless a
+step of it has `resume_on_decline`). So let your kind park at the step it should go on from, with
+`SetGoalState(state="parked")` from a hook.
 
 What you then get:
 

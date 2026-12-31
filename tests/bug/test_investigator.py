@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 from roci.engine.sim import Simulator
 from roci.packs import LoadError
@@ -450,7 +451,7 @@ class UnfitTest(Flow):
         self.assertEqual((self.report(read()), len(self.children())), ("card", 1))
 
     def test_an_investigator_that_is_parked_or_dropped_asks_with_its_reason(self):
-        for state, reason in (("parked", "The build failed."), ("dropped", "Not today.")):
+        for state, reason, goals in (("parked", "The build failed.", 1), ("dropped", "Not today.", 2)):
             with self.subTest(state):
                 self.__dict__.pop("sim", None)
                 self.to_reproduce()
@@ -460,7 +461,8 @@ class UnfitTest(Flow):
                 self.assertIn(reason, text)
                 self.assertIn(first, text)
                 self.assertEqual(self.tap("retry"), "reproduce")
-                self.assertEqual((len(self.children()), self.state(first)), (2, "dropped"), "two investigators never work on one bug")
+                self.assertEqual(len(self.children()), goals)
+                self.assertEqual([c["state"] for c in self.children()].count("open"), 1, "two investigators never work on one bug")
                 self.end()
                 self.assertEqual(self.report(read()), "card")
 
@@ -478,6 +480,93 @@ class UnfitTest(Flow):
         self.assertEqual(self.report(checked()), "stuck")
         self.assertIn("no-such-kind", self.questions()[-1]["text"])
         self.assertEqual(self.children(), [])
+
+
+class TryAgainTest(Flow):
+    """"Try again" after the investigator's goal was parked or dropped."""
+
+    NEW = "A new investigator was started"
+
+    def test_it_resumes_the_parked_goal_and_creates_no_second_one(self):
+        self.to_reproduce()
+        first = self.child()
+        for why in ("The build failed.", "No device is free."):
+            self.assertEqual(self.end("parked", why), "stuck")
+            self.assertIn(why, self.questions()[-1]["text"])
+            self.assertEqual((self.tap("retry"), self.state(first["id"])), ("reproduce", "open"))
+            self.tick()
+            self.assertEqual((self.at(), self.state(first["id"])), ("reproduce", "open"))
+        self.assertEqual([c["id"] for c in self.children()], [first["id"]])
+        self.assertEqual(self.child()["inputs"], first["inputs"])
+        self.assertIn(first["id"], self.facts()["progress"])
+        self.assertNotIn(self.NEW, self.facts()["progress"])
+        self.end()
+        self.assertEqual(self.jobs("result")[-1]["inputs"]["investigator"], first["id"])
+        self.assertEqual(self.report(read()), "card")
+        self.assertNotIn(self.NEW, self.questions()[-1]["text"])
+
+    def test_without_a_parked_goal_a_new_one_starts_and_the_card_says_so(self):
+        self.to_reproduce()
+        first = self.child()["id"]
+        self.end("dropped", "Not today.")
+        self.assertEqual(self.tap("retry"), "reproduce")
+        second, said = self.child()["id"], f"{self.NEW}, {self.child()['id']}: {first} was dropped."
+        self.assertNotEqual(second, first)
+        self.tick()
+        self.assertIn(said, self.facts()["progress"])
+        self.end()
+        self.report(read())
+        self.assertIn(said, self.questions()[-1]["text"])
+
+    def test_a_parked_goal_that_the_core_would_drop_gives_way_to_a_new_one(self):
+        self.to_reproduce()
+        first = self.child()["id"]
+        self.report(verdict="failed", summary="The build failed.", goal=first)       # its workflow goes to end.parked and has no manager
+        self.assertEqual((self.sim.goal(first)["step"], self.state(first), self.at()), ("end.parked", "parked", "stuck"))
+        self.assertEqual(self.tap("retry"), "reproduce")
+        self.assertEqual((len(self.children()), self.state(first), self.child()["state"]), (2, "dropped", "open"))
+        self.tick()
+        self.assertIn(f"{self.NEW}, {self.child()['id']}: {first} was parked and could not be resumed.", self.facts()["progress"])
+
+    def test_which_parked_goal_can_be_resumed(self):
+        hooks = self.start() and self.sim.registry.hooks_for("bug-investigation")
+
+        def can(step, wf):
+            view = SimpleNamespace(registry=SimpleNamespace(workflow=lambda name: wf))
+            return hooks.inv_resumes(view, {"state": "parked", "step": step, "workflow": "w"})
+        plain, tap = SimpleNamespace(resume_on_decline=False), SimpleNamespace(resume_on_decline=True)
+        self.assertTrue(can("run", SimpleNamespace(manager=False, steps={"run": plain})))
+        self.assertFalse(can("end.parked", SimpleNamespace(manager=False, steps={"run": plain})))
+        self.assertTrue(can("end.parked", SimpleNamespace(manager=True, steps={"run": plain})), "its manager takes it from there")
+        self.assertTrue(can("end.parked", SimpleNamespace(manager=False, steps={"run": plain, "file": tap})), "a declined tap is shown again")
+        self.assertFalse(can("run", None), "its workflow is not loaded any more")
+
+    def test_a_resumed_one_that_is_dropped_asks_once_more(self):
+        self.to_reproduce()
+        self.end("parked", "The build failed.")
+        self.tap("retry")
+        self.assertEqual(self.end("dropped", "Enough."), "stuck")
+        self.assertIn("Enough.", self.questions()[-1]["text"])
+        self.assertEqual((self.tap("retry"), len(self.children())), ("reproduce", 2))
+
+    def test_it_waits_for_its_turn_and_for_the_spend_limit_like_a_new_one(self):
+        a = self.start("[pack.bug]\nspend_limit = 5\n" + SHOP + INV)
+        b = self.start(title="Search")
+        self.to_reproduce(goal=a)
+        self.to_reproduce(goal=b)
+        self.end("parked", "The build failed.", goal=a)
+        self.tick()
+        self.assertEqual([len(self.children(g)) for g in (a, b)], [1, 1], "the parked one holds no place")
+        self.assertEqual(self.tap("retry", goal=a), "reproduce")
+        self.assertEqual(self.child(a)["state"], "parked")
+        self.assertIn("waits", self.facts(a)["progress"])
+        self.spend(5, goal=self.child(a)["id"])
+        self.end(goal=b)
+        self.tick()
+        self.assertEqual((self.at(a), self.child(a)["state"]), ("spend", "parked"))
+        self.assertEqual(self.tap("raise", goal=a), "reproduce")
+        self.tick()
+        self.assertEqual((len(self.children(a)), self.child(a)["state"]), (1, "open"))
 
 
 class LimitsTest(Flow):
