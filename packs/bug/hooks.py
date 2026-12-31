@@ -580,8 +580,9 @@ def _remind(view, now) -> list:
 #     paths     {diagnosis, result}: where the two documents lie, for the inputs of the investigator and the fixer
 #     repro     {n, read, asked, unfit}: the investigator's goals so far; the one whose result was read; the one whose end the
 #               owner was asked about; why the last result was refused
-#     result    {verdict, reproduction, control, suspect, tried, evidence, notes}: what the investigator found. Its verdict
-#               becomes that of `diagnosis`, which keeps the analyst's as `read_as` when the two differ
+#     result    {verdict, reproduction, control, suspect, tried, evidence, notes, control_reason?}: what the investigator found.
+#               Its verdict becomes that of `diagnosis`, which keeps the analyst's as `read_as` when the two differ.
+#               `control_reason` is there when `control` is `not-applicable`, or a word that the pack does not know
 #
 # The link `investigator` is held while an investigation waits for an investigator or has one: so they are peers, and at most
 # `investigators` of them have a goal at work. An investigation of a release review also waits for the review's fact `diagnosed`.
@@ -686,6 +687,20 @@ def inv_next(view, good) -> str:
     return f"\n\nAn investigator then reproduces it on {_build(view)}, {how}."
 
 
+def inv_control(r, good, where) -> str:
+    """The control run on the card. A word that the pack does not know is not verified, and never passed."""
+    known = {"passed": f"Control run: passed on {where}.", "not-run": "Control run: not run.",
+             "failed": f"Control run: failed on {where}: the bug is also present on {good.get('release') or 'it'}."}
+    word, why = r["control"], (r.get("control_reason") or "").rstrip(".")
+    if word in known:
+        return known[word]
+    if word == "not-applicable":
+        return (f"Control run: not applicable: {where} does not have the feature, so it could not be compared"
+                + (f": {why}." if why else ". The investigator gave no reason."))
+    said = " ".join(word.split())[:80]
+    return f'Control run: not verified. The investigator gave "{said}", which is no known result of a control run' + (f": {why}." if why else ".")
+
+
 def inv_lines(view, d) -> list:
     """What the investigator found, for the card and the last message: who ran it when it is proven, the reproduction, the
     control run, the suspect change, what was tried and its notes. Nothing without a result."""
@@ -698,8 +713,7 @@ def inv_lines(view, d) -> list:
     rows += [f"Run by the investigator{' ' + ran['id'] if ran else ''}, after the diagnosis was written:"] if proven else []
     rows.append(f"Reproduction: proven on {_build(view)}." if proven
                 else f"Reproduction: not verified. The investigator could not make it fail on {_build(view)}.")
-    rows.append({"passed": f"Control run: passed on {where}.", "not-run": "Control run: not run.",
-                 "failed": f"Control run: failed on {where}: the bug is also present on {good.get('release') or 'it'}."}[r["control"]])
+    rows.append(inv_control(r, good, where))
     rows += [f"Suspect change: {r['suspect'].rstrip('.')}."] if r["suspect"] else []
     rows += ["What was tried:\n" + "\n".join(f"- {t}" for t in r["tried"])] if r["tried"] else []
     rows += [f"The investigator's notes:\n{r['notes']}"] if r["notes"] else []

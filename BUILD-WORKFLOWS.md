@@ -915,14 +915,17 @@ last job (`roci result --ok --data -`):
 |---|---|
 | `verdict` | `fix`, `not-code`, `cannot-reproduce` or `elsewhere`. It becomes the verdict of the investigation; the card says so when the analyst read it differently. |
 | `reproduction` | `proven`: a check that captures the bug failed on the build. `not-verified`: nothing made it fail. `proven` does not go with `cannot-reproduce`. |
-| `control` | `passed`: the same check passes on the good release. `failed`: it fails there too. `not-run`. |
+| `control` | `passed`: the same check passes on the good release. `failed`: it fails there too. `not-run`. `not-applicable`: the good release does not have the feature the bug is in, so nothing was compared. |
+| `control_reason` | With `not-applicable`: why, in a sentence, such as "The basket came with 4.2.0." Without it the card says that no reason was given. It is not read with `passed`, `failed` or `not-run`. An e-mail address or a device id in it is refused. |
 | `suspect` | Optional: the change that brought the bug, as a commit or in words. |
 | `tried` | Optional: a list of what was tried. It is added to what the analyst tried. |
 | `evidence` | Optional: full paths of files, such as a log or a recording. They go along with the bug report after the same check as every other file. |
 | `notes` | Optional: text for the report. An e-mail address or a device id in it is refused. |
 
-The three first keys are required, and a key that is not in this list is not read. A result that does not fit parks the
-investigation, with what is wrong as the reason: nothing is guessed from it. Resume the investigation when your kind is
+`verdict`, `reproduction` and `control` are required, and a key that is not in this list is not read. A word for `control`
+that is not in this list is shown as "not verified" with that word (and the `control_reason`, when there is one), never as
+passed. Any other result that does not fit parks the investigation, with what is wrong as the reason: nothing is guessed
+from it. Resume the investigation when your kind is
 mended, and it is asked again with a new goal. When the investigator's goal is parked or dropped itself, you are asked: "Try
 again" starts a new one, or takes the result of the old one when you resumed it and it is done by then.
 
@@ -941,7 +944,9 @@ release": a release, a branch or a commit); for a crash, the newest release with
 from the crash source; the newest tag of the repo's `tag` pattern in the history of the build, other than its own. One you
 named that is not in the repo is not replaced by a nearby one: there is no control run, and the message says why. A control
 run that failed means the bug is **also present on** the good release. The card and the report say so, and in a release
-review the band loses its lift for "new in this release".
+review the band loses its lift for "new in this release". A control run that is **not applicable** counts neither as passed nor
+as failed: the card and the report say that the good release does not have the feature and could not be compared, with your
+kind's reason, and the band stays as it is.
 
 `investigators` says how many goals of the investigator work at once; the others wait, in the order they were started. In a
 release review none starts before every bug you kept has its diagnosis. The spend limit counts what the investigator's goal

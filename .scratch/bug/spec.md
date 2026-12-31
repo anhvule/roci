@@ -176,7 +176,8 @@ or as its document `result.json`:
 
 ```
 { "verdict": "fix|not-code|cannot-reproduce|elsewhere",
-  "reproduction": "proven|not-verified", "control": "passed|failed|not-run",
+  "reproduction": "proven|not-verified", "control": "passed|failed|not-run|not-applicable",
+  "control_reason": "<with not-applicable: why the good release could not be compared>",
   "suspect": "<commit or pull request, or empty>", "tried": ["..."],
   "evidence": ["<path>", ...], "notes": "<text>" }
 ```

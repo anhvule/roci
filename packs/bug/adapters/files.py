@@ -367,7 +367,7 @@ def check_job(inputs, roci, store="", result=None):
 # The pack reproduces nothing. A goal of a kind the home names does, and gives its result in a fixed shape, as the data of
 # its last job or as its document `result.json`. Nothing else of that goal is read.
 
-RESULT_WORDS = {"verdict": VERDICTS[:4], "reproduction": ("proven", "not-verified"), "control": ("passed", "failed", "not-run")}
+RESULT_WORDS = {"verdict": VERDICTS[:4], "reproduction": ("proven", "not-verified"), "control": ("passed", "failed", "not-run", "not-applicable")}
 
 
 def good_release(repo, name, commit, good, d):
@@ -396,7 +396,9 @@ def good_release(repo, name, commit, good, d):
 
 def result_shape(data):
     """`(result, problems)` of what an investigator gave: `{verdict, reproduction, control, suspect, tried, evidence, notes}`.
-    The three words are required; what else may be left out is empty. A key it does not know is not read."""
+    The three words are required; what else may be left out is empty. A key it does not know is not read. A control run that is
+    `not-applicable` (the good release does not have the feature) has `control_reason` beside it, on one line. So has a word for
+    the control run that is not known: it is kept as it was given, and is shown as not verified."""
     if not isinstance(data, dict):
         return None, ["The result must be an object with a verdict, a reproduction and a control."]
     out, bad = {}, []
@@ -404,7 +406,7 @@ def result_shape(data):
         out[key] = data.get(key)
         if key not in data:
             bad.append("{}: is required: one of {}.".format(key, ", ".join(words)))
-        elif not isinstance(data[key], str) or data[key] not in words:
+        elif not isinstance(data[key], str) or data[key] not in words and (key != "control" or not data[key].strip()):
             bad.append("{}: must be one of {}, and not: {}.".format(key, ", ".join(words), json.dumps(data[key])[:80]))
     for key in ("suspect", "notes"):
         v = "" if data.get(key) is None else data[key]
@@ -420,6 +422,11 @@ def result_shape(data):
     if out["verdict"] == "cannot-reproduce" and out["reproduction"] == "proven":
         bad.append("verdict: cannot-reproduce does not go with a proven reproduction.")
     out = {k: out[k] for k in ("verdict", "reproduction", "control", "suspect", "tried", "evidence", "notes")}
+    if isinstance(out["control"], str) and out["control"] not in ("passed", "failed", "not-run"):
+        why = "" if data.get("control_reason") is None else data["control_reason"]
+        out["control_reason"] = " ".join(why.split()) if isinstance(why, str) else ""
+        if not isinstance(why, str):
+            bad.append("control_reason: must be text.")
     return out, bad
 
 
@@ -433,6 +440,19 @@ def _where(good):
     return "{} ({})".format(release, "commit " + tag[:12] if re.fullmatch(r"[0-9a-f]{40}", tag) else "tag " + tag)
 
 
+def _control(result, good):
+    """The control run as the report words it. Only `passed` says that the bug is not there."""
+    known = {"passed": "passed on {0}: the bug is not there", "failed": "failed on {0}: the bug is also present on {1}", "not-run": "not run"}
+    word, why = result["control"], (result.get("control_reason") or "").rstrip(".")
+    if word in known:
+        return known[word].format(_where(good), good.get("release") or "it")
+    if word == "not-applicable":
+        return "not applicable: {} does not have the feature, so it could not be compared{}.".format(
+            _where(good), ": " + why if why else ". The investigator gave no reason")
+    return 'not verified: the investigator gave "{}", which is no known result of a control run{}.'.format(
+        " ".join(word.split())[:80], ": " + why if why else "")
+
+
 def result_words(result, inputs, tried=""):
     """What the template gets of a result: `reproduction`, `control`, `suspect`, `tried` and `notes`. A template from before
     that has no place for the control run or the suspect change gets them with the reproduction. Of a proven one, what the
@@ -442,13 +462,12 @@ def result_words(result, inputs, tried=""):
     ran = "\n".join("- " + t for t in result["tried"])
     out = {"reproduction": "proven: a check that captures the bug failed on {}, run by the investigator".format(build) if proven
            else "not verified: the investigator could not make it fail on {}".format(build),
-           "control": {"passed": "passed on {0}: the bug is not there", "failed": "failed on {0}: the bug is also present on {1}",
-                       "not-run": "not run"}[result["control"]].format(_where(good), good.get("release") or "it"),
+           "control": _control(result, good),
            "suspect": result["suspect"], "notes": result["notes"],
            "tried": "\n".join(h + t for h, t in zip(heads, (tried, ran)) if t)}
     for key, label in (("control", "Control run"), ("suspect", "Suspect change")):
         if out[key] and "{" + key + "}" not in inputs["report_template"]:
-            out["reproduction"] += ". {}: {}".format(label, out[key])
+            out["reproduction"] = "{}. {}: {}".format(out["reproduction"].rstrip("."), label, out[key])
     return out
 
 
@@ -475,7 +494,7 @@ def result_job(inputs, roci, store="", fetch=None):
     found, why = investigator_result(inputs["investigator"], fetch)
     result, bad = (None, [why]) if why else result_shape(found)
     if not bad:         # also with a template that has no place for them: the card shows these words, and result.json keeps them
-        bad = user_ids("\n".join([result["suspect"], result["notes"], *result["tried"]]))
+        bad = user_ids("\n".join([result["suspect"], result["notes"], result["control"], result.get("control_reason", ""), *result["tried"]]))
     if bad:
         return {"problems": bad}
     done = check_job(inputs, roci, store, result)

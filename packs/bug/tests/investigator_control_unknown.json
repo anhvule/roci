@@ -1,0 +1,354 @@
+{
+ "workflow": "bug-investigation",
+ "packs": [
+  "jira",
+  "../tests/fixtures/pack_investigator"
+ ],
+ "config": {
+  "repos": [
+   {
+    "name": "shop",
+    "path": "/work/shop",
+    "tag": "v{release}"
+   }
+  ],
+  "tracker": {
+   "project": "ABC",
+   "type": "Bug",
+   "priorities": {
+    "P1": "Highest",
+    "P2": "High"
+   }
+  },
+  "investigator": {
+   "kind": "stand-in-investigator",
+   "inputs": {
+    "repo": "{repo}",
+    "path": "{repo_path}",
+    "release": "{release}",
+    "ref": "{tag}",
+    "good": "{good_release}",
+    "control": "{good_tag}",
+    "diagnosis": "{diagnosis}",
+    "observation": "{observation}",
+    "bug": "{goal}"
+   }
+  }
+ },
+ "goal": {
+  "title": "Checkout",
+  "inputs": {
+   "repo": "shop",
+   "release": "4.2.0",
+   "crash": "https://crashes.example/c1",
+   "issue": "",
+   "description": "",
+   "good_release": "",
+   "attachments": "",
+   "band": "P1",
+   "band_not_new": "P2",
+   "review": "G-9"
+  },
+  "links": {}
+ },
+ "events": [
+  {
+   "type": "job.leased",
+   "job": "J-1",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-1",
+   "body": {
+    "session": "S-1"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-1",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "commit": "c0ffee1234567890c0ffee1234567890c0ffee12",
+       "ref": "tag v4.2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-2",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-2",
+   "body": {
+    "session": "S-2"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-2",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": []
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-3",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-3",
+   "body": {
+    "session": "S-3"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-3",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "diagnosis": {
+        "title": "Checkout closes the app",
+        "verdict": "fix",
+        "crash": true,
+        "confidence": "high",
+        "what": "The app closes at checkout.",
+        "affected": "",
+        "steps": "1. Open an empty basket.\n2. Tap Pay.",
+        "observation": "The app closes.",
+        "cause": "- The total is nil. [src/cart.py:2]",
+        "tried": "",
+        "do": "",
+        "intended": ""
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** not verified\n\n## Cause\n- The total is nil. [src/cart.py:2]"
+       },
+       "good": {
+        "release": "4.1.0",
+        "tag": "v4.1.0",
+        "how": "before"
+       },
+       "paths": {
+        "diagnosis": "/state/packs/bug/store/bug-g1/diagnosis.md"
+       },
+       "evidence": {
+        "files": [],
+        "unchecked": [],
+        "held": []
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-4",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-4",
+   "body": {
+    "session": "S-4"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-4",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "verdict": "fix",
+       "reproduction": "proven",
+       "control": "skipped",
+       "suspect": "abc1234",
+       "tried": [
+        "An empty basket."
+       ],
+       "evidence": [],
+       "notes": "It fails each time."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "job.leased",
+   "job": "J-5",
+   "body": {
+    "runner": "r1",
+    "until": "2026-01-01T00:01:30Z"
+   }
+  },
+  {
+   "type": "job.started",
+   "job": "J-5",
+   "body": {
+    "session": "S-5"
+   }
+  },
+  {
+   "type": "job.result",
+   "job": "J-5",
+   "body": {
+    "verdict": "ok",
+    "summary": "done",
+    "outputs": [
+     {
+      "name": "data",
+      "data": {
+       "result": {
+        "verdict": "fix",
+        "reproduction": "proven",
+        "control": "skipped",
+        "control_reason": "",
+        "suspect": "abc1234",
+        "tried": [
+         "An empty basket."
+        ],
+        "evidence": [],
+        "notes": "It fails each time."
+       },
+       "report": {
+        "title": "Checkout closes the app",
+        "text": "**Reproduction:** proven\n**Control run:** not verified: the investigator gave \"skipped\", which is no known result of a control run."
+       },
+       "evidence": {
+        "files": [],
+        "unchecked": [],
+        "held": []
+       },
+       "paths": {
+        "result": "/state/packs/bug/store/bug-g1/result.json"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "type": "question.answered",
+   "question": "Q-2",
+   "actor": "you",
+   "body": {
+    "by": "you",
+    "option": "create",
+    "answer": "create"
+   }
+  }
+ ],
+ "match": "subset",
+ "expect_commands": [
+  {
+   "type": "CreateGoal",
+   "key": "G-1:investigator:1",
+   "kind": "stand-in-investigator",
+   "parent": "G-1",
+   "title": "Checkout closes the app",
+   "inputs": {
+    "repo": "shop",
+    "path": "/work/shop",
+    "release": "4.2.0",
+    "ref": "v4.2.0",
+    "good": "4.1.0",
+    "control": "v4.1.0",
+    "diagnosis": "/state/packs/bug/store/bug-g1/diagnosis.md",
+    "observation": "The app closes.",
+    "bug": "G-1"
+   }
+  },
+  {
+   "type": "StartJob",
+   "key": "G-1:result:job:1",
+   "worker": "bug-files",
+   "inputs": {
+    "task": "result",
+    "investigator": "G-2",
+    "good": {
+     "release": "4.1.0",
+     "tag": "v4.1.0",
+     "how": "before"
+    }
+   }
+  },
+  {
+   "type": "Ask",
+   "key": "G-1:card:ask:2",
+   "question": {
+    "options": [
+     {
+      "id": "create",
+      "label": "Create the bug report"
+     },
+     {
+      "id": "drop",
+      "label": "Drop"
+     }
+    ],
+    "allow_text": true,
+    "text": "The bug report for Checkout is drafted (report.md). Verdict: fix.\n\nRun by the investigator G-2, after the diagnosis was written:\nReproduction: proven on 4.2.0 (tag v4.2.0, commit c0ffee123456).\nControl run: not verified. The investigator gave \"skipped\", which is no known result of a control run.\nSuspect change: abc1234.\nWhat was tried:\n- An empty basket.\nThe investigator's notes:\nIt fails each time.\n\nCheckout closes the app\n\n**Reproduction:** proven\n**Control run:** not verified: the investigator gave \"skipped\", which is no known result of a control run.\n\nPriority: Highest (band P1).\n\nReply with words to change it."
+   }
+  },
+  {
+   "type": "RequestEffect",
+   "kind": "jira.create",
+   "payload": {
+    "tickets": [
+     {
+      "ref": "bug",
+      "project": "ABC",
+      "type": "Bug",
+      "priority": "Highest",
+      "title": "Checkout closes the app",
+      "description": "**Reproduction:** proven\n**Control run:** not verified: the investigator gave \"skipped\", which is no known result of a control run.",
+      "format": "markdown"
+     }
+    ]
+   }
+  }
+ ],
+ "expect_goal": {
+  "step": "publish",
+  "facts": {
+   "result": {
+    "control": "skipped"
+   }
+  }
+ }
+}
