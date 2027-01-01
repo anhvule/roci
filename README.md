@@ -44,4 +44,6 @@ An instance is a home folder that holds this repo as `core/`:
 
 - **Build your own workflows & instance:** `BUILD-WORKFLOWS.md` (schemas, runnable example pack,
   hooks/adapters, simulator tests, and agent checklist).
+- **Set up a new project with Autopilot:** `docs/setup-with-autopilot.md` (the steps in order, for a
+  repo whose tickets Autopilot builds and Roci follows).
 - **Modify the core safely:** `CLAUDE.md` and `README-dev.md`.
