@@ -1,6 +1,6 @@
 # 05 — Autopilot's own tests fail when its status grows without a note for the programs that read it
 
-Status: ready-for-agent
+Status: resolved
 Type: task
 
 Read `../spec.md` first. This ticket is built in the **Autopilot repo**, not here, and on its own:
@@ -47,3 +47,10 @@ beyond "a program that reads the status, such as Roci's pack".
   the fixture alone makes test 2 fail. Both tried, and written under `## Decided` in the ticket's
   copy in the Autopilot repo.
 - `python3 selftest.py --jobs 4` passes.
+
+## Answer
+
+Built in the Autopilot repo and merged there on 2027-01-01 (its pull request 167, version 0.7.111):
+`tests/fixtures/status-json-full.json`, `docs/status-for-programs.md` and `tests/test_status_for_programs.py`.
+The ticket's copy with what was decided is there, as `.scratch/roci-pack-contract/issues/01-status-says-when-it-grows.md`.
+Known limit: the first test sees a new key only in a ticket state its fake state builds.
