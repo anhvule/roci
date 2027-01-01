@@ -10,6 +10,7 @@ for Telegram (only with `--live`), `client` for the API.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -174,12 +175,15 @@ def _instance(r, cfg) -> None:
 
 
 def _pack_check(r: Report, registry, pack) -> None:
-    """A pack's own `[doctor] check`: a function of its config that returns what is wrong, one sentence each."""
+    """A pack's own `[doctor] check`: a function of its config that returns what is wrong, one sentence each. One that
+    takes a second argument gets the names of the loaded packs, for what it needs beside it."""
     ref = ((getattr(pack, "raw", None) or {}).get("doctor") or {}).get("check")
     if not ref:
         return
     try:
-        wrong = list(registry.load_class(ref, pack.name)(pack.config) or [])
+        check = registry.load_class(ref, pack.name)
+        more = [sorted(registry.packs)] if len(inspect.signature(check).parameters) > 1 else []
+        wrong = list(check(pack.config, *more) or [])
     except Exception as e:
         wrong = [f"its check failed: {type(e).__name__}: {e}"]
     r.check(f"pack {pack.name}", not wrong, "; ".join(wrong))

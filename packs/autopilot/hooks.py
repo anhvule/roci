@@ -13,6 +13,9 @@ OWNER_VIA = ("telegram", "board")       # where a tap is the owner's own; `cli` 
 FINAL_TRY = 4                           # the core tries an effect that often
 OVER = ("failed", "lost", "refused", "gone", "delivered", "adopted", "cleaning", "cleaned")
 PORT = "forward-port"                   # the `id` of the question about a Forward-port: it takes a choice, and words only beside one
+PLACE = re.compile(r"[^\s/|`:~][^|`:\n]*:[1-9][0-9]*")     # what a row of `reality` may name: a line of a file, or a ticket to come first
+PREREQUISITE = re.compile(r"MISSING [—–-] prerequisite: [A-Za-z][A-Za-z0-9]*-[0-9]+")
+ISSUE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[0-9]+")
 BUTTONS = 6                             # the core takes no card with more
 LOOK = {"label": "I ran it, look again", "effect": "Roci reads Autopilot's status at once. The tap itself changes nothing there."}
 
@@ -72,8 +75,9 @@ def was_asked_for(goal, starts):
     return goal.get("step") == "asking" or bool(starts)
 
 
-def _asked_for(view):
-    return was_asked_for({**view.goal, "step": view.step}, [e for e in view.effects if e["kind"] == "autopilot.start"])
+def _picked_up(view):
+    return view.goal["workflow"] == "autopilot-ticket" and not was_asked_for(
+        {**view.goal, "step": view.step}, [e for e in view.effects if e["kind"] == "autopilot.start"])
 
 
 # --- the steps `asking` and `following` -------------------------------------------------------
@@ -135,16 +139,26 @@ def _reopened(view):
     """The owner tapped Retry or Resume on a parked goal. The new round makes the trigger tell the
     ticket's state again. A goal that never asked Autopilot does not ask now either."""
     out = [SetFact(goal=view.id, name="round", value=int(view.facts.get("round") or 0) + 1)]
-    if _asked_for(view):                # Autopilot says "has it already" when it has
-        out.append(Advance(key=view.key("goto"), goal=view.id, to="asking", reason="the owner resumed it"))
+    to = _resumes_at(view)
+    if to:
+        out.append(Advance(key=view.key("goto"), goal=view.id, to=to, reason="the owner resumed it"))
     return out
+
+
+def _resumes_at(view):
+    """The step a resumed goal goes to, or None when it stays where it is."""
+    if view.goal["workflow"] == "autopilot-fix":
+        if view.step != "asking":
+            return None
+        return "following" if view.facts.get("late") else "asking"      # an answer that was too late is not given again
+    return None if _picked_up(view) else "asking"       # Autopilot says "has it already" when it has
 
 
 def _ticket(view, ev):
     b, ticket = ev.body, ticket_of(view.goal)
     state, detail, pr = b.get("state"), clean(b.get("happened") or b.get("detail")), b.get("pr")
     if state == "duplicate":
-        said = [] if not _asked_for(view) else [
+        said = [] if _picked_up(view) else [
             _tell(view, ev, f"{ticket} is followed already", f"{b.get('other')} follows it, so this one ends.")]
         return [*said, *_last_taps(view, ev), Advance(key=view.key("goto"), goal=view.id, to="end.done",
                                reason=f"{b.get('other')} follows {ticket}")]
@@ -205,7 +219,7 @@ def _ticket(view, ev):
             out.append(_tell(view, ev, f"{ticket} still waits", f"Autopilot says: {clean(waits)}.", quiet=True))
         return out
     # Anything else is work, also a status that is newer than this pack.
-    if not _asked_for(view) and not view.effects:
+    if _picked_up(view) and not view.effects:
         out.append(_tell(view, ev, f"Autopilot works on {ticket}", clean(b.get("title")) or "It has no title.", quiet=True))
     return out
 
@@ -433,6 +447,253 @@ def _effect(view, ev):
 def _config(view):
     pack = view.registry.pack(PACK) if view.registry is not None else None
     return getattr(pack, "config", None) or {}
+
+
+# --- a bug: Autopilot investigates it (`autopilot-investigate`) -------------------------------
+
+def one_line(text, limit):
+    """Words from outside as one line of a ticket or of the evidence. It always stands behind words of ours, so it can
+    begin no heading, no table, no note and no fence."""
+    t = plain(text).replace("`", "'")
+    return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
+
+
+def told(inputs):
+    """What the bug pack says of the bug, each on one line."""
+    return {k: one_line(inputs.get(k), 1500 if k == "observation" else 120)
+            for k in ("release", "tag", "good_release", "good_tag", "observation", "investigation")}
+
+
+def _entry(view):
+    """`(what the config says of tickets for this repo, "")`, or `(None, why it cannot be used)`."""
+    repo = one_line(view.inputs.get("repo"), 80)
+    if not repo:
+        return None, "The goal names no repo (inputs.repo), so there is no Jira project for its ticket."
+    table = f"[pack.{PACK}.investigate.{repo}]"
+    every = _config(view).get("investigate")
+    entry = every.get(repo) if isinstance(every, dict) else None
+    if not isinstance(entry, dict):
+        return None, f"Roci does not know how to make a ticket for {repo}: add {table} to the instance config and restart Roci."
+    wrong = _wrong(entry)
+    if wrong:
+        return None, f"{table} in the instance config cannot be used: {wrong} Put it right and restart Roci."
+    return {"type": "", "labels": [], "autopilot_repo": repo, **entry}, ""
+
+
+def _wrong(entry):
+    if not re.fullmatch(r"[A-Z][A-Z0-9]+", str(entry.get("project") or "")):
+        return "`project` must be the key of a Jira project, such as APP."
+    if not isinstance(entry.get("type", ""), str):
+        return "`type` must be the name of an issue type."
+    labels = entry.get("labels", [])
+    if not isinstance(labels, list) or not all(isinstance(x, str) and x and not re.search(r"\s", x) for x in labels):
+        return "`labels` must be a list of words without spaces."
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", str(entry.get("autopilot_repo", "x"))):
+        return "`autopilot_repo` must be the name of a repo in Autopilot's config."
+    reality = entry.get("reality")
+    if not isinstance(reality, dict) or not reality:
+        return "`reality` must be a table with at least one `\"<what>\" = \"<path>:<line>\"`: Autopilot starts no ticket without it."
+    for what, where in reality.items():
+        ok = isinstance(where, str) and (PREREQUISITE.fullmatch(where) or
+                                         (PLACE.fullmatch(where) and ".." not in where.rpartition(":")[0].split("/")))
+        if not ok or not what.strip() or one_line(what, 200) != what or "|" in what:
+            return f"`reality` has {one_line(what, 80)!r}, which must be a `<path>:<line>` in the repo or `MISSING — prerequisite: ABC-1`."
+    return ""
+
+
+def _ticket_text(view, entry):
+    """The issue. Short: the diagnosis goes to Autopilot as evidence and never to Jira. The two parts at the end are for
+    Autopilot's start checks, which read the first `## Repo reality` and the last `## Owner's notes`. `- kind: investigate`
+    keeps its loop from starting the ticket as an ordinary build before we ask for the investigation."""
+    t = told(view.inputs)
+    good = f"{t['good_release'] or t['good_tag']}, `{t['good_tag'] or t['good_release']}`" if t["good_release"] or t["good_tag"] else "none is known"
+    rows = "\n".join(f"| {what} | {where} |" for what, where in entry["reality"].items())
+    return f"""Made by Roci for its bug investigation {t['investigation'] or view.id}, to be investigated by Autopilot.
+
+- Release with the bug: {t['release'] or 'not named'}, `{t['tag'] or 'no tag'}`
+- Last good release: {good}
+
+## Goal
+
+Reproduce this bug and find its cause: {_title(view)}
+
+## What counts as reproduced
+
+Seen: {t['observation'] or 'the investigation names nothing. The evidence says what happens.'}
+
+## Repo reality
+
+| Assumes | Where |
+| --- | --- |
+{rows}
+
+## Owner's notes
+
+- agent: ready
+- kind: investigate
+- repo: {entry['autopilot_repo']}
+"""
+
+
+def _title(view):
+    return one_line(view.goal.get("title"), 200) or "A bug"
+
+
+def _newest(view, kind):
+    """`(so many requests of this kind, the newest of them or None)`."""
+    found = sorted((e for e in view.effects if e["kind"] == kind), key=lambda e: int(e["id"].split("-")[1]))
+    return len(found), found[-1] if found else None
+
+
+def _counts(view, ev, last):
+    """Whether this event is the newest one that says something of the request `last`: the goal came to the step, was
+    resumed, or something became of it. Older ones of the same batch are out of date."""
+    def says(e):
+        return e.type == "timer.set" or (e.type == "goal.state" and e.body.get("state") == "open") or \
+            (last is not None and last["id"] == (e.body.get("ref") if e.type == "you.tapped" else e.body.get("effect")))
+    return says(ev) and not any(says(e) and e.seq > ev.seq for e in view.events)
+
+
+def _no_jira(view, kind):
+    return view.registry is None or view.registry.effect_def(kind) is None
+
+
+ADD_JIRA = "the Jira pack is not loaded. Add `../core/packs/jira` to `paths` under [packs] in the instance config and restart Roci."
+
+
+def create_ticket(view, ev, now):
+    """The step `ticket`: one issue in Jira, after the owner's tap. A second one is asked for only when the owner resumes
+    a goal whose first one Jira refused."""
+    n, last = _newest(view, "jira.create")
+    if not _counts(view, ev, last):
+        return []
+    state, got = (last["state"], last.get("result") or {}) if last else ("", {})
+    done = ((got.get("result") or {}).get("created") or [{}])[0]        # also of one that failed after Jira had made it
+    if ISSUE.fullmatch(str(done.get("ticket") or "")):
+        ticket = done["ticket"].upper()
+        return [SetFact(goal=view.id, name="ticket", value=ticket), SetFact(goal=view.id, name="ticket_url", value=done.get("url")),
+                Advance(key=view.key("goto"), goal=view.id, to="assigning", reason=f"{ticket} is there")]
+    if state in ("pending", "waiting_tap"):
+        return []
+    if state == "declined":
+        return [Advance(key=view.key("goto"), goal=view.id, to="end.dropped",
+                        reason="You declined the ticket for Autopilot, so nothing investigates this bug.")]
+    if state and ev.type != "goal.state":
+        if state == "failed":
+            return _park(view, f"Jira did not make the ticket: {clean(got.get('error')) or 'it gives no reason'}. Look first whether "
+                               "it is there. A resume asks you for a new one.")
+        return _park(view, "No ticket was made: " + (not_live("jira.create") if got.get("dry_run") else "Jira named no issue."))
+    entry, why = _entry(view)
+    if why:
+        return _park(view, why)
+    if _no_jira(view, "jira.create"):
+        return _park(view, f"No ticket can be made: {ADD_JIRA}")
+    issue = {"ref": "1", "project": entry["project"], "title": _title(view), "description": _ticket_text(view, entry),
+             "format": "markdown", "labels": entry["labels"], **({"type": entry["type"]} if entry["type"] else {})}
+    return [RequestEffect(key=view.key(f"create:{n + 1}"), goal=view.id, kind="jira.create", payload={"tickets": [issue]})]
+
+
+def assign_ticket(view, ev, now):
+    """The step `assigning`: the new ticket goes to the account of the Jira token, because Autopilot starts only the owner's
+    own. Without a second tap: the owner has just allowed this very ticket. A resume does only this again."""
+    n, last = _newest(view, "jira.update")
+    if not _counts(view, ev, last):
+        return []
+    ticket, state, got = ticket_of(view.goal), last["state"] if last else "", (last or {}).get("result") or {}
+    if state == "sent" and not got.get("dry_run"):
+        return [SetFact(goal=view.id, name="assigned", value=True),
+                Advance(key=view.key("goto"), goal=view.id, to="asking", reason=f"{ticket} is yours")]
+    if state in ("pending", "waiting_tap"):
+        return []
+    if state and ev.type != "goal.state":
+        if state == "sent":
+            return _park(view, f"{ticket} is there, but it was not assigned to you: {not_live('jira.update')}, then resume this goal.")
+        why = "you declined it" if state == "declined" else clean(got.get("error")).removesuffix(".") or "Jira gives no reason"
+        return _park(view, f"{ticket} is there, but it was not assigned to you: {why}. Assign it to yourself in Jira, or put right what "
+                           "is wrong, and resume this goal: Roci then assigns it once more, and asks Autopilot when that worked.")
+    if _no_jira(view, "jira.update"):
+        return _park(view, f"{ticket} is there, but it cannot be assigned to you: {ADD_JIRA} Then resume this goal.")
+    return [RequestEffect(key=view.key(f"assign:{n + 1}"), goal=view.id, kind="jira.update", policy="auto",
+                          payload={"ticket": ticket, "assignee": "me"})]
+
+
+def investigate(view, ev, now):
+    """The steps `asking` and `following` of an investigation. What it has of its own is the Diagnosis gate."""
+    if ev.type == "autopilot.ticket":
+        return _to_gate(view, ev) if view.step == "following" and ev is _latest(view) else []
+    if view.step == "asking" and ev.type.startswith("effect."):
+        return _asked(view, ev, "autopilot.investigate", "investigates", "investigate")
+    return follow(view, ev, now)
+
+
+def _asked(view, ev, kind, does, do):
+    """What became of the command that this visit of the step `asking` gave."""
+    e = next((e for e in view.effects if e["id"] == ev.body.get("effect")), None)
+    if e is None or e["key"] != view.key(f"enter:{kind}"):
+        return []
+    got = _came(ev, kind)
+    if got is None:
+        return []
+    ticket = str(got.get("ticket") or ticket_of(view.goal))
+    outcome, said = got.get("outcome"), _said(got, ticket).removesuffix(".")
+    if outcome == "ok":
+        waits = ", and it waits: " in said
+        return [SetFact(goal=view.id, name="ticket", value=ticket), SetFact(goal=view.id, name="asked", value=True),
+                _tell(view, ev, f"{ticket} waits at Autopilot" if waits else f"Autopilot {does} {ticket}", said,
+                      status="info" if waits else "started", quiet=True),
+                Advance(key=view.key("goto"), goal=view.id, to="following", reason="Autopilot has it")]
+    if outcome == "refused":
+        hint = ""
+        if "[not-assigned-to-owner]" in said:
+            hint = " Roci gave it to the account of its Jira token, which is not the `owner` in Autopilot's config." \
+                if view.facts.get("assigned") else ""
+            hint += " Assign it to yourself in Jira and resume this goal at once: from then on Autopilot may also take the ticket " \
+                "by itself, as an ordinary build."
+        return _park(view, f"Autopilot will not {do} {ticket}: {said}.{hint}")
+    if outcome == "late":
+        return [SetFact(goal=view.id, name="ticket", value=ticket), SetFact(goal=view.id, name="late", value=True),
+                *_park(view, f"{said[:1].upper()}{said[1:]}. {ticket} had an answer before this one, and Autopilot did not take "
+                             "this. See what it does with `autopilot status`. A resume only follows it.")]
+    if outcome == "none":               # there is nothing to ask Autopilot for
+        return _park(view, f"{said}.")
+    return _park(view, f"{f'{ticket}: ' if ticket else ''}Autopilot was not asked: {said}.")
+
+
+def _to_gate(view, ev):
+    b, ticket = ev.body, ticket_of(view.goal)
+    state, result = b.get("state"), b.get("result")
+    if result and ((b.get("gate") == "waiting" and b.get("gate_mark")) or state == "delivered"):
+        return [*(SetFact(goal=view.id, name=k, value=b.get(k)) for k in ("gate_mark", "result")), *_last_taps(view, ev),
+                *_withdraw(view, "Autopilot has its result"),
+                Advance(key=view.key("goto"), goal=view.id, to="report", reason=f"Autopilot has a result for {ticket}")]
+    if state in ("delivered", "adopted", "cleaning", "cleaned", "duplicate"):
+        return [*_last_taps(view, ev), *_park(view, f"The investigation of {ticket} gave no result: its status is {state}. "
+                                                    f"{clean(b.get('detail'))}".strip())]
+    return _ticket(view, ev)
+
+
+def result_inputs(view):
+    return {"result": view.facts.get("result")}
+
+
+def reported(view, job, now):
+    """The step `report`. A result that was not read parks the goal at `following`, where a resume finds it again."""
+    said = clean((job.get("result") or {}).get("summary")) or f"its job {job['id']} did not finish"
+    # `cleaned`: the session may be cleaned up before the core looks
+    if job["state"] in ("done", "cleaned") and (job.get("result") or {}).get("verdict") == "ok":
+        return []
+    why = f"The result of {ticket_of(view.goal)} was not taken: {said}"
+    return [Advance(key=view.key("goto"), goal=view.id, to="following", reason="the result was not taken"),
+            SetGoalState(goal=view.id, state="parked", reason=why, key=view.key("park"))]
+
+
+# --- "Fix it" (`autopilot-fix`) ---------------------------------------------------------------
+
+def fix(view, ev, now):
+    """The steps `asking` and `following` of a fix: the owner's go at the gate, and then as any build."""
+    if view.step == "asking" and ev.type.startswith("effect."):
+        return _asked(view, ev, "autopilot.gate", "fixes", "fix")
+    return follow(view, ev, now)
 
 
 # --- an investigation that ended without a fix (`autopilot-stop`) ---------------------------------

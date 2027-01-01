@@ -736,6 +736,8 @@ class TheFixer(unittest.TestCase):
         self.assertEqual(self.w.goal(first), ("parked", "following"))
         self.w.status(gate(result=self.w.result_file()))
         g = self.fix()
+        self.w.status(ticket("running", gate="answered"))
+        self.w.resume(first)                    # the owner resumes the investigation after "Fix it"
         self.w.poll(2)
         self.assertEqual((self.w.goal(g)[0], self.w.titles()[-1]), ("done", "APP-7 is followed already"))
 

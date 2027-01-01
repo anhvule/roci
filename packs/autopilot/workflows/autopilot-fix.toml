@@ -1,0 +1,27 @@
+# The bug pack's fixer (`[pack.bug.fixer]`). "Fix it" is the go at the Diagnosis gate of the run that investigated the bug.
+# So it makes no ticket and starts no run: it answers that gate, and then follows as `autopilot-ticket` does.
+name = "autopilot-fix"
+title = "Autopilot fixes a bug"
+description = "Says go to the Autopilot run that investigated a bug, and follows it to its draft PR."
+starts = "\"Fix it\" on the card of a bug."
+handles = ["autopilot-fix"]
+start = "asking"
+manager = false
+announce = false
+
+[step.asking]
+type = "wait"
+note = "Says go at the Diagnosis gate of the investigation beside it."
+enter = ["autopilot.gate:go"]
+for = ["effect.sent", "effect.failed", "goal.state", "autopilot.ticket"]
+do = "fix"
+fires = ["telegram.send:auto"]
+moves = { following = "Autopilot took the go", "end.done" = "another goal follows this ticket" }
+
+[step.following]
+type = "wait"
+note = "Waits for as long as Autopilot works on the ticket."
+for = ["autopilot.ticket", "you.tapped", "question.answered", "effect.sent", "effect.failed", "goal.state"]
+do = "fix"
+fires = ["telegram.send:auto", "autopilot.answer:auto", "autopilot.look:auto"]
+moves = { "end.done" = "delivered, or the ticket is yours" }

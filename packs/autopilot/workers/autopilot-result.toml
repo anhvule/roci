@@ -1,0 +1,11 @@
+# A script, no agent: it reads the result.json of an investigation at Autopilot and gives it to the pack `bug`. Its adapter
+# adds the path of the script (adapters/result.py).
+name = "autopilot-result"
+title = "Autopilot's result"
+role = "Reads the result of an investigation at Autopilot. It changes nothing."
+backend = "headless"
+host = "none"
+cap = 2
+live = true
+adapter = "adapters.result.ResultJob"
+args = ["python3"]

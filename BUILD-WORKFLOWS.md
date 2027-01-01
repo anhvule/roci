@@ -249,7 +249,7 @@ python3 core/bin/roci test packs/repo-check --with core/packs/core
 | `[config]` | no | Default pack config values (overridable per instance in `instance/<name>.toml` under `[pack.<name>]`). |
 | `[settings]` | no | Checks and uses the pack's config when it loads: `check`, `files`, `roles` (below). |
 | `old_names` | no | Names this pack had before. An instance's `[pack.<old name>]` table is still read, and a key that `[pack.<name>]` sets too wins there. |
-| `[doctor]` | no | `check = "adapters.<file>.<function>"`: `roci doctor` calls it with the pack's config and prints a line `pack <name>`. It returns a list of sentences, one for each thing that is wrong; an empty list is fine. Unlike `[settings] check` it does not stop the load, and it may look at the disk. |
+| `[doctor]` | no | `check = "adapters.<file>.<function>"`: `roci doctor` calls it with the pack's config and prints a line `pack <name>`. A function that takes a second argument gets the names of the loaded packs there, for a pack that needs another one beside it. It returns a list of sentences, one for each thing that is wrong; an empty list is fine. Unlike `[settings] check` it does not stop the load, and it may look at the disk. |
 | `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
 | `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
 | `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto", may_skip_tap = false }`. With `may_skip_tap = true` a hook may request a `tap` kind with `policy = "auto"`: no tap then, so only where the owner approved the same thing before. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |
@@ -961,6 +961,37 @@ kind's reason, and the band stays as it is.
 release review none starts before every bug you kept has its diagnosis. The spend limit counts what the investigator's goal
 spent, as far as the usage ledger has it: you are asked before one starts, and one that works is not stopped. The Stop button
 drops the investigator's goal too. When no loaded pack has the kind, you are asked, with its name.
+
+The built-in pack `autopilot` is such an investigator, and the fixer for "Fix it" below. Its goal makes a small ticket in Jira after
+your tap, has Autopilot (a separate tool) reproduce the bug on it, and ends with what Autopilot found. "Fix it" then lets the same run go
+on to a draft PR, and an end without it stops that run. It needs the pack `jira` beside it. An instance that lists both packs sets these
+two tables, and one table `[pack.autopilot.investigate.<repo>]` for each repo, with the Jira project of its tickets
+(`packs/autopilot/NOTES.md`, "Bugs"):
+
+```toml
+[pack.bug.investigator]
+kind = "autopilot-investigate"
+
+[pack.bug.investigator.inputs]
+repo = "{repo}"
+release = "{release}"
+tag = "{tag}"
+good_release = "{good_release}"
+good_tag = "{good_tag}"
+diagnosis = "{diagnosis}"
+observation = "{observation}"
+investigation = "{goal}"
+
+[pack.bug.fixer]
+kind = "autopilot-fix"
+
+[pack.bug.fixer.inputs]
+diagnosis = "{diagnosis}"
+result = "{result}"
+repo = "{repo}"
+release = "{release}"
+issue = "{issue}"
+```
 
 **Fix it.** The pack changes no code. With a fixer the card of a bug with the verdict `fix` has one more option:
 

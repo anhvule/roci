@@ -9,6 +9,7 @@ import unittest
 
 from roci.engine.core import goal_created_event
 
+from .bugs import BUG_PACK
 from .world import CORE, LIVE, PR, World, blocked, ticket, unapproved
 
 OLD = os.path.join(CORE, "tests", "fixtures", "db_of_the_pack_harness.sql")
@@ -98,6 +99,8 @@ class OldStore(unittest.TestCase):
     def test_a_fix_finds_the_investigation_the_old_pack_made(self):
         """The investigation keeps the name of the pack that made it. "Fix it" comes after the swap."""
         old, = [g for g in self.before["goals"] if g["kind"] == "autopilot-investigate"]
+        self.w.packs.append(BUG_PACK)           # the goal above both is one of that pack
+        self.w.restart()
         self.w.status(ASKS, COMMAND, FAILED, ticket("blocked", detail="APP-7 needs you: diagnosis", gate="waiting", gate_mark="ddd444",
                                                     result="/run/task/APP-7/result.json"))
         fix = self.w.store.record(goal_created_event(self.w.registry, "autopilot-fix", "Checkout closes the app", parent=old["parent"],
