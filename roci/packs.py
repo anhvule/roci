@@ -672,6 +672,14 @@ def parse_pack_toml(data: dict, path: str, folder: str) -> Pack:
             raise _err(path, f"schedule[{i}].inputs", "must be a table")
     for i, cls in enumerate([t["class"] for t in triggers] + [e["class"] for e in effects]):
         _check_class_ref(folder, cls, path)
+    was = data.get("old_names", [])
+    if not isinstance(was, list) or not all(isinstance(n, str) and n and n != name for n in was):
+        raise _err(path, "old_names", "must be a list of names this pack had before")
+    doctor = data.get("doctor", {})
+    if not isinstance(doctor, dict) or set(doctor) - {"check"}:
+        raise _err(path, "doctor", "must be a table with the key check")
+    if doctor:
+        _check_class_ref(folder, _str(doctor, "check", path, "doctor.check"), path)
     config = data.get("config")
     return Pack(name=name, version=version, path=folder, intake=intake, answerer=answerer,
                 space=space, space_by_input=space_by_input, triggers=triggers, effects=effects,
@@ -699,6 +707,14 @@ def _parse_settings(data: dict, path: str) -> dict:
     return dict(roles)
 
 
+def instance_tables(raw, pack) -> list:
+    """`[(name, table)]`: the instance's `[pack.<name>]` tables for this pack, the one that wins first: its own, then those
+    of the names it had before (`old_names`)."""
+    over = (raw or {}).get("pack")
+    over = over if isinstance(over, dict) else {}
+    return [(n, over[n]) for n in (pack.name, *((pack.raw or {}).get("old_names") or [])) if isinstance(over.get(n), dict)]
+
+
 def _with_model(agent: AgentDef, args, model: str) -> list:
     """`args` with the agent's model flag set to `model`, in place of one they pin."""
     flag, out, args = agent.model_flag, [], list(args)
@@ -717,18 +733,19 @@ def apply_settings(packs, cfg=None) -> None:
     """Put the instance's `[pack.<name>]` tables on the packs' own `[config]` (`Pack.config`), and use
     the result as each pack's `[settings]` says: read its files, check it, and give each role its worker
     (`workers.<role>`) and model (`models.<role>`). A wrong value is a LoadError that names its key."""
-    over = cfg.raw.get("pack") if cfg is not None else None
     where = (cfg.path if cfg is not None else None) or "config"
     for p in packs:
         ptoml = os.path.join(p.path, "pack.toml")
-        mine = (over if isinstance(over, dict) else {}).get(p.name)
-        mine = mine if isinstance(mine, dict) else {}
-        p.config = {**p.config, **mine}
+        tables = instance_tables(cfg.raw if cfg is not None else None, p)
+        mine = {k: n for n, t in reversed(tables) for k in t}       # key -> the name of the table that sets it
+        for _, t in reversed(tables):
+            p.config = {**p.config, **t}
         st = p.raw.get("settings") or {}
 
         def bad(key, msg, p=p, mine=mine, ptoml=ptoml):
-            if re.split(r"[.\[]", key)[0] in mine:
-                return _err(where, f"pack.{p.name}.{key}", msg)
+            top = re.split(r"[.\[]", key)[0]
+            if top in mine:
+                return _err(where, f"pack.{mine[top]}.{key}", msg)
             return _err(ptoml, f"config.{key}", msg)
 
         for key in st.get("files", []):
@@ -877,6 +894,8 @@ def load_pack(folder: str, *, import_adapters: bool = False) -> Pack:
     if import_adapters:
         for row in pack.triggers + pack.effects:
             load_class(pack, row["class"])
+        if pack.raw.get("doctor"):
+            load_class(pack, pack.raw["doctor"]["check"])
         for w in pack.workers.values():
             if w.adapter != "native":
                 load_class(pack, w.adapter)

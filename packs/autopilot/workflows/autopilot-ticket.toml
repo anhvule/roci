@@ -1,0 +1,39 @@
+# One ticket at Autopilot. One that you ask for goes to `asking`. One that Autopilot has without having been asked by a goal
+# (the row `unfollowed` in pack.toml) goes to `following`, and never runs `start`.
+name = "autopilot-ticket"
+title = "A ticket at Autopilot"
+description = "Has Autopilot build a ticket into a draft PR, or follows one it picked up by itself."
+starts = "You ask for a ticket, or Autopilot's status shows a change on one that no goal follows."
+handles = ["autopilot-ticket"]
+start = "run"
+manager = false
+announce = false
+
+[step.run]
+type = "job"
+worker = "autopilot"
+note = "Passed at once. It runs nothing."
+do = "hand_over"
+moves = { asking = "at once, when you asked for the ticket", following = "at once, when Autopilot picked it up by itself" }
+on.ok = "end.parked"
+on.partial = "end.parked"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+[step.asking]
+type = "wait"
+note = "Asks Autopilot for the ticket."
+enter = ["autopilot.start"]
+for = ["effect.sent", "effect.failed", "goal.state", "autopilot.ticket"]
+do = "follow"
+fires = ["telegram.send:auto"]
+moves = { following = "Autopilot took the request, or has the ticket already", "end.done" = "another goal follows this ticket" }
+
+# No time limit: a build may take days.
+[step.following]
+type = "wait"
+note = "Waits for as long as Autopilot works on the ticket."
+for = ["autopilot.ticket", "you.tapped", "question.answered", "effect.sent", "effect.failed", "goal.state"]
+do = "follow"
+fires = ["telegram.send:auto", "autopilot.answer:auto", "autopilot.look:auto"]
+moves = { asking = "you resumed it after it was parked", "end.done" = "delivered, or the ticket is yours" }

@@ -248,6 +248,8 @@ python3 core/bin/roci test packs/repo-check --with core/packs/core
 | `answerer` | no | Optional worker name that attempts to answer worker questions before escalating to the owner. |
 | `[config]` | no | Default pack config values (overridable per instance in `instance/<name>.toml` under `[pack.<name>]`). |
 | `[settings]` | no | Checks and uses the pack's config when it loads: `check`, `files`, `roles` (below). |
+| `old_names` | no | Names this pack had before. An instance's `[pack.<old name>]` table is still read, and a key that `[pack.<name>]` sets too wins there. |
+| `[doctor]` | no | `check = "adapters.<file>.<function>"`: `roci doctor` calls it with the pack's config and prints a line `pack <name>`. It returns a list of sentences, one for each thing that is wrong; an empty list is fine. Unlike `[settings] check` it does not stop the load, and it may look at the disk. |
 | `[[schedule]]` | no | `{ name, cron (5 fields), goal_kind, inputs = {}, enabled = true/false }`. |
 | `[[trigger]]` | no | `{ name, class = "adapters.<file>.<Class>", interval_s = 60, config = {} }`. |
 | `[[effect]]` | no | `{ kind, class = "adapters.<file>.<Class>", policy = "tap" \| "auto", may_skip_tap = false }`. With `may_skip_tap = true` a hook may request a `tap` kind with `policy = "auto"`: no tap then, so only where the owner approved the same thing before. Built-in effects (`telegram.send`, `herdr.space`, `roci.restart`) need no declaration. |

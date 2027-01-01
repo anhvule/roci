@@ -1,0 +1,186 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 not verified https://github.com/o/r/pull/12: no config is approved",
+        "pr": "https://github.com/o/r/pull/12",
+        "happened": "The Verifier could not check the pull request: no config is approved",
+        "command": "harness approve-config && harness verify APP-7",
+        "repo": "my-app"
+      }
+    },
+    {
+      "type": "you.tapped",
+      "goal": "G-1",
+      "body": {
+        "ref": "Q-1",
+        "option": "1",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "ticket": {
+            "state": "blocked",
+            "detail": "APP-7 not verified https://github.com/o/r/pull/12: no config is approved",
+            "pr": "https://github.com/o/r/pull/12",
+            "happened": "The Verifier could not check the pull request: no config is approved",
+            "command": "harness approve-config && harness verify APP-7",
+            "repo": "my-app"
+          }
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: The Verifier could not check the pull request: no config is approved\nhttps://github.com/o/r/pull/12\n\nThis takes a command in your terminal, in the repo my-app:\n`harness approve-config && harness verify APP-7`",
+        "options": [
+          {
+            "id": "1",
+            "label": "I ran it, look again",
+            "effect": "Roci reads Autopilot's status at once. The tap itself changes nothing there.",
+            "about": {
+              "detail": "APP-7 not verified https://github.com/o/r/pull/12: no config is approved",
+              "pr": "https://github.com/o/r/pull/12",
+              "question": null,
+              "happened": "The Verifier could not check the pull request: no config is approved",
+              "command": "harness approve-config && harness verify APP-7",
+              "repo": "my-app"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.look",
+      "key": "Q-1:look",
+      "payload": {
+        "ticket": "APP-7"
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "round",
+      "value": 1
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "Still so when Roci looked just now. If the command worked, this card closes by itself at Autopilot's next pass.\nAPP-7 needs you: The Verifier could not check the pull request: no config is approved\nhttps://github.com/o/r/pull/12\n\nThis takes a command in your terminal, in the repo my-app:\n`harness approve-config && harness verify APP-7`",
+        "options": [
+          {
+            "id": "1",
+            "label": "I ran it, look again",
+            "effect": "Roci reads Autopilot's status at once. The tap itself changes nothing there.",
+            "about": {
+              "detail": "APP-7 not verified https://github.com/o/r/pull/12: no config is approved",
+              "pr": "https://github.com/o/r/pull/12",
+              "question": null,
+              "happened": "The Verifier could not check the pull request: no config is approved",
+              "command": "harness approve-config && harness verify APP-7",
+              "repo": "my-app"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "WithdrawQuestion",
+      "question": "Q-2"
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

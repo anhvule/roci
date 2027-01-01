@@ -1,0 +1,118 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for, and it waits: no `autopilot run` is looping"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "requested"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "requested",
+        "waits_for": "paused"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k3",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "APP-7 waits at Autopilot",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "SetFact",
+      "name": "waits",
+      "value": ""
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "SetFact",
+      "name": "waits",
+      "value": "paused"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "APP-7 still waits",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

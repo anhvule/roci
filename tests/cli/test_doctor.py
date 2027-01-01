@@ -229,5 +229,35 @@ class DoctorTest(unittest.TestCase):
                                             7624), "https://h.ts.net")
 
 
+class PackCheckTest(unittest.TestCase):
+    """`[doctor] check` of a pack: what `roci doctor` asks the pack itself."""
+
+    def lines(self, body, table='[doctor]\ncheck = "adapters.own.check"\n'):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        os.makedirs(os.path.join(root, "p", "adapters"))
+        with open(os.path.join(root, "p", "pack.toml"), "w") as f:
+            f.write('name = "p"\n' + table + "[config]\nsize = 3\n")
+        with open(os.path.join(root, "p", "adapters", "own.py"), "w") as f:
+            f.write(body)
+        cfg = parse_config(f'state_dir = "{root}"\n[packs]\npaths = ["{root}/p"]\n[runner]\nbackends = ["headless"]\n[pack.p]\nsize = 4\n')
+        return doctor.run_doctor(cfg, client=FakeClient(error="down"), run=FakeRun()).lines
+
+    def test_what_it_says(self):
+        for body, line in (("def check(config):\n    return []\n", "ok   pack p"),
+                           ("def check(config):\n    return [f\"size is {config['size']}\", 'b']\n", "FAIL pack p: size is 4; b"),
+                           ("def check(config):\n    return config['gone']\n", "FAIL pack p: its check failed: KeyError: 'gone'")):
+            with self.subTest(line):
+                self.assertIn(line, self.lines(body))
+
+    def test_a_pack_without_one_has_no_line(self):
+        self.assertEqual([x for x in self.lines("", table="") if "pack p" in x], [])
+
+    def test_one_that_is_not_there_fails_the_load(self):
+        for table in ('[doctor]\ncheck = "adapters.own.gone"\n', '[doctor]\ncheck = "adapters.gone.check"\n', "[doctor]\ncheck = 3\n",
+                      '[doctor]\nchek = "adapters.own.check"\n', "doctor = 3\n"):
+            with self.subTest(table):
+                self.assertTrue(any(x.startswith("FAIL packs: ") for x in self.lines("def check(config):\n    return []\n", table)))
+
+
 if __name__ == "__main__":
     unittest.main()

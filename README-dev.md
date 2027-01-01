@@ -357,6 +357,10 @@ also be a table `{<kind> = "per_goal", default = "shared"}`, and an optional
 `Pack.config` is the merged config, and with a `[settings]` table the config is checked, `Pack.files` holds the
 texts it points to and `Pack.roles` the worker per role, with the instance's model in that worker's arguments
 (`apply_settings`). Without `cfg` a pack has its own defaults.
+A pack that was renamed lists its `old_names`: the instance's tables of those names are read below its own
+(`instance_tables`, used by `apply_settings` and by `ctx.pack_config`). Nothing else follows from an old name: stored goals,
+a pause and a trigger's cursor keep it, and the pack looks at them itself (`packs/autopilot/adapters/autopilot.py`).
+`[doctor] check` names a function of the pack, `check(config) -> [sentence]`, for `roci doctor` only (`cli/doctor.py`).
 
 ## The API and the CLI (`roci.api`, `roci.cli`, `bin/roci`) — T2
 

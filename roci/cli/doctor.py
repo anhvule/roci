@@ -173,6 +173,18 @@ def _instance(r, cfg) -> None:
             "keeps the first instance's " + ", ".join(shared) + "; give it its own")
 
 
+def _pack_check(r: Report, registry, pack) -> None:
+    """A pack's own `[doctor] check`: a function of its config that returns what is wrong, one sentence each."""
+    ref = ((getattr(pack, "raw", None) or {}).get("doctor") or {}).get("check")
+    if not ref:
+        return
+    try:
+        wrong = list(registry.load_class(ref, pack.name)(pack.config) or [])
+    except Exception as e:
+        wrong = [f"its check failed: {type(e).__name__}: {e}"]
+    r.check(f"pack {pack.name}", not wrong, "; ".join(wrong))
+
+
 def run_doctor(cfg, *, live: bool = False, client=None, run=None, secret=None, getme=None,
                python=None, registry_loader=None, read_text=None, err=None) -> Report:
     run = run or _run
@@ -207,6 +219,8 @@ def run_doctor(cfg, *, live: bool = False, client=None, run=None, secret=None, g
         r.check("packs", True, ", ".join(sorted(registry.packs)) or "none configured")
     except Exception as e:
         r.check("packs", False, str(e))
+    for p in registry.packs.values() if registry is not None else ():
+        _pack_check(r, registry, p)
 
     backends = cfg.runner.get("backends") or ["hc", "headless"]
     if "hc" in backends:

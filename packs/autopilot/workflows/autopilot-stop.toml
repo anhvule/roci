@@ -1,0 +1,17 @@
+# A bug investigation ended without "Fix it", and its Autopilot run waits at the Diagnosis gate for nobody. One goal for
+# each such gate: it sends the stop and ends. The effect looks once more, right before, whether a fix came after all.
+name = "autopilot-stop"
+title = "Stop an investigation at Autopilot"
+handles = ["autopilot-stop"]
+start = "send"
+manager = false
+announce = false
+
+[step.send]
+type = "wait"
+note = "Says stop at the Diagnosis gate."
+enter = ["autopilot.gate:stop"]
+for = ["effect.sent", "effect.failed"]
+do = "stopped"
+fires = ["telegram.send:auto"]
+moves = { "end.done" = "it is stopped, or was answered before", "end.dropped" = "Autopilot did not take it, and you were told" }

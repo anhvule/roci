@@ -1,0 +1,9 @@
+# Not a program: nothing is ever started from this file. A workflow has one start step and cannot branch before it, and a
+# goal of `autopilot-ticket` begins in one of two places. So it gets a job of this worker, and the hook `hand_over` moves it
+# on in the same pass of the core. `live = false`: no runner may take it.
+name = "autopilot"
+title = "Autopilot"
+role = "Marks a ticket that Autopilot works on. It runs nothing."
+backend = "headless"
+cap = 1
+live = false

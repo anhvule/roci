@@ -1,0 +1,51 @@
+{
+  "workflow": "autopilot-stop",
+  "goal": {
+    "title": "Stop APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "mark": "ccc333",
+      "investigation": "G-9"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "refused",
+          "said": "APP-7: not answered: x"
+        }
+      }
+    }
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.gate",
+      "payload": {
+        "arg": "stop",
+        "goal": "G-1"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "quiet": false,
+        "status": "problem"
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "end.dropped"
+    }
+  ],
+  "expect_goal": {
+    "state": "dropped",
+    "step": "end.dropped"
+  }
+}

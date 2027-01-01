@@ -1,0 +1,94 @@
+# Tickets that Autopilot builds (a separate tool: it starts the run, checks it and watches its PR). This pack asks
+# (`start`), follows (`status --json`) and carries the owner's answer (`answer`). Those three commands are all it knows of
+# Autopilot. How it works, and its limits: NOTES.md.
+# Loaded only by an instance that lists this folder in `[packs] paths`. Set the path there, under `[pack.autopilot]`.
+name = "autopilot"
+title = "Autopilot"
+description = "Have Autopilot turn a ticket into a draft PR, and follow it until it is delivered."
+version = "0.1.0"
+old_names = ["harness"]       # a home had it as a pack of its own: `[pack.harness]` is still read, under `[pack.autopilot]`
+intake = [
+  { kind = "autopilot-ticket", workflow = "autopilot-ticket", describe = "Build a ticket into a draft PR (inputs.ticket: the ticket id, such as APP-7; optional inputs.repo: its name, for the owner to read)" },
+]
+
+[config]
+autopilot = ""                # the full path of Autopilot's autopilot.py. There is no default: without it nothing is asked
+
+[doctor]
+check = "adapters.autopilot.check"
+
+[effect_titles]
+"autopilot.start" = "a build at Autopilot"
+"autopilot.answer" = "your answer to a build"
+"autopilot.look" = "a look at Autopilot's status"
+"autopilot.gate" = "your answer to a diagnosis"
+
+[[trigger]]
+name = "autopilot"
+class = "adapters.autopilot.AutopilotStatus"
+interval_s = 30
+
+# Both are the owner's own word, so they ask for no second tap. They stay dry runs until the instance
+# lists them in `[effects] live`.
+[[effect]]
+kind = "autopilot.start"
+class = "adapters.autopilot.AutopilotStart"
+policy = "auto"
+
+[[effect]]
+kind = "autopilot.answer"
+class = "adapters.autopilot.AutopilotAnswer"
+policy = "auto"
+
+# The button "I ran it, look again". It only reads. Until it is listed in `[effects] live`, the trigger's next poll does it.
+[[effect]]
+kind = "autopilot.look"
+class = "adapters.autopilot.AutopilotLook"
+policy = "auto"
+
+# The stop at a Diagnosis gate, for the workflow `autopilot-stop`. The owner's word was the end of the investigation.
+[[effect]]
+kind = "autopilot.gate"
+class = "adapters.investigate.AutopilotGate"
+policy = "auto"
+
+# Something happened to a ticket no goal follows: Autopilot picked it up by itself, or its PR went red
+# after its goal had ended.
+[[on_event]]
+name = "unfollowed"
+type = "autopilot.unfollowed"
+goal_kind = "autopilot-ticket"
+title = "{body.title}"
+subject = "autopilot:{body.ticket}"
+inputs = { ticket = "{body.ticket}", picked_up = "yes" }      # `picked_up`: it was not asked for, so `start` never runs
+links = { ticket = "{body.ticket}" }
+blocked_by = "own"
+guard = "nobody_follows"      # the owner may have asked for it a moment ago
+rate_scope = "row"
+per_hour = 20
+defer_hours = 24
+
+# A bug investigation ended without a fix, and Autopilot's run still waits at its Diagnosis gate.
+[[on_event]]
+name = "abandoned"
+type = "autopilot.abandoned"
+goal_kind = "autopilot-stop"
+title = "Stop {body.ticket} at Autopilot"
+subject = "autopilot-stop:{body.ticket}:{body.mark}"
+inputs = { ticket = "{body.ticket}", mark = "{body.mark}", investigation = "{body.investigation}" }
+blocked_by = "own"
+rate_scope = "row"
+per_hour = 20
+defer_hours = 24
+
+# About Autopilot itself, so it belongs to no ticket.
+[[on_event]]
+name = "note"
+type = "autopilot.note"
+goal_kind = "autopilot-note"
+title = "{body.title}"
+subject = "{event.key}"
+inputs = { title = "{body.title}", text = "{body.text}" }
+rate_scope = "row"
+per_hour = 20
+defer_hours = 24

@@ -1,0 +1,260 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: forward-port conflict in the cart: nothing to port, or bring it to main?",
+        "happened": "The Hotfix conflicts with main in the cart",
+        "blocking_question": {
+          "mark": "fff444",
+          "id": "forward-port",
+          "text": "forward-port conflict in the cart: nothing to port, or bring it to main?",
+          "choices": [
+            {
+              "text": "Nothing to port",
+              "means": "No second pull request. The Hotfix's own says that main does not need it."
+            },
+            {
+              "text": "Bring it to main",
+              "means": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "question.answered",
+      "source": "core",
+      "actor": "owner",
+      "question": "Q-1",
+      "body": {
+        "answer": "main has no summary screen",
+        "by": "you",
+        "source": "telegram"
+      }
+    },
+    {
+      "type": "you.tapped",
+      "source": "telegram",
+      "actor": "owner",
+      "goal": "G-1",
+      "body": {
+        "ref": "Q-2",
+        "option": "2",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "said": ""
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: forward-port conflict in the cart",
+        "happened": "The Hotfix conflicts with main in the cart",
+        "question": {
+          "mark": "aaa111",
+          "label": "Clear the wait"
+        },
+        "command": "git -C \"/w/my-app-port\" cherry-pick 1a2b3c4",
+        "repo": "my-app"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "fff444"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": true,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: forward-port conflict in the cart: nothing to port, or bring it to main?\n\nTo say why, reply to this card first. Your words then go with the button you tap.",
+        "options": [
+          {
+            "id": "1",
+            "label": "Nothing to port",
+            "effect": "No second pull request. The Hotfix's own says that main does not need it.",
+            "mark": "fff444",
+            "about": {
+              "detail": "APP-7 needs you: forward-port conflict in the cart: nothing to port, or bring it to main?",
+              "pr": null,
+              "question": null,
+              "happened": "The Hotfix conflicts with main in the cart",
+              "blocking_question": {
+                "mark": "fff444",
+                "id": "forward-port",
+                "text": "forward-port conflict in the cart: nothing to port, or bring it to main?",
+                "choices": [
+                  {
+                    "text": "Nothing to port",
+                    "means": "No second pull request. The Hotfix's own says that main does not need it."
+                  },
+                  {
+                    "text": "Bring it to main",
+                    "means": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "2",
+            "label": "Bring it to main",
+            "effect": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+          }
+        ]
+      }
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": true,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: forward-port conflict in the cart: nothing to port, or bring it to main?\n\nYour words go with the button you tap: \"main has no summary screen\"",
+        "options": [
+          {
+            "id": "1",
+            "label": "Nothing to port",
+            "effect": "No second pull request. The Hotfix's own says that main does not need it.",
+            "mark": "fff444",
+            "about": {
+              "detail": "APP-7 needs you: forward-port conflict in the cart: nothing to port, or bring it to main?",
+              "pr": null,
+              "question": null,
+              "happened": "The Hotfix conflicts with main in the cart",
+              "blocking_question": {
+                "mark": "fff444",
+                "id": "forward-port",
+                "text": "forward-port conflict in the cart: nothing to port, or bring it to main?",
+                "choices": [
+                  {
+                    "text": "Nothing to port",
+                    "means": "No second pull request. The Hotfix's own says that main does not need it."
+                  },
+                  {
+                    "text": "Bring it to main",
+                    "means": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+                  }
+                ]
+              },
+              "words": "main has no summary screen"
+            }
+          },
+          {
+            "id": "2",
+            "label": "Bring it to main",
+            "effect": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.answer",
+      "key": "Q-2:answer",
+      "payload": {
+        "ticket": "APP-7",
+        "question": "Q-2",
+        "mark": "fff444",
+        "choice": 2,
+        "words": "main has no summary screen"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Your answer to APP-7 went through",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "aaa111"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false
+      }
+    }
+  ],
+  "expect_goal": {
+    "state": "waiting_you",
+    "step": "following"
+  }
+}
