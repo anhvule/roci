@@ -1,0 +1,198 @@
+{
+  "version": 1,
+  "looping": false,
+  "tickets": [
+    {
+      "id": "APP-10",
+      "repo": "my-app",
+      "status": "claimed"
+    },
+    {
+      "id": "APP-11",
+      "repo": "my-app",
+      "status": "dispatched"
+    },
+    {
+      "id": "APP-12",
+      "repo": "my-app",
+      "status": "running",
+      "detail": "APP-12 not verified https://x/12: sent back to the run",
+      "pr": "https://x/12",
+      "happened": "The Verifier did not pass the pull request and sent it back to the run: V1-F1 P1 open",
+      "command": "harness owner-token APP-12 dismiss V1-F1 --note \"<why>\" && harness verify APP-12 --dismiss V1-F1"
+    },
+    {
+      "id": "APP-13",
+      "repo": "my-app",
+      "status": "running",
+      "detail": "APP-13 running",
+      "verifying": {
+        "since": "2026-12-29T10:00:00+08:00"
+      }
+    },
+    {
+      "id": "APP-14",
+      "repo": "my-app",
+      "title": "Add a greeting",
+      "status": "blocked",
+      "detail": "APP-14 needs you: pick a colour",
+      "pr": "https://x/14",
+      "usage": {
+        "tokens": 1200000,
+        "seconds": 5400
+      },
+      "happened": "pick a colour",
+      "question": {
+        "mark": "0190eb83c199",
+        "verb": "clear",
+        "label": "Clear the wait",
+        "means": "The run goes on. The tap tells it no more than that."
+      }
+    },
+    {
+      "id": "APP-15",
+      "repo": "my-app",
+      "status": "blocked",
+      "detail": "APP-15 needs you: TEST_FAIL 3 in a row. Last evidence: boom",
+      "happened": "The tests failed 3 times in a row (TEST_FAIL), so the run stopped",
+      "evidence": "boom",
+      "question": {
+        "mark": "135f08147306",
+        "verb": "clear",
+        "label": "Allow one more try",
+        "means": "The run goes on and may try one more time. If that fails too, it stops and asks again."
+      }
+    },
+    {
+      "id": "APP-16",
+      "repo": "my-app",
+      "status": "blocked",
+      "detail": "APP-16 needs you: Q1: Which release branch does the fix go to?",
+      "happened": "Q1: Which release branch does the fix go to?",
+      "blocking_question": {
+        "mark": "4d48ead21257",
+        "id": "Q1",
+        "text": "Which release branch does the fix go to?",
+        "choices": [
+          {
+            "text": "release/1.4",
+            "owner_said": "task/APP-19/clarify.md Q1: \"release/1.4\""
+          },
+          {
+            "text": "release/1.5"
+          }
+        ]
+      }
+    },
+    {
+      "id": "APP-17",
+      "repo": "my-app",
+      "status": "blocked",
+      "detail": "APP-17 needs you: forward-port conflict in greet.py: nothing to port, or bring it to main?",
+      "happened": "The Hotfix conflicts with main in greet.py",
+      "blocking_question": {
+        "mark": "b115107ca132",
+        "id": "forward-port",
+        "text": "forward-port conflict in greet.py: nothing to port, or bring it to main?",
+        "choices": [
+          {
+            "text": "Nothing to port",
+            "means": "No second pull request. The Hotfix's own says that main does not need it."
+          },
+          {
+            "text": "Bring it to main",
+            "means": "You resolve the conflict by hand, and a second pull request carries the Hotfix to main."
+          }
+        ]
+      }
+    },
+    {
+      "id": "APP-18",
+      "repo": "my-app",
+      "status": "blocked",
+      "detail": "APP-18 needs you: diagnosis",
+      "verdict": "fix",
+      "happened": "The Diagnosis is ready, and the run waits for your go, redirect or stop",
+      "gate": "waiting",
+      "gate_mark": "dd40b284a1e3",
+      "result": "/repos/my-app/task/APP-18/result.json"
+    },
+    {
+      "id": "APP-19",
+      "repo": "my-app",
+      "status": "running",
+      "detail": "APP-19 running",
+      "verdict": "fix",
+      "gate": "answered",
+      "result": "/repos/my-app/task/APP-19/result.json"
+    },
+    {
+      "id": "APP-20",
+      "repo": "my-app",
+      "status": "delivered",
+      "detail": "APP-20 delivered https://x/20",
+      "pr": "https://x/20"
+    },
+    {
+      "id": "APP-21",
+      "repo": "my-app",
+      "status": "delivered",
+      "detail": "APP-21 delivered · Verdict not-code",
+      "verdict": "not-code"
+    },
+    {
+      "id": "APP-22",
+      "repo": "my-app",
+      "status": "cleaning",
+      "detail": "APP-22 merged: cleaning up",
+      "pr": "https://x/22"
+    },
+    {
+      "id": "APP-23",
+      "repo": "my-app",
+      "status": "cleaned",
+      "detail": "APP-23 cleaned",
+      "pr": "https://x/23"
+    },
+    {
+      "id": "APP-24",
+      "repo": "my-app",
+      "status": "failed",
+      "detail": "APP-24 failed at dispatch: tmux down",
+      "command": "autopilot reset APP-24"
+    },
+    {
+      "id": "APP-25",
+      "repo": "my-app",
+      "status": "lost",
+      "detail": "APP-25 lost: agent gone before a PR",
+      "command": "autopilot reset APP-25"
+    },
+    {
+      "id": "APP-26",
+      "repo": "my-app",
+      "status": "adopted"
+    }
+  ],
+  "refusals": [
+    {
+      "id": "APP-30",
+      "reasons": [
+        "no-repo"
+      ]
+    }
+  ],
+  "requests": [
+    {
+      "id": "APP-31",
+      "asked_at": "2026-12-29T23:40:00+08:00",
+      "waits_for": "repo-cap-ios",
+      "waits_for_loop": true
+    },
+    {
+      "id": "APP-32",
+      "asked_at": "2026-12-29T23:40:00+08:00",
+      "waits_for_loop": true
+    }
+  ]
+}
