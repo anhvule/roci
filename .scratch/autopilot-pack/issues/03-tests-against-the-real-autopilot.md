@@ -1,6 +1,6 @@
 # 03 — The tests that need a real Autopilot have a place CI can live with
 
-Status: ready-for-agent
+Status: claimed
 Type: task
 Blocked by: 02
 
