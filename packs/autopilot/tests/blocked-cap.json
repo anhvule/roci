@@ -1,0 +1,107 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: TEST_FAIL 4 in a row. Last evidence: IDETestOperationsObserverDebug: 29 sec",
+        "question": {
+          "mark": "aaa111",
+          "label": "Allow one more try",
+          "means": "The run goes on and may try one more time. If that fails too, it stops and asks again."
+        },
+        "happened": "The tests failed 4 times in a row (TEST_FAIL), so the run stopped"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "aaa111"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: The tests failed 4 times in a row (TEST_FAIL), so the run stopped",
+        "options": [
+          {
+            "id": "1",
+            "label": "Allow one more try",
+            "mark": "aaa111",
+            "effect": "The run goes on and may try one more time. If that fails too, it stops and asks again.",
+            "about": {
+              "detail": "APP-7 needs you: TEST_FAIL 4 in a row. Last evidence: IDETestOperationsObserverDebug: 29 sec",
+              "pr": null,
+              "question": {
+                "mark": "aaa111",
+                "label": "Allow one more try",
+                "means": "The run goes on and may try one more time. If that fails too, it stops and asks again."
+              },
+              "happened": "The tests failed 4 times in a row (TEST_FAIL), so the run stopped"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expect_goal": {
+    "state": "waiting_you",
+    "step": "following"
+  }
+}

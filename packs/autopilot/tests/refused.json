@@ -1,0 +1,50 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "refused",
+          "said": "APP-7: will not start [no-label]"
+        }
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "SetGoalState",
+      "state": "parked",
+      "reason": "Autopilot will not build APP-7: will not start [no-label]"
+    }
+  ],
+  "expect_goal": {
+    "state": "parked",
+    "step": "asking"
+  }
+}

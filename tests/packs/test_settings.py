@@ -78,6 +78,19 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((p.config, p.roles, p.files),
                          ({"anything": {"goes": "here"}, "models": {"x": "y"}}, {}, {}))
 
+    def test_a_pack_reads_the_config_of_a_name_it_had_before(self):
+        self.write("p/pack.toml", 'old_names = ["q", "r"]\n' + PACK)
+        reg = self.load("[pack.q]\nsize = 5\nmore = 1\n[pack.r]\nmore = 2\n[pack.p]\nsize = 4")
+        self.assertEqual({k: reg.pack("p").config[k] for k in ("size", "more")}, {"size": 4, "more": 1})
+        self.assertEqual(self.load("[pack.r]\nsize = 5").pack("p").config["size"], 5)
+        self.rejects('[pack.q]\nsize = "x"', "home.toml: pack.q.size: must be a whole number")
+        self.rejects('[pack.p]\nsize = "x"\n[pack.q]\nsize = 5', "home.toml: pack.p.size: must be a whole number")
+
+    def test_old_names_must_be_a_list_of_names(self):
+        for bad in ('"q"', "[3]", '[""]', '["p"]'):
+            self.write("p/pack.toml", f"old_names = {bad}\n" + PACK)
+            self.rejects("", "pack.toml: old_names: ")
+
     def test_a_role_with_a_model_runs_on_it_and_the_others_do_not(self):
         reg = self.load('[pack.p.models]\nreader = "cheap"')
         self.assertEqual(self.model(reg, "w", "reader"), ("cheap", ["--x", "--model", "cheap"]))

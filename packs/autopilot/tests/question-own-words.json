@@ -1,0 +1,185 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: Q1: Which release branch should the Hotfix PR target?",
+        "happened": "Q1: Which release branch should the Hotfix PR target?",
+        "blocking_question": {
+          "mark": "eee555",
+          "id": "Q1",
+          "text": "Which release branch should the Hotfix PR target?",
+          "choices": [
+            {
+              "text": "release/summer",
+              "owner_said": "task/adhoc-old/inputs 3: \"Hotfixes go to release/summer\""
+            },
+            {
+              "text": "release/spring"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "question.answered",
+      "source": "core",
+      "actor": "owner",
+      "question": "Q-1",
+      "body": {
+        "answer": " release/autumn,\n please ",
+        "by": "you",
+        "source": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "said": ""
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "eee555"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": true,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: Which release branch should the Hotfix PR target?",
+        "options": [
+          {
+            "id": "1",
+            "label": "release/summer",
+            "effect": "Your own earlier answer, from task/adhoc-old/inputs 3: \"Hotfixes go to release/summer\"",
+            "mark": "eee555",
+            "about": {
+              "detail": "APP-7 needs you: Q1: Which release branch should the Hotfix PR target?",
+              "pr": null,
+              "question": null,
+              "happened": "Q1: Which release branch should the Hotfix PR target?",
+              "blocking_question": {
+                "mark": "eee555",
+                "id": "Q1",
+                "text": "Which release branch should the Hotfix PR target?",
+                "choices": [
+                  {
+                    "text": "release/summer",
+                    "owner_said": "task/adhoc-old/inputs 3: \"Hotfixes go to release/summer\""
+                  },
+                  {
+                    "text": "release/spring"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "2",
+            "label": "release/spring"
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.answer",
+      "key": "Q-1:answer",
+      "payload": {
+        "ticket": "APP-7",
+        "question": "Q-1",
+        "mark": "eee555",
+        "words": "release/autumn, please"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Your answer to APP-7 went through",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

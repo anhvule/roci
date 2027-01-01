@@ -1,0 +1,83 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "APP-7 at Autopilot",
+    "inputs": {
+      "ticket": "APP-7",
+      "picked_up": "yes"
+    }
+  },
+  "events": [
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 CI red: unit",
+        "pr": "https://github.com/o/r/pull/12"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "delivered",
+        "pr": "https://github.com/o/r/pull/12"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "APP-7 needs you",
+        "quiet": false
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "APP-7 is delivered"
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "end.done"
+    },
+    {
+      "type": "SetGoalState",
+      "state": "done"
+    }
+  ],
+  "expect_goal": {
+    "state": "done"
+  }
+}

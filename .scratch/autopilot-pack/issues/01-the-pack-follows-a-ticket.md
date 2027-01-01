@@ -1,6 +1,6 @@
 # 01 — The pack `autopilot` asks for a ticket, follows it and carries the owner's answer
 
-Status: ready-for-agent
+Status: claimed
 Type: task
 
 Read `../spec.md` first: its rules hold here.

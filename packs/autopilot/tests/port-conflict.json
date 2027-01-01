@@ -1,0 +1,129 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: Forward-port conflict",
+        "question": {
+          "mark": "aaa111",
+          "label": "Clear the wait",
+          "means": "The run tries again. The tap resolves no conflict: do that first."
+        },
+        "happened": "The Hotfix conflicts with main in the cart",
+        "command": "git -C \"/w/my-app-port\" cherry-pick 1a2b3c4",
+        "repo": "my-app"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "aaa111"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: The Hotfix conflicts with main in the cart\n\nThis takes a command in your terminal, in the repo my-app:\n`git -C \"/w/my-app-port\" cherry-pick 1a2b3c4`",
+        "options": [
+          {
+            "id": "1",
+            "label": "Clear the wait",
+            "mark": "aaa111",
+            "effect": "The run tries again. The tap resolves no conflict: do that first.",
+            "about": {
+              "detail": "APP-7 needs you: Forward-port conflict",
+              "pr": null,
+              "question": {
+                "mark": "aaa111",
+                "label": "Clear the wait",
+                "means": "The run tries again. The tap resolves no conflict: do that first."
+              },
+              "happened": "The Hotfix conflicts with main in the cart",
+              "command": "git -C \"/w/my-app-port\" cherry-pick 1a2b3c4",
+              "repo": "my-app"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "WithdrawQuestion",
+      "question": "Q-1"
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}
