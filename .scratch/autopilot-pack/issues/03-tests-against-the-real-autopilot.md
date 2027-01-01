@@ -60,7 +60,7 @@ script in `tests/live/`. The pack's code did not change.
   that pack itself (`6123883`, `53b4a1b` and `fd9d186` of the home's repo), with example names.
 - Their goals are of the kind `autopilot-ticket`, for tickets that Autopilot had picked up. The source's tests asked for the ticket with
   `harness-build`, which stays in the home. For the loop this means: the ticket was reset and asked for again in a terminal.
-- The source's class `Cairn` was not brought. It tests the builds of the one project that stays in the home.
+- One test class of the source was not brought: it tests the builds of the one project that stays in the home.
 
 **How it was shown**
 
