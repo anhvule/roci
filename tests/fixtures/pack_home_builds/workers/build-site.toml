@@ -1,0 +1,7 @@
+name = "build-site"
+title = "Build the site"
+backend = "headless"
+agents = ["claude"]
+cap = 1
+live = false
+kickoff = "Build {ticket}"

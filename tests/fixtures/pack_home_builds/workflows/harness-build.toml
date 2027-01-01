@@ -1,0 +1,33 @@
+# As the old pack of a home has it. `run` is for the project the home builds itself. Any other ticket leaves it at once for `asking`.
+name = "harness-build"
+handles = ["harness-build"]
+start = "run"
+manager = false
+
+[step.run]
+type = "job"
+worker = "@route"
+do = "hand_over"
+moves = { asking = "at once, when Autopilot builds the ticket" }
+on.ok = "end.done"
+on.partial = "end.parked"
+on.failed = "end.parked"
+on.lost = "end.parked"
+
+[step.asking]
+type = "wait"
+note = "Asks Autopilot for the ticket."
+enter = ["autopilot.start"]
+for = ["effect.sent", "effect.failed", "goal.state", "autopilot.ticket"]
+do = "follow"
+fires = ["telegram.send:auto"]
+moves = { following = "Autopilot took the request, or has the ticket already", "end.done" = "another goal follows this ticket" }
+
+# No time limit: a build may take days.
+[step.following]
+type = "wait"
+note = "Waits for as long as Autopilot works on the ticket."
+for = ["autopilot.ticket", "you.tapped", "question.answered", "effect.sent", "effect.failed", "goal.state"]
+do = "follow"
+fires = ["telegram.send:auto", "autopilot.answer:auto", "autopilot.look:auto"]
+moves = { asking = "you resumed it after it was parked", "end.done" = "delivered, or the ticket is yours" }

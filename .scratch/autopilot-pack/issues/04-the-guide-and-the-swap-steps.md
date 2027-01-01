@@ -1,6 +1,6 @@
 # 04 — The guides name the built-in pack, and a home with the old pack has its swap steps
 
-Status: ready-for-agent
+Status: claimed
 Type: task
 Blocked by: 03
 
