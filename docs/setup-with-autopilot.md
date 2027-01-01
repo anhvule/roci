@@ -18,11 +18,10 @@ the Roci home is `~/my-roci` with the instance `mine`, and Autopilot is loaded f
 | The harness | One run: builds one ticket into a draft pull request, under the repo's own rules | `.harness/` in the repo |
 | Autopilot | The loop: picks ready tickets, starts runs, verifies each claim, watches the pull request | `~/.harness/autopilot/` |
 | Roci | Your desk: cards in Telegram and on the board, the bug and feature workflows, your answers | the instance's `state_dir` |
-| The bridge pack | A Roci pack that asks Autopilot (`start`), follows it (`status --json`) and answers it (`answer`) | a pack in your Roci home |
+| The pack `autopilot` | The part of Roci that asks Autopilot (`start`), follows it (`status --json`) and answers it (`answer`) | the instance's `state_dir` |
 
-The bridge pack is not in either repo yet. Until it is a built-in pack of the core, copy it from a
-home that has one (step 6). The plan for that move is
-`.scratch/autopilot-pack/spec.md`.
+The pack `autopilot` is built into Roci and off until you list it (step 6). One clone of each repo is
+all you need.
 
 ## What you need first
 
@@ -122,8 +121,12 @@ runner are started. In short:
 ~/my-roci/
   core/                  a clone of the Roci repo
   instance/mine.toml     the config
-  packs/                 your own packs
+  packs/                 your own packs, if you write any
 ```
+
+In the config, set `name = "mine"` under `[instance]`, and under `[api]` a port that no other instance
+uses, such as `port = 7631`. The default port belongs to an instance named `roci`, and `roci doctor`
+fails when another one keeps it.
 
 Store the tokens once:
 
@@ -135,29 +138,29 @@ security add-generic-password -s roci-jira -a roci -w
 security add-generic-password -s mine-telegram -a roci -w
 ```
 
-## 6. Add the bridge pack
+## 6. Switch on the pack `autopilot`
 
-Copy the bridge pack from a home that has one into `~/my-roci/packs/harness`. A copy still holds
-the first home's path to Autopilot in its `pack.toml`, so set your own in the instance config, which
-wins over the pack's value:
+The pack comes with Roci, so nothing is copied. It needs two things in the instance config: its folder
+`../core/packs/autopilot` in the list `paths` (step 7), and the full path of Autopilot's
+`autopilot.py`, which has no default:
 
 ```toml
-[pack.harness]
+[pack.autopilot]
 autopilot = "/Users/you/code/autopilot-main/autopilot/autopilot.py"
 ```
 
-A copied pack may also hold workflows and workers for the first home's own projects. Leave them
-alone: they do nothing until something asks for them. Once the pack is built into the core, nothing
-is copied and only this key is set.
+What the pack does, its other keys and its limits are in `BUILD-WORKFLOWS.md`, "Building tickets with
+Autopilot".
 
 ## 7. The instance config
 
-Add the packs, the live effects and one table for each repo. Every effect that is not listed under
-`live` is a dry run: it is logged and nothing happens outside Roci.
+Add the packs, the live effects and one table for each repo. `[packs]` and `[effects]` are in the
+minimal config already: put these in their place. Every effect that is not listed under `live` is a
+dry run: it is logged and nothing happens outside Roci.
 
 ```toml
 [packs]
-paths = ["../core/packs/core", "../core/packs/jira", "../core/packs/bug", "../core/packs/feature", "../packs/harness"]
+paths = ["../core/packs/core", "../core/packs/jira", "../core/packs/bug", "../core/packs/feature", "../core/packs/autopilot"]
 
 [effects]
 live = ["telegram.send", "jira.create", "jira.update",
@@ -165,7 +168,7 @@ live = ["telegram.send", "jira.create", "jira.update",
         "autopilot.investigate", "autopilot.gate"]
 
 [telegram]
-user_id  = 123456789
+user_id  = 123456789           # leave this line out if you want no cards on your phone
 keychain = "mine-telegram"
 
 [pack.jira]
@@ -173,7 +176,7 @@ site  = "https://your-site.atlassian.net"
 email = "you@example.com"
 ```
 
-For bugs, the core's pack `bug` diagnoses and the bridge pack has Autopilot reproduce and fix
+For bugs, the pack `bug` diagnoses and the pack `autopilot` has Autopilot reproduce and fix
 (`BUILD-WORKFLOWS.md`, "Investigating a bug" and "Your own investigator"):
 
 ```toml
@@ -205,7 +208,7 @@ repo = "{repo}"
 release = "{release}"
 issue = "{issue}"
 
-[pack.harness.investigate.my-app]
+[pack.autopilot.investigate.my-app]
 project = "APP"                # the Jira project the bug's ticket is created in
 reality = { "The app's entry point" = "Sources/App.swift:1" }
 ```
@@ -221,24 +224,30 @@ branch = "main"
 check  = "<the command that runs the repo's tests>"
 ```
 
-## 8. Check, then start
+## 8. Start Roci, check, then start the loop
 
-Each of these must pass before the first real ticket:
+Start Roci's core and runner as `BUILD-WORKFLOWS.md`, section 3, says, from a terminal of your own and
+not from an agent session: Autopilot takes no answer from a Roci that an agent session started.
+
+Then check. Each of these must pass before the first real ticket:
 
 ```bash
 python3 ~/code/autopilot-main/autopilot/autopilot.py check
 ```
 
 ```bash
-ROCI_CONFIG=~/my-roci/instance/mine.toml python3 ~/my-roci/core/bin/roci doctor --live
+python3 ~/my-roci/core/bin/roci test ~/my-roci/core/packs/autopilot --with ~/my-roci/core/packs/core
 ```
 
 ```bash
-python3 ~/my-roci/core/bin/roci test ~/my-roci/packs/harness --with ~/my-roci/core/packs/core
+ROCI_CONFIG=~/my-roci/instance/mine.toml python3 ~/my-roci/core/bin/roci doctor --live
 ```
 
-Start Roci's core and runner as `BUILD-WORKFLOWS.md` says. Then start the Autopilot loop yourself,
-in a terminal tab of its own, and leave it open:
+`roci doctor` asks the running core, so start the core first, and give it two minutes: a trigger that
+has not polled yet is a failed check. On a machine without Tailscale the check `tailnet route` fails,
+and only that one may: it is about opening the board from another device.
+
+Last, start the Autopilot loop yourself, in a terminal tab of its own, and leave it open:
 
 ```bash
 python3 ~/code/autopilot-main/autopilot/autopilot.py run

@@ -1,0 +1,8 @@
+# What a home keeps of its own pack `harness` after it swapped to the built-in pack `autopilot`: the workflow `harness-build`, its
+# hooks and the worker of the one project it builds itself. The trigger and the effects are the built-in pack's.
+name = "builds"
+title = "Builds of this home"
+version = "0.1.0"
+intake = [
+  { kind = "harness-build", workflow = "harness-build", describe = "Build a ticket into a draft PR (inputs.ticket, and inputs.repo = site for the site)" },
+]
