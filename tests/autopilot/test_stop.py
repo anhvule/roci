@@ -1,75 +1,16 @@
-"""The stop at a Diagnosis gate, and what the trigger says of a ticket an investigation of ours has. The investigator, the
-fixer and the bug investigation above them are stand-ins here: a small pack whose goals of those kinds only wait."""
-import importlib.util
+"""The stop at a Diagnosis gate, and what the trigger says of a ticket an investigation of ours has."""
 import os
-import shutil
-import tempfile
 import types
 import unittest
 
 from roci import ids
-from roci.engine.core import goal_created_event
-from roci.model import Event
 
-from .world import LIVE, PACK, PORT, PR, Q1, World, asks, blocked, ticket, unapproved
-
-WITH_GATE = LIVE.replace("]", ', "autopilot.gate"]')
-WAITS = '''name = "{0}"
-handles = ["{0}"]
-start = "{1}"
-manager = false
-announce = false
-[step.{1}]
-type = "wait"
-for = ["goal.said"]
-on."goal.said" = "end.done"
-'''
+from .bugs import LIVE, Bugs, gate, module
+from .world import PACK, PORT, PR, Q1, World, asks, blocked, ticket, unapproved
 
 
 def adapter():
-    spec = importlib.util.spec_from_file_location("new_autopilot", os.path.join(PACK, "adapters", "autopilot.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def gate(mark="ccc333", status="blocked", **more):
-    """An investigation at its Diagnosis gate."""
-    return ticket(status, **{"detail": "APP-7 needs you: diagnosis", "gate": "waiting", "gate_mark": mark, "verdict": "fix",
-                             "result": "/run/task/APP-7/result.json", **more})
-
-
-class Bugs(World):
-    def __init__(self, test, live=WITH_GATE):
-        folder = tempfile.mkdtemp()
-        test.addCleanup(shutil.rmtree, folder)
-        os.mkdir(os.path.join(folder, "workflows"))
-        with open(os.path.join(folder, "pack.toml"), "w", encoding="utf-8") as f:
-            f.write('name = "bugs"\n')
-        for kind, step in (("bug-investigation", "fixing"), ("autopilot-investigate", "following"), ("autopilot-fix", "following")):
-            with open(os.path.join(folder, "workflows", kind + ".toml"), "w", encoding="utf-8") as f:
-                f.write(WAITS.format(kind, step))
-        super().__init__(test, live=live, packs=[folder])
-        self.poll(2)
-
-    def make(self, kind, parent=None, facts=None, **inputs):
-        gid = self.store.record(goal_created_event(self.registry, kind, kind, inputs=inputs, parent=parent, facts=facts, source="test",
-                                                   ts=self.now)).goal
-        self.settle()
-        return gid
-
-    def state(self, gid, state):
-        self.store.record(Event("goal.state", {"state": state, "reason": "test"}, source="cli", actor="owner", goal=gid, ts=self.now))
-        self.settle()
-
-    def at_gate(self, ticket="APP-7", asked=True, parent=None):
-        """An investigation has reported, and Autopilot's run waits at its gate."""
-        self.parent = parent or self.make("bug-investigation")
-        goal = self.make("autopilot-investigate", self.parent, {"ticket": ticket, **({"asked": True} if asked else {})})
-        self.status(gate())
-        self.poll()
-        self.state(goal, "done")
-        return goal
+    return module(os.path.join(PACK, "adapters", "autopilot.py"), "new_autopilot")
 
 
 class TheStop(unittest.TestCase):
@@ -109,12 +50,13 @@ class TheStop(unittest.TestCase):
 
     def test_never_when_a_fixer_exists(self):
         self.w.at_gate()
+        self.w.say("answer", err="APP-7: not answered: x\n", code=1)       # so the gate still waits
         g = self.w.make("autopilot-fix", self.w.parent)
         self.w.state(self.w.parent, "done")
         self.w.poll(3)
         self.w.state(g, "dropped")
         self.w.poll(3)
-        self.assertEqual((self.w.calls("answer"), self.w.goals("autopilot-stop")), ([], []))
+        self.assertEqual(([c[7] for c in self.w.calls("answer")], self.w.goals("autopilot-stop")), (["go"], []))
 
     def test_a_fixer_that_comes_before_the_command_holds_it(self):
         self.w.at_gate()
@@ -123,17 +65,20 @@ class TheStop(unittest.TestCase):
         self.w.make("autopilot-fix", self.w.parent)
         self.w.state(self.w.parent, "done")
         self.w.pause("autopilot", False)
-        self.assertEqual((self.w.goal(g)[0], self.w.calls("answer")), ("done", []))
+        self.assertEqual(self.w.goal(g)[0], "done")
+        self.assertEqual([c[7] for c in self.w.calls("answer")], ["go"])
 
     def test_never_for_a_ticket_no_investigation_of_ours_started(self):
-        bug = self.w.make("bug-investigation")
+        bug = self.w.bug()
         self.w.status(gate())
         self.w.poll(2)
         self.w.state(bug, "done")
         self.w.poll(3)
         self.assertEqual(self.w.calls("answer"), [])
+        self.w.say("start", err="APP-7: will not start [x]\n", code=1)
         self.w.status()
-        self.w.at_gate(asked=False)                         # Autopilot refused it, and then the owner started it by hand
+        self.w.following()                                  # Autopilot refused it, and then the owner starts it by hand
+        self.w.status(gate())
         self.w.state(self.w.parent, "dropped")
         self.w.poll(3)
         self.assertEqual((self.w.calls("answer"), self.w.goals("autopilot-stop")), ([], []))
@@ -153,15 +98,6 @@ class TheStop(unittest.TestCase):
         self.w.poll(3)
         self.assertEqual([c[3] for c in self.w.calls("answer")], ["ccc333", "ddd444"])
 
-    def test_each_gate_of_the_investigation_is_stopped(self):
-        self.w.at_gate()
-        self.w.at_gate("APP-8", parent=self.w.parent)
-        self.w.status(gate(), gate(mark="eee555", id="APP-8"))
-        self.w.poll()
-        self.w.state(self.w.parent, "done")
-        self.w.poll(3)
-        self.assertEqual(sorted(c[1:4:2] for c in self.w.calls("answer")), [["APP-7", "ccc333"], ["APP-8", "eee555"]])
-
     def test_a_stop_that_fails_is_told_once(self):
         for canned in (dict(err="APP-7: not answered: x y\n", code=1), dict(err="usage\n", code=2)):
             with self.subTest(canned):
@@ -180,7 +116,7 @@ class TheStop(unittest.TestCase):
                 self.assertEqual(w.titles()[-1], "APP-7 is delivered")
 
     def test_a_stop_that_is_not_switched_on_is_told_once(self):
-        w = Bugs(self, live=LIVE)
+        w = Bugs(self, live=LIVE.replace(', "autopilot.gate"', ""))
         w.at_gate()
         n = len(w.sent)
         w.state(w.parent, "done")
@@ -188,10 +124,29 @@ class TheStop(unittest.TestCase):
         self.assertEqual((w.titles()[n:], w.calls("answer")), (["APP-7 still waits at Autopilot"], []))
         self.assertIn("autopilot.gate is not switched on", w.sent[-1]["text"])
 
+    def test_without_a_parent_there_is_no_end_to_stop_at(self):
+        g = self.w.make("autopilot-investigate", repo="shop", release="4.2.0", tag="v4.2.0", diagnosis=self.w.diagnosis, observation="x")
+        self.w.allow()
+        self.w.at_gate(g)
+        self.w.poll(3)
+        self.assertEqual((self.w.goal(g)[0], self.w.calls("answer")), ("done", []))
+
+    def test_each_gate_of_the_investigation_is_stopped(self):
+        self.w.at_gate()
+        self.w.investigate(self.w.parent)
+        self.w.allow()
+        self.w.status(gate(), gate(mark="eee555", id="APP-8", result=self.w.result_file()))
+        self.w.poll()
+        self.w.state(self.w.parent, "done")
+        self.w.poll(3)
+        self.assertEqual(sorted(c[1:4:2] for c in self.w.calls("answer")), [["APP-7", "ccc333"], ["APP-8", "eee555"]])
+
     def test_an_answer_that_was_there_first_is_no_failure(self):
         self.w.at_gate()
         n = len(self.w.sent)
         self.w.say("answer", err="APP-7: too late\n", code=3)
+        self.w.status(gate(mark="ccc333"))
+        self.w.canned["answer"]["code"] = 3
         self.w.state(self.w.parent, "done")
         self.w.poll(2)
         self.assertEqual((self.w.titles()[n:], len(self.w.calls("answer"))), ([], 1))
@@ -209,21 +164,23 @@ class TheStop(unittest.TestCase):
     def test_a_restart_between_the_event_and_the_command_sends_one(self):
         self.w.at_gate()
         self.w.state(self.w.parent, "done")
-        slot, = self.w.triggers.slots
+        slot, = [s for s in self.w.triggers.slots if s.pack == "autopilot"]
         self.w.triggers.poll(slot, self.w.now)
         self.w.restart()
         self.w.settle()
         self.w.poll(3)
         self.assertEqual(len(self.w.calls("answer")), 1)
 
-    def test_the_gate_takes_nothing_but_a_stop(self):
-        """A `go` of a fix that an older pack left pending must never become a stop."""
+    def test_the_gate_takes_a_go_or_a_stop_and_nothing_else(self):
+        """A word this pack does not know must never become a stop."""
         sends = self.w.registry.load_class("adapters.investigate.AutopilotGate", "autopilot")()
         self.w.at_gate()
         self.w.state(self.w.parent, "done")
-        goal = self.w.make("autopilot-fix", ticket="APP-7", mark="ccc333", investigation=self.w.parent)
+        self.w.pause("autopilot")
+        goal = self.w.make("autopilot-stop", ticket="APP-7", mark="ccc333", investigation=self.w.parent)
         ctx = self.w.ctx.child("effect", self.w.registry.pack("autopilot"))
-        self.assertEqual(sends.send({"goal": goal, "arg": "go"}, ctx)["outcome"], "broken")
+        for arg in ("clear", "", None):
+            self.assertEqual(sends.send({"goal": goal, "arg": arg}, ctx)["outcome"], "broken")
         self.assertEqual(self.w.calls("answer"), [])
 
 
@@ -260,7 +217,7 @@ class OtherTickets(unittest.TestCase):
 
     def test_while_the_goal_works_there_is_no_other(self):
         w = Bugs(self)
-        w.make("autopilot-investigate", facts={"ticket": "APP-7", "asked": True})
+        w.following()
         for s in (ticket("claimed"), ticket("running"), blocked(Q1), ticket("running"), gate()):
             w.status(s)
             w.poll()

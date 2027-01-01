@@ -1,0 +1,30 @@
+{
+  "workflow": "autopilot-investigate",
+  "config": {},
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "repo": "shop",
+      "release": "4.2.0",
+      "tag": "v4.2.0",
+      "good_release": "4.1.0",
+      "good_tag": "v4.1.0",
+      "diagnosis": "/s/diagnosis.md",
+      "observation": "The app closes.",
+      "investigation": "G-9"
+    }
+  },
+  "events": [],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "SetGoalState",
+      "state": "parked",
+      "reason": "Roci does not know how to make a ticket for shop: add [pack.autopilot.investigate.shop] to the instance config and restart Roci."
+    }
+  ],
+  "expect_goal": {
+    "state": "parked",
+    "step": "ticket"
+  }
+}

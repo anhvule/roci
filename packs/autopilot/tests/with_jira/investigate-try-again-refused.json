@@ -1,0 +1,193 @@
+{
+  "workflow": "autopilot-investigate",
+  "packs": [
+    "jira"
+  ],
+  "config": {
+    "investigate": {
+      "shop": {
+        "project": "APP",
+        "reality": {
+          "The cart": "Sources/Cart.swift:1"
+        }
+      }
+    }
+  },
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "repo": "shop",
+      "release": "4.2.0",
+      "tag": "v4.2.0",
+      "good_release": "4.1.0",
+      "good_tag": "v4.1.0",
+      "diagnosis": "/s/diagnosis.md",
+      "observation": "The app closes.",
+      "investigation": "G-9"
+    }
+  },
+  "events": [
+    {
+      "type": "you.tapped",
+      "source": "telegram",
+      "actor": "owner",
+      "body": {
+        "ref": "E-1",
+        "option": "send",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "created": [
+            {
+              "ref": "1",
+              "ticket": "APP-7",
+              "url": "https://x.example/browse/APP-7"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-2",
+        "result": {
+          "updated": "https://x.example/browse/APP-7"
+        }
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "refused",
+          "said": "APP-7: will not start [no-ready-marker]"
+        }
+      }
+    },
+    {
+      "type": "goal.state",
+      "source": "core",
+      "goal": "G-1",
+      "body": {
+        "state": "open",
+        "reason": "Try again"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-4",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for, as an investigation. A pass takes it within seconds"
+        }
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "SetTimer",
+      "ref": "ticket:1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "jira.create"
+    },
+    {
+      "type": "SetFact",
+      "name": "ticket",
+      "value": "APP-7"
+    },
+    {
+      "type": "SetFact",
+      "name": "ticket_url"
+    },
+    {
+      "type": "Advance",
+      "to": "assigning"
+    },
+    {
+      "type": "SetTimer",
+      "ref": "assigning:1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "jira.update"
+    },
+    {
+      "type": "SetFact",
+      "name": "assigned",
+      "value": true
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.investigate",
+      "key": "G-1:asking:enter:autopilot.investigate:1",
+      "payload": {
+        "goal": "G-1"
+      }
+    },
+    {
+      "type": "SetGoalState",
+      "state": "parked"
+    },
+    {
+      "type": "SetFact",
+      "name": "round",
+      "value": 1
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.investigate",
+      "key": "G-1:asking:enter:autopilot.investigate:2",
+      "payload": {
+        "goal": "G-1"
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "ticket",
+      "value": "APP-7"
+    },
+    {
+      "type": "SetFact",
+      "name": "asked",
+      "value": true
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot investigates APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

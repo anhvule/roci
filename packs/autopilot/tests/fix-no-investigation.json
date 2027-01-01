@@ -1,0 +1,43 @@
+{
+  "workflow": "autopilot-fix",
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "diagnosis": "/s/diagnosis.md",
+      "repo": "shop"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "none",
+          "said": "There is no investigation"
+        }
+      }
+    }
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.gate",
+      "payload": {
+        "arg": "go",
+        "goal": "G-1"
+      }
+    },
+    {
+      "type": "SetGoalState",
+      "state": "parked",
+      "reason": "There is no investigation."
+    }
+  ],
+  "expect_goal": {
+    "state": "parked",
+    "step": "asking"
+  }
+}

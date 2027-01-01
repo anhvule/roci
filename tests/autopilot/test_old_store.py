@@ -7,6 +7,8 @@ import sqlite3
 import tempfile
 import unittest
 
+from roci.engine.core import goal_created_event
+
 from .world import CORE, LIVE, PR, World, blocked, ticket, unapproved
 
 OLD = os.path.join(CORE, "tests", "fixtures", "db_of_the_pack_harness.sql")
@@ -92,6 +94,17 @@ class OldStore(unittest.TestCase):
         self.w.poll(2)
         self.assertEqual(self.w.goal(parked), ("open", "following"))
         self.assertEqual(self.w.calls("start"), [])         # Autopilot had picked it up by itself
+
+    def test_a_fix_finds_the_investigation_the_old_pack_made(self):
+        """The investigation keeps the name of the pack that made it. "Fix it" comes after the swap."""
+        old, = [g for g in self.before["goals"] if g["kind"] == "autopilot-investigate"]
+        self.w.status(ASKS, COMMAND, FAILED, ticket("blocked", detail="APP-7 needs you: diagnosis", gate="waiting", gate_mark="ddd444",
+                                                    result="/run/task/APP-7/result.json"))
+        fix = self.w.store.record(goal_created_event(self.w.registry, "autopilot-fix", "Checkout closes the app", parent=old["parent"],
+                                                     inputs={"repo": "my-app"}, source="test", ts=self.w.now)).goal
+        self.w.settle()
+        self.assertEqual(self.w.calls("answer")[0][1:8], ["APP-7", "--question", "ddd444", "--via", "roci", "--gate", "go"])
+        self.assertEqual(self.w.goal(fix), ("open", "following"))
 
     def test_a_pause_of_the_old_name_still_holds(self):
         self.w.pause("harness")

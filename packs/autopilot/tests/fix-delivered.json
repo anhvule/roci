@@ -1,0 +1,68 @@
+{
+  "workflow": "autopilot-fix",
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "diagnosis": "/s/diagnosis.md",
+      "repo": "shop"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: go recorded",
+          "ticket": "APP-7"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running",
+        "gate": "answered"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "delivered",
+        "gate": "answered",
+        "pr": "https://github.com/o/r/pull/12"
+      }
+    }
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.gate",
+      "payload": {
+        "arg": "go",
+        "goal": "G-1"
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "Advance",
+      "to": "end.done"
+    }
+  ],
+  "expect_goal": {
+    "state": "done",
+    "step": "end.done"
+  }
+}

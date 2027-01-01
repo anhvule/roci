@@ -249,6 +249,11 @@ class PackCheckTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertIn(line, self.lines(body))
 
+    def test_one_that_takes_a_second_argument_gets_the_names_of_the_loaded_packs(self):
+        for head in ("def check(config, packs):", "def check(config, packs=()):"):
+            with self.subTest(head):
+                self.assertIn("FAIL pack p: ['p'] 4", self.lines(head + "\n    return [f\"{sorted(packs)} {config['size']}\"]\n"))
+
     def test_a_pack_without_one_has_no_line(self):
         self.assertEqual([x for x in self.lines("", table="") if "pack p" in x], [])
 

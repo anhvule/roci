@@ -1083,17 +1083,20 @@ class Outside(unittest.TestCase):
         self.assertEqual(w.calls("start"), [])
 
     def test_the_pack_opens_no_file_of_autopilot(self):
-        for name in ("hooks.py", "adapters/autopilot.py", "adapters/investigate.py"):
+        """But the one result.json that its status names, which `result.py` reads. `investigate.py` opens the diagnosis of the
+        pack `bug` and the evidence folder it makes itself."""
+        for name in ("hooks.py", "adapters/autopilot.py", "adapters/investigate.py", "adapters/result.py"):
             with open(os.path.join(PACK, name), encoding="utf-8") as f:
                 text = f.read()
-            for word in ("open(", "read_text", "ledger.json", "HARNESS_HOME", ".harness", "listdir", "glob"):
+            for word in ("read_text", "ledger.json", "HARNESS_HOME", ".harness", "listdir", "glob",
+                         *(["open("] if name in ("hooks.py", "adapters/autopilot.py") else [])):
                 self.assertNotIn(word, text)
 
 
 class Simulated(unittest.TestCase):
     def test_every_scenario_of_the_pack(self):
         results = run_pack_tests(PACK, extra_packs=[CORE_PACK])
-        self.assertGreaterEqual(len(results), 25)
+        self.assertGreaterEqual(len(results), 28)
         for r in results:
             with self.subTest(r.name):
                 self.assertTrue(r.ok, "\n".join(r.failures))

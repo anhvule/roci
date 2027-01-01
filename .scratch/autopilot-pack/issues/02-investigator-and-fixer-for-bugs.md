@@ -1,6 +1,6 @@
 # 02 — The pack `autopilot` is the investigator and the fixer of the pack `bug`
 
-Status: ready-for-agent
+Status: claimed
 Type: task
 Blocked by: 01
 
