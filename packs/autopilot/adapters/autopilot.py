@@ -30,6 +30,7 @@ QUIET_S = 24 * 3600              # after a longer pause, what happened meanwhile
 GATE = ("gate", "gate_mark", "result")     # what the status adds for an investigation
 SAYS = ("happened", "command", "repo", "verifying", "means")     # and what it says to the owner, since Autopilot 0.7.109
 ASKS = ("blocking_question",)    # and a question that takes more than a tap
+TAPS = ("questions",)            # and a second thing a tap can do at a token cap, since Autopilot 0.7.116
 PORT = "forward-port"            # the `id` of the one such question that takes no words without a choice
 NEWS = ("claimed", "dispatched", "running", "blocked", "delivered", "failed", "lost")
 
@@ -176,6 +177,13 @@ def parse(data):
             raise TypeError("a text field holds something else")
         return value
 
+    def tap(q):
+        """What one tap can do: a `question`, or an entry of `questions`."""
+        found = {"mark": q["mark"], "label": q["label"], **({"means": q["means"]} if q.get("means") else {})}
+        if not all(isinstance(v, str) and v.strip() for v in found.values()):
+            raise ValueError("a question without mark or label")
+        return found
+
     def asks(q):
         """A `blocking_question`. Its choices keep their order, because an answer names one by its number."""
         if q is None:
@@ -193,14 +201,12 @@ def parse(data):
     for row in data.get("requests", []):
         add(row, state="requested", waits_for=text(row.get("waits_for")), no_loop=row.get("waits_for_loop") is True)
     for row in data["tickets"]:
-        q = row.get("question")
-        if q is not None:
-            q = {"mark": q["mark"], "label": q["label"], **({"means": q["means"]} if q.get("means") else {})}
-            if not all(isinstance(v, str) and v.strip() for v in q.values()):
-                raise ValueError("a question without mark or label")
+        q = tap(row["question"]) if row.get("question") is not None else None
+        taps = [tap(x) for x in row.get("questions") or []] if q else []
         if not isinstance(row["status"], str):
             raise TypeError("a status that is no text")
-        add(row, state=row["status"], question=q, blocking_question=asks(row.get("blocking_question")),
+        add(row, state=row["status"], question=q, questions=taps if len(taps) > 1 else None,      # one alone is the `question`
+            blocking_question=asks(row.get("blocking_question")),
             verifying=text((row.get("verifying") or {}).get("since")),
             repo=text(row.get("repo")) if row.get("command") else None,      # only to say where the command runs
             **{k: text(row.get(k)) for k in ("title", "detail", "pr", "verdict", "happened", "command", *GATE)})
@@ -339,7 +345,7 @@ class AutopilotStatus:
     def _expected(ticket, state, ours, before, ctx):
         """No news of a ticket that no goal follows: our own investigation at its gate, what follows our own stop, and a
         state that only has new keys since this pack reads them."""
-        if before and before in [print_of(without(state, keys)) for keys in (GATE, ASKS, SAYS + ASKS, GATE + SAYS + ASKS)]:
+        if before and before in [print_of(without(state, TAPS + keys)) for keys in ((), GATE, ASKS, SAYS + ASKS, GATE + SAYS + ASKS)]:
             return True
         if not ours or state["state"] in ("failed", "lost"):
             return False

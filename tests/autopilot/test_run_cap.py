@@ -172,13 +172,15 @@ class TokenCap(unittest.TestCase):
 
     def test_what_a_new_autopilot_adds_is_no_news_of_an_old_ticket(self):
         """A ticket from before the first poll has no goal. The second button, its cap and the warning make none."""
-        w = World(self)
-        w.status(capped())
-        w.poll(3)
-        n = len(w.sent)
-        w.status(capped(CLEAR, RAISE, cap={"tokens": 1000000, "from": "kind"}, warned=True), day={"used": 1, "reached": False})
-        w.poll(3)
-        self.assertEqual((w.titles()[n:], w.store.list_goals(kind="autopilot-ticket")), ([], []))
+        for more in ({}, {"gate": "answered", "result": "/run/task/APP-7/result.json"}):         # a build, and a fix after its Diagnosis
+            with self.subTest(more):
+                w = World(self)
+                w.status(capped(**more))
+                w.poll(3)
+                n = len(w.sent)
+                w.status(capped(CLEAR, RAISE, cap={"tokens": 1000000, "from": "kind"}, warned=True, **more), day={"used": 1, "reached": False})
+                w.poll(3)
+                self.assertEqual((w.titles()[n:], w.store.list_goals(kind="autopilot-ticket")), ([], []))
 
     def test_a_cap_a_warning_and_the_day_say_nothing(self):
         n, seq = len(self.w.sent), len(self.w.store.events(type="autopilot.ticket"))

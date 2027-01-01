@@ -51,6 +51,10 @@ Autopilot works too, with plainer cards.
 
 - **What happened** is `happened`, and not the `detail`, which at a Retry cap ends in the last line of the log.
 - **What the tap does** stands behind the button: `means` of Autopilot's question.
+- **Two buttons at a token cap** (`questions`, from Autopilot 0.7.116 on): a run that reached its run cap for tokens can be cleared, or given
+  half as much again. Each button says what it does, and your tap gives Autopilot the mark of that button. Autopilot takes the second once
+  for a run, so at the next stop the card has one button and names `autopilot extend`. When the second comes or goes while the card is open,
+  a new card takes its place.
 - **`command`** is on the card, with the repo it runs in, to be copied as it is. One that the core would not show to the letter (longer than
   300 characters, or with a backtick or an invisible character) is not shown; the card then says where to read it.
 - **Only a command can answer** (a `command` and no `question`): the card is a question with the one button "I ran it, look again". So the
@@ -65,6 +69,10 @@ Autopilot works too, with plainer cards.
   card again with your words on it, and they go along with the button you then tap.
 - **A card closes itself** when the status no longer has that wait, and when a Verifier works on it.
 - **`verifying`**: one quiet line for each Verification, "T is being verified", and the goal's fact `verifying` for as long as it runs.
+- **The Day ceiling** brings no message of this pack, because Autopilot tells you itself when the day reaches it. When you ask for a ticket on
+  such a day, Autopilot takes it all the same, and the quiet message that it was taken says that the day is over its ceiling.
+- What a run has used, its run cap (`cap`), the warning before it (`warned`) and the numbers of the day (`day`) are on no card: they ask
+  nothing of you. `autopilot status` shows the use of each run and of the day.
 - After a Verification that you started, Autopilot keeps the words of its last pass until the next one, also when it passed. So the same
   words bring no card for 10 minutes. Other words do at once.
 
@@ -317,6 +325,8 @@ needs no change. When the last such goal is over and the home builds no project 
 - Only a tap in Telegram or on the board answers, and for a `blocking_question` also your words from there. Anything else, such as
   `roci answer` on the command line, brings the card again. Words that Roci's front door takes for an answer, without a reply to the card,
   count too when it names no choice: Autopilot then gets that whole message.
+- A core or pack from before the second button at a token cap reads only the first one of a card. So after a step back to one, do not tap
+  the second button of a card that is still open: it would clear the wait. Answer in your terminal.
 - A reply that Autopilot refuses brings the card again, but for a question of the run you write the words once more.
 - A new status of Autopilot that means "over" is read as work until this pack knows it.
 - When you park a goal within seconds of a tap and Autopilot then refuses that answer, nobody says so. The question stays open at
