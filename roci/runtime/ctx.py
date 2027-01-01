@@ -24,6 +24,7 @@ from dataclasses import dataclass
 
 from .. import ids
 from .. import secrets as _secrets
+from ..packs import instance_tables
 from ..scrub import scrub as _scrub
 
 
@@ -68,18 +69,14 @@ class ScrubFilter(logging.Filter):
 
 
 def pack_config(config, pack) -> dict:
-    """The pack's `[config]` table from pack.toml, with `[pack.<name>]` of roci.toml on top."""
+    """The pack's `[config]` table from pack.toml, with `[pack.<name>]` of roci.toml on top (and below
+    that, the tables of its `old_names`)."""
     base = {}
     if pack is not None:
         raw = (pack.raw or {}).get("config")
         if isinstance(raw, dict):
             base.update(raw)
-        name = pack.name
-    else:
-        name = None
-    if config is not None and name:
-        over = (config.raw.get("pack") or {}).get(name)
-        if isinstance(over, dict):
+        for _, over in reversed(instance_tables(config.raw if config is not None else None, pack)):
             base.update(over)
     return base
 

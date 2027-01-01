@@ -151,7 +151,7 @@
         "tags": [
           "product"
         ],
-        "text": "Still so when Roci looked just now. If the command worked, this card closes by itself at Autopilot's next pass.\nIOS-7 needs you: The Verifier could not check the pull request: no config is approved\nhttps://github.com/o/r/pull/12\n\nThis takes a command in your terminal, in the repo my-app:\n`harness approve-config && harness verify APP-7`",
+        "text": "Still so when Roci looked just now. If the command worked, this card closes by itself at Autopilot's next pass.\nAPP-7 needs you: The Verifier could not check the pull request: no config is approved\nhttps://github.com/o/r/pull/12\n\nThis takes a command in your terminal, in the repo my-app:\n`harness approve-config && harness verify APP-7`",
         "options": [
           {
             "id": "1",

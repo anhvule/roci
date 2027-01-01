@@ -1,0 +1,16 @@
+# One message about Autopilot itself. Not the core's `notify`: that one is silent, and is dropped when
+# it cannot go out within an hour.
+name = "autopilot-note"
+title = "A message about Autopilot"
+handles = ["autopilot-note"]
+start = "send"
+manager = false
+announce = false
+
+[step.send]
+type = "effect"
+effect = "telegram.send"
+payload = { kind = "notify", quiet = false, status = "info", title = "{goal.inputs.title}", text = "{goal.inputs.text}" }
+on.sent = "end.done"
+on.declined = "end.done"
+on.failed = "end.dropped"
