@@ -21,8 +21,8 @@ the Roci home is `~/my-roci` with the instance `mine`, and Autopilot is loaded f
 | The bridge pack | A Roci pack that asks Autopilot (`start`), follows it (`status --json`) and answers it (`answer`) | a pack in your Roci home |
 
 The bridge pack is not in either repo yet. Until it is a built-in pack of the core, copy it from a
-home that has one (step 6). The ticket for that move is
-`.scratch/autopilot-pack/issues/01-bridge-pack-into-the-core.md`.
+home that has one (step 6). The plan for that move is
+`.scratch/autopilot-pack/spec.md`.
 
 ## What you need first
 
