@@ -11,6 +11,7 @@ import tomllib
 import unittest
 from unittest import mock
 
+from roci import instance
 from roci.cli import doctor
 from roci.config import load_config, parse_config
 from roci.packs import load_registry
@@ -51,6 +52,7 @@ class FreshHome(unittest.TestCase):
     def setUp(self):
         self.user = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.dict(os.environ, {"HOME": self.user}))
+        self.addCleanup(instance.use, None)         # `load_config` names the instance for the whole process
         self.guide = read(SETUP)
         for d in ("my-roci/instance", "my-roci/packs", "code/my-app", "code/autopilot-main/autopilot"):
             os.makedirs(os.path.join(self.user, d))

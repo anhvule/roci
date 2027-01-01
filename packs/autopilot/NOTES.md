@@ -250,7 +250,53 @@ Then ask for the restart (`roci restart`).
   name; `roci pause autopilot` does not hold the taps of an old goal.
 - An event that waited for a goal at the moment of the swap, as during a pause, is let go without a message. Swap when nothing is paused.
 - The workflow `harness-build` of such a home is not here. A goal of it that stands at `asking` or `following` still hears of its ticket,
-  when a pack of the home has that workflow with its hooks.
+  when a pack of the home has that workflow with its hooks. Without one the core parks that goal at the next change of its ticket, with an
+  error that the smoke check finds.
+
+## The swap from a home's own pack
+
+For a home that has its own copy of this pack, named `harness`. A home that changes nothing keeps working as it is. The names here are
+examples: the home's small pack is `builds`, the instance config `instance/my-roci.toml`. Run the commands in the home's folder.
+
+**Before**
+
+1. Take the new core into `core/`, and run the home's pack suites against it, as the home's own notes say. Each must end with "N/N passed".
+2. Make the small pack, when the home has the workflow `harness-build`. It is needed for the projects the home builds itself, and for each
+   goal of that kind that is not over: in the old pack every ticket you asked for is one. `roci goals --state open,waiting_you,parked`
+   lists them. Without such a project and such a goal, leave the small pack out. `packs/builds/` holds, copied from `packs/harness/`:
+   - `workflows/harness-build.toml`, and `hooks.py` as it is;
+   - the worker of the home's own project, and its scenarios. Not the workers `autopilot` and `autopilot-result`: this pack has them, and a
+     name that is there twice stops the load;
+   - a `pack.toml` of its own with `name = "builds"` and the `intake` of `harness-build`. No trigger, no effect and no `on_event` row.
+
+   Its suite needs this pack beside it: `python3 core/bin/roci test packs/builds --with core/packs/core --with core/packs/autopilot`.
+3. Nothing may be paused, or an event that waits is lost: `roci now` names what is.
+4. Make a backup under a name of its own (`roci backup` writes one file a day, over the last one).
+
+**The swap**
+
+5. In the instance config, under `[packs] paths`, put `../core/packs/autopilot` in the place of `../packs/harness`, and add `../packs/builds`.
+   The old pack and this one cannot be loaded together.
+6. Look where the path to Autopilot is set. When only the old pack's own `pack.toml` has it, set `autopilot = "/path/to/autopilot.py"`
+   under `[pack.harness]` in the instance config, because that file is no longer read. Else `[pack.harness]` stays as it is, with its tables
+   `investigate`. `[effects] live` stays too, and so do the tables of the pack `bug`.
+7. Restart once, at a safe moment: `roci restart --status` says whether it is one, and `roci restart` waits for it.
+8. Run the smoke check: `python3 core/tests/live/instance_smoke.py --config instance/my-roci.toml`. Then `roci doctor` has the lines
+   `ok   pack autopilot` and `ok   trigger:autopilot:autopilot`, and `roci goals` shows the same goals at the same steps as before.
+
+From then on ask for a ticket with the goal kind `autopilot-ticket`. `harness-build` still works, and a script of the home that starts one
+needs no change. When the last such goal is over and the home builds no project itself, take the small pack out.
+
+**The way back**
+
+1. In `[packs] paths`, put `../packs/harness` back in the place of `../core/packs/autopilot`, and take `../packs/builds` out. Restart.
+2. Goals from before the swap go on. The old pack does not follow a goal that was made after it, so stop each of those that is not over
+   (`roci stop G-12`). It stops nothing at Autopilot, and the ticket's next change makes a new goal. This lists them, with the port of
+   your instance:
+   `curl -s "http://127.0.0.1:7624/v1/goals?pack=autopilot&state=open,waiting_you,parked"`. When an investigation for a bug is among them,
+   "Try again" on the card of its bug starts a new one.
+3. What changed between the swap and the way back may be told a second time, because the old pack goes on where it stopped. A ticket that was
+   delivered meanwhile can get one more goal, which ends at once.
 
 ## Limits
 

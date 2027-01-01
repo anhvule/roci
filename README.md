@@ -16,6 +16,7 @@ packs/core         built-in: daily brief, notify, smoke
 packs/news-digest  built-in, off by default
 packs/feature      built-in, opt-in: plans a big feature with you, from its sources to a plan, a spec and tickets, and builds them one pull request at a time
 packs/bug          built-in, opt-in: reads the evidence of a bug and the code of its build, and drafts a bug report for you to approve
+packs/autopilot    built-in, opt-in: has Autopilot (a separate tool) build a ticket into a draft pull request, follows it and carries your answers; can investigate and fix for packs/bug
 packs/jira         built-in, opt-in: watches linked Jira issues, creates issues and comments, changes issues, drafts replies to mentions
 tests/             python3 -m unittest discover -s tests -t .
 BUILD-WORKFLOWS.md guide for setting up an instance and authoring packs/workflows

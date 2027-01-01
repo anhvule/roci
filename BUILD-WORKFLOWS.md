@@ -1161,7 +1161,83 @@ knows the report and compares the band itself.
 
 ---
 
-## 10. Checklist for AI agents building a user's workflow
+## 10. Building tickets with Autopilot (the built-in pack `autopilot`)
+
+Autopilot is a separate tool with its own repo. It picks up tickets that are ready, starts a run for each, verifies what the run
+claims and watches the pull request. This pack is how Roci works with it: you ask for a ticket, Autopilot builds it into a draft
+pull request, and everything it needs from you comes as a card. To set up both for a new project, follow
+`docs/setup-with-autopilot.md`, which has the steps in order.
+
+It is off until an instance lists it:
+
+```toml
+[packs]
+paths = ["../core/packs/core", "../core/packs/autopilot"]
+
+[pack.autopilot]
+autopilot = "/path/to/autopilot.py"     # the full path; there is no default
+
+[effects]
+live = ["telegram.send", "autopilot.start", "autopilot.answer", "autopilot.look"]
+```
+
+- **You ask for a ticket** with a goal of the kind `autopilot-ticket` and its id as `inputs.ticket`, such as `APP-7`. The goal runs
+  `autopilot start` and follows the ticket until its pull request waits for you. It has no time limit.
+- **A ticket that Autopilot picked up by itself** gets such a goal too, as soon as something happens to it.
+- **A card** says what happened and has a button for each answer Autopilot takes. To a question with choices you can also reply with words
+  of your own. When only a command in your terminal can settle it, the card has the command, the repo it runs in and the button "I ran it,
+  look again".
+- **No loop:** Autopilot takes up a request only while its loop runs. When none does, you are told once, with the command that starts it.
+
+| Key under `[pack.autopilot]` | Default | Notes |
+|---|---|---|
+| `autopilot` | none | The full path of Autopilot's `autopilot.py`. Without it `roci doctor` fails and a goal parks, both with the sentence that says what to set. |
+| `investigate` | `{}` | For bugs: one table for each repo, `[pack.autopilot.investigate.<repo>]`, with the Jira `project` of its tickets and `reality`, and optional `type`, `labels` and `autopilot_repo` (`packs/autopilot/NOTES.md`, "The tables for bugs"). |
+
+The effects ask for no second tap, because each one carries out what you just said. Each is a dry run until it is listed under `live`:
+
+| Effect | What it does | Without it in `live` |
+|---|---|---|
+| `autopilot.start` | Asks Autopilot for the ticket. | Nothing is asked. The goal parks, and its reason names the line to change. |
+| `autopilot.answer` | Gives Autopilot your tap or your words. | Your answers do not reach Autopilot, and you are told so. |
+| `autopilot.look` | Reads the status once, for "I ran it, look again". | The next poll does it, within 30 seconds. |
+| `autopilot.investigate` | For bugs: has Autopilot reproduce a bug on a ticket. | The investigation parks. |
+| `autopilot.gate` | For bugs: lets that run go on to a fix, or stops it. | The run stays where it waits, and you are told so. |
+
+**For bugs** the pack is an investigator and a fixer for the pack `bug`: the goal kinds `autopilot-investigate` and `autopilot-fix`. Section 9,
+"Your own investigator", has the tables to set. They need the pack `jira` beside them, and `autopilot.investigate`, `autopilot.gate`,
+`jira.create` and `jira.update` under `live`. The pack makes goals of two more kinds by itself: `autopilot-stop`, when an investigation ended
+without a fix and its run still waits, and `autopilot-note`, for a message about Autopilot itself.
+
+**What you still run in a terminal.** Roci never runs these, because Autopilot and its harness take them only from you, or because they start
+or end work on your machine. Except for the loop, run them in the ticket's repo:
+
+| Command | When |
+|---|---|
+| `autopilot run` | The loop, in a tab of its own. Without one nothing is picked up, verified or watched. Never start it from an agent session. |
+| `harness approve-config` | A team repo's config changed, or was never approved. |
+| `harness verify <T>` | You want a claim checked again now. |
+| `harness owner-token <T> <verb> …` | A run needs your word in a form no button has. |
+| `autopilot reset <T>` | A run failed or was lost and should start over. Then resume the goal. |
+
+`autopilot` and `harness` stand for the two scripts of your Autopilot checkout; the setup guide has their full paths.
+
+**Limits.** The ones you are most likely to meet; the whole list is in `packs/autopilot/NOTES.md`, "Limits":
+
+- Start Roci from a terminal of your own. When an agent session started it, Autopilot refuses every answer; the pack tells you once.
+- A run that waits for you with no button and no command is told 10 minutes late. Until then it looks the same as one you have just answered.
+- When the loop stops while a run works, nobody is told at once. You hear of it when a request waits.
+- `roci stop` on a goal does not stop Autopilot's run. The ticket's next change makes a new goal.
+- A parked goal stays parked when its ticket goes on without it. The ticket then gets a new goal.
+- Only a tap or a reply in Telegram or on the board answers. `roci answer` on the command line brings the card again.
+- `roci doctor` looks at the path and not at what Autopilot answers. When the status cannot be read you get a message.
+
+After an update of Autopilot, check by hand that the pack still reads it: `packs/autopilot/NOTES.md`, "Tests". A home that has a pack of its
+own for this, named `harness`, finds the steps to swap there too, under "The swap from a home's own pack".
+
+---
+
+## 11. Checklist for AI agents building a user's workflow
 
 When a user asks you to set up Roci or build a new workflow:
 
