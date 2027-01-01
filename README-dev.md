@@ -549,6 +549,10 @@ takes a second argument, `check(config, packs)`, gets the names of the loaded pa
   run job of the goal.
 - Hand-run live checks (not in the suite): `tests/live/hc_smoke.py`, `tests/live/claude_resume.py`.
   Codex session ids: `roci/backends/CODEX.md` (not proven; a lost Codex session restarts fresh).
+- Hand-run check of the pack `autopilot` against a real Autopilot, after an update of it:
+  `AUTOPILOT_PY=/path/to/autopilot/autopilot.py python3 tests/live/autopilot_contract.py`, with the path into a
+  checkout of its repo. It runs `status --json` on a made-up home and the start checks on the ticket the pack makes, and
+  says when the fixtures in `tests/fixtures/autopilot_status/` are to be copied again.
 - Smoke check of a running instance, e.g. after an update, from a home's `core/`:
   `python3 tests/live/instance_smoke.py --config <instance toml> [--paused <pack>]...
   [--doctor-may-fail <check>]... [--tell]`.

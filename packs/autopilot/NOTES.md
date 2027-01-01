@@ -293,3 +293,16 @@ The scenarios in `tests/with_jira/` need the pack `jira`, so `tests/autopilot/te
 
 The simulator runs no trigger, effect or `on_event` row, so those are in `tests/autopilot`, on the core's real parts with a stand-in for
 Autopilot (`standin.py`) and one for Jira (`bugs.py`). `test_restarts.py` takes about four minutes: it lets the core die at every point where it can.
+
+What Autopilot says is held by two copies of its own fixtures, in `tests/fixtures/autopilot_status/`: every key it can say, and the
+oldest status this pack supports. When Autopilot adds a key, copy them again as the `README.md` there says. `test_status_fixtures.py` then
+fails for each key that the pack does not read, until it does or the key is named there with the reason.
+
+After an update of Autopilot, run the check on the real one, by hand. It is not part of the test run:
+
+```
+AUTOPILOT_PY=/path/to/autopilot/autopilot.py python3 tests/live/autopilot_contract.py
+```
+
+`AUTOPILOT_PY` must be in a checkout of Autopilot's repo. The check runs `status --json` on a made-up home and no other command, and has
+Autopilot's start checks read the ticket that `autopilot-investigate` makes. It reads nothing of your own Autopilot.
