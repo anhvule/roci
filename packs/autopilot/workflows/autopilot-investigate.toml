@@ -1,0 +1,60 @@
+# The bug pack's investigator (`[pack.bug.investigator]`). It makes a small ticket in Jira after the owner's tap, assigns it
+# to the owner, has Autopilot investigate it, waits for its Diagnosis gate, and ends with the result as the data of its last job. The gate
+# stays open: what the owner taps on the bug's card answers it (`autopilot-fix`, `autopilot-stop`).
+name = "autopilot-investigate"
+title = "Autopilot investigates a bug"
+description = "Makes a ticket for a diagnosed bug, has Autopilot reproduce it, and gives back what it found."
+starts = "The bug pack, when a diagnosis says that a bug is to be fixed."
+handles = ["autopilot-investigate"]
+start = "ticket"
+manager = false
+announce = false
+
+[step.ticket]
+type = "wait"
+note = "One ticket in Jira, after your tap. The diagnosis itself is not in it."
+for = ["timer.set", "goal.state", "you.tapped", "effect.sent", "effect.declined", "effect.failed"]
+do = "create_ticket"
+after = "60d -> ticket"       # the timer also calls the hook right after the goal comes here
+# It also requests `jira.create`, which waits for your tap. That is no `fires` here: a pack whose `fires` names an effect of
+# a pack that is not loaded does not load, and builds must work without the Jira pack.
+moves = { assigning = "the ticket is there", "end.dropped" = "you declined it" }
+
+[step.assigning]
+type = "wait"
+note = "Assigns the new ticket to you: Autopilot starts no other. No second tap, and nothing else of it is changed."
+for = ["timer.set", "goal.state", "you.tapped", "effect.sent", "effect.declined", "effect.failed"]
+do = "assign_ticket"
+after = "60d -> assigning"
+# It requests `jira.update` with no tap, which the Jira pack allows (`may_skip_tap`). No `fires`, as above.
+moves = { asking = "it is yours" }
+
+[step.asking]
+type = "wait"
+note = "Asks Autopilot to investigate the ticket, with the diagnosis as evidence."
+enter = ["autopilot.investigate"]
+for = ["effect.sent", "effect.failed", "goal.state", "autopilot.ticket"]
+do = "investigate"
+fires = ["telegram.send:auto"]
+moves = { following = "Autopilot took the request, or has the ticket already" }
+
+# No time limit: an investigation may take days.
+[step.following]
+type = "wait"
+note = "Waits until Autopilot has a diagnosis of its own and stands at its gate."
+for = ["autopilot.ticket", "you.tapped", "question.answered", "effect.sent", "effect.failed", "goal.state"]
+do = "investigate"
+fires = ["telegram.send:auto", "autopilot.answer:auto", "autopilot.look:auto"]
+moves = { asking = "you resumed it after it was parked", report = "Autopilot has a result" }
+
+[step.report]
+type = "job"
+note = "A script reads Autopilot's result.json and passes it on."
+worker = "autopilot-result"
+more_inputs = "result_inputs"
+then = "reported"
+moves = { following = "the result could not be read: the goal is parked there" }
+on.ok = "end.done"
+on.partial = "end.parked"
+on.failed = "end.parked"
+on.lost = "end.parked"

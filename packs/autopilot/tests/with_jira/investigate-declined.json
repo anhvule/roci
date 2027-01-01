@@ -1,0 +1,57 @@
+{
+  "workflow": "autopilot-investigate",
+  "packs": [
+    "jira"
+  ],
+  "config": {
+    "investigate": {
+      "shop": {
+        "project": "APP",
+        "reality": {
+          "The cart": "Sources/Cart.swift:1"
+        }
+      }
+    }
+  },
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "repo": "shop",
+      "release": "4.2.0",
+      "tag": "v4.2.0",
+      "good_release": "4.1.0",
+      "good_tag": "v4.1.0",
+      "diagnosis": "/s/diagnosis.md",
+      "observation": "The app closes.",
+      "investigation": "G-9"
+    }
+  },
+  "events": [
+    {
+      "type": "you.tapped",
+      "source": "telegram",
+      "actor": "owner",
+      "body": {
+        "ref": "E-1",
+        "option": "skip",
+        "via": "telegram"
+      }
+    }
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "RequestEffect",
+      "kind": "jira.create",
+      "key": "G-1:ticket:create:1:1"
+    },
+    {
+      "type": "Advance",
+      "to": "end.dropped"
+    }
+  ],
+  "expect_goal": {
+    "state": "dropped",
+    "step": "end.dropped"
+  }
+}

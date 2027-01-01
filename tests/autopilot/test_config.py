@@ -8,6 +8,7 @@ from roci.config import parse_config
 from roci.packs import load_registry
 from roci.runtime.ctx import pack_config
 
+from .bugs import JIRA_PACK
 from .world import CORE, CORE_PACK, PACK, World
 
 
@@ -22,7 +23,7 @@ class Config(unittest.TestCase):
         without = load_registry(parse_config(f"[packs]\npaths = {others!r}\n"))
         self.assertEqual([n for t in (without.packs, without.workflows, without.workers, without.kinds) for n in t if "autopilot" in n], [])
         both = load_registry(parse_config(f"[packs]\npaths = {[*others, PACK]!r}\n"), import_adapters=True)
-        self.assertLessEqual({"autopilot-ticket", "autopilot-note", "autopilot-stop"}, set(both.kinds))
+        self.assertLessEqual({"autopilot-ticket", "autopilot-note", "autopilot-stop", "autopilot-investigate", "autopilot-fix"}, set(both.kinds))
 
     def test_the_path_has_no_default(self):
         for c in self.load(""):
@@ -39,17 +40,17 @@ class Config(unittest.TestCase):
     def test_every_effect_is_auto_and_the_trigger_has_its_name(self):
         pack = load_registry(parse_config(f"[packs]\npaths = {[CORE_PACK, PACK]!r}\n")).pack("autopilot")
         self.assertEqual({e["kind"]: e["policy"] for e in pack.effects},
-                         {k: "auto" for k in ("autopilot.start", "autopilot.answer", "autopilot.look", "autopilot.gate")})
+                         {k: "auto" for k in ("autopilot.start", "autopilot.answer", "autopilot.look", "autopilot.investigate", "autopilot.gate")})
         self.assertEqual([(t["name"], t["class"]) for t in pack.triggers], [("autopilot", "adapters.autopilot.AutopilotStatus")])
 
 
 class Doctor(unittest.TestCase):
-    def line(self, text):
+    def line(self, text, packs=(CORE_PACK, PACK)):
         state = self.enterContext(tempfile.TemporaryDirectory())
         self.file = os.path.join(state, "autopilot.py")
         with open(self.file, "w", encoding="utf-8"):
             pass
-        cfg = parse_config(f'state_dir = "{state}"\n[runner]\nbackends = ["headless"]\n[packs]\npaths = {[CORE_PACK, PACK]!r}\n'
+        cfg = parse_config(f'state_dir = "{state}"\n[runner]\nbackends = ["headless"]\n[packs]\npaths = {[*packs]!r}\n'
                            + text.replace("HERE", state))
 
         class Nobody:
@@ -79,6 +80,23 @@ class Doctor(unittest.TestCase):
     def test_a_path_that_is_there(self):
         for table in ("autopilot", "harness"):
             self.assertTrue(self.line(f'[pack.{table}]\nautopilot = "HERE/autopilot.py"').startswith("ok"))
+
+    def test_the_tables_for_bugs_need_the_jira_pack(self):
+        """Without them the pack only follows tickets, and needs no other."""
+        for table in ("autopilot", "harness"):
+            text = f'[pack.{table}]\nautopilot = "HERE/autopilot.py"\n'
+            bugs = text + f'[pack.{table}.investigate.shop]\nproject = "APP"\nreality = {{ "The cart" = "src/cart.py:1" }}\n'
+            line = self.line(bugs)
+            self.assertTrue(line.startswith("FAIL"), line)
+            for word in ("pack `jira`", "`../core/packs/jira`", "[packs]", "instance config"):
+                self.assertIn(word, line)
+            self.assertTrue(self.line(bugs, packs=(CORE_PACK, PACK, JIRA_PACK)).startswith("ok"))
+            self.assertTrue(self.line(text).startswith("ok"))
+
+    def test_both_things_that_are_wrong_are_said(self):
+        line = self.line('[pack.autopilot.investigate.shop]\nproject = "APP"\n')
+        for word in ("/path/to/autopilot.py", "pack `jira`"):
+            self.assertIn(word, line)
 
     def test_a_path_that_is_no_text(self):
         self.assertTrue(self.line("[pack.autopilot]\nautopilot = 3").startswith("FAIL"))

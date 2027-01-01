@@ -55,9 +55,12 @@ def missing(config):
         ": set `autopilot = \"/path/to/autopilot.py\"` under [pack.autopilot] in the instance config, with the full path of the file"
 
 
-def check(config):
-    """For `roci doctor` (`[doctor] check` in pack.toml)."""
-    return [x for x in [missing(config)] if x]
+def check(config, packs=()):
+    """For `roci doctor` (`[doctor] check` in pack.toml). `packs`: the names of the loaded ones."""
+    jira = "" if "jira" in packs or not config.get("investigate") else \
+        ("the investigator for bugs needs the pack `jira` beside this one: add `../core/packs/jira` to `paths` under [packs] in the "
+         "instance config, or take out the tables `investigate` of this pack")
+    return [x for x in [missing(config), jira] if x]
 
 
 def call(ctx, *args, timeout=COMMAND_S):

@@ -2,6 +2,9 @@
 # (`start`), follows (`status --json`) and carries the owner's answer (`answer`). Those three commands are all it knows of
 # Autopilot. How it works, and its limits: NOTES.md.
 # Loaded only by an instance that lists this folder in `[packs] paths`. Set the path there, under `[pack.autopilot]`.
+# It can also be the investigator and the fixer of the pack `bug` (`autopilot-investigate`, `autopilot-fix`). The investigator makes a
+# ticket in Jira, so it needs the pack `jira` beside this one. Without it everything else works, and `roci doctor` says so
+# when a table `investigate` is set.
 name = "autopilot"
 title = "Autopilot"
 description = "Have Autopilot turn a ticket into a draft PR, and follow it until it is delivered."
@@ -13,6 +16,9 @@ intake = [
 
 [config]
 autopilot = ""                # the full path of Autopilot's autopilot.py. There is no default: without it nothing is asked
+# For `autopilot-investigate`: one table for each repo of the pack `bug`, `[pack.autopilot.investigate.<repo>]`, with `project` and
+# `reality`, and optional `type`, `labels` and `autopilot_repo` (NOTES.md, "The tables for bugs"). A repo without one parks the goal.
+investigate = {}
 
 [doctor]
 check = "adapters.autopilot.check"
@@ -21,6 +27,7 @@ check = "adapters.autopilot.check"
 "autopilot.start" = "a build at Autopilot"
 "autopilot.answer" = "your answer to a build"
 "autopilot.look" = "a look at Autopilot's status"
+"autopilot.investigate" = "an investigation at Autopilot"
 "autopilot.gate" = "your answer to a diagnosis"
 
 [[trigger]]
@@ -46,7 +53,12 @@ kind = "autopilot.look"
 class = "adapters.autopilot.AutopilotLook"
 policy = "auto"
 
-# The stop at a Diagnosis gate, for the workflow `autopilot-stop`. The owner's word was the end of the investigation.
+# The two of a bug. The owner's word came before each: the tap on the ticket, and "Fix it" or the end of the investigation.
+[[effect]]
+kind = "autopilot.investigate"
+class = "adapters.investigate.AutopilotInvestigate"
+policy = "auto"
+
 [[effect]]
 kind = "autopilot.gate"
 class = "adapters.investigate.AutopilotGate"

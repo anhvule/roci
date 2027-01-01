@@ -1,0 +1,103 @@
+{
+  "workflow": "autopilot-investigate",
+  "packs": [
+    "jira"
+  ],
+  "config": {
+    "investigate": {
+      "shop": {
+        "project": "APP",
+        "reality": {
+          "The cart": "Sources/Cart.swift:1"
+        }
+      }
+    }
+  },
+  "goal": {
+    "title": "Checkout closes the app",
+    "inputs": {
+      "repo": "shop",
+      "release": "4.2.0",
+      "tag": "v4.2.0",
+      "good_release": "4.1.0",
+      "good_tag": "v4.1.0",
+      "diagnosis": "/s/diagnosis.md",
+      "observation": "The app closes.",
+      "investigation": "G-9"
+    }
+  },
+  "events": [
+    {
+      "type": "you.tapped",
+      "source": "telegram",
+      "actor": "owner",
+      "body": {
+        "ref": "E-1",
+        "option": "send",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "created": [
+            {
+              "ref": "1",
+              "ticket": "APP-7",
+              "url": "https://x.example/browse/APP-7"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-2",
+        "result": {
+          "updated": "https://x.example/browse/APP-7"
+        }
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for, as an investigation. A pass takes it within seconds"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "failed",
+        "detail": "no prompt"
+      }
+    }
+  ],
+  "match": "subset",
+  "expect_commands": [
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetGoalState",
+      "state": "parked"
+    }
+  ],
+  "expect_goal": {
+    "state": "parked",
+    "step": "following"
+  }
+}

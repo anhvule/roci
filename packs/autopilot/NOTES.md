@@ -1,7 +1,10 @@
 # The pack `autopilot`
 
 It has Autopilot build a ticket, follows the ticket until it is delivered, and carries your answers. Autopilot is a separate tool
-with its own repo. This pack uses three of its commands, `start`, `status --json` and `answer`, and opens none of its files.
+with its own repo. This pack uses three of its commands, `start`, `status --json` and `answer`. It opens none of its files but the
+`result.json` of an investigation, which the status names.
+
+It can also be the investigator and the fixer of the pack `bug`: see "Bugs".
 
 ## Switching it on
 
@@ -23,7 +26,7 @@ with its own repo. This pack uses three of its commands, `start`, `status --json
 
 - Without `autopilot.start` in `live` nothing is asked: the goal parks, and its reason names the line to change.
 - Without `autopilot.look` only the button "I ran it, look again" is slower: the next poll does it.
-- Without `autopilot.gate` a stop at a Diagnosis gate is not sent, and you are told so.
+- Without `autopilot.gate` a stop at a Diagnosis gate is not sent, and you are told so. `autopilot.investigate` is only for bugs.
 - `[pack.harness]` is read too, from the time when a home had this pack as its own. A key that is in both counts from `[pack.autopilot]`.
 
 To ask for a ticket, start a goal of the kind `autopilot-ticket` with `inputs.ticket`, such as `APP-7`.
@@ -39,6 +42,7 @@ To ask for a ticket, start a goal of the kind `autopilot-ticket` with `inputs.ti
 - `workflows/autopilot-note.toml`: a message about Autopilot itself (missing, too old, unreadable, or answers refused).
 - `workflows/autopilot-stop.toml`: a bug investigation is over and nobody was asked to fix the bug, so it says `stop` at the Diagnosis gate
   where Autopilot's run still waits. See "The stop at a gate".
+- `workflows/autopilot-investigate.toml` and `workflows/autopilot-fix.toml`: see "Bugs".
 
 ## What a card says
 
@@ -92,6 +96,119 @@ ticket that is blocked with no button looks exactly the same. Only time tells th
 - After a tap, the card says "answered" at once, before Autopilot has heard of it. So a quiet line follows when it was
   taken: "Your answer to T went through".
 
+## Bugs: the investigator and the fixer of the pack `bug`
+
+Two goal kinds, for "Your own investigator" and "Fix it" in `BUILD-WORKFLOWS.md`, section 9:
+
+- `autopilot-investigate` makes a small ticket in Jira after your tap, assigns it to you, runs `autopilot start <T> --investigate
+  --evidence <folder>`, waits until the run stands at its Diagnosis gate, and ends with Autopilot's `result.json` as the data of its last
+  job. The run stays at the gate.
+- `autopilot-fix` is "Fix it" on the card. It says `go` at that gate and follows the ticket to its draft PR, as `autopilot-ticket` does.
+
+When the bug investigation is over without "Fix it", `autopilot-stop` says `stop` at that gate ("The stop at a gate").
+
+**The evidence** is a folder that is new for each start and is removed after it, because Autopilot copies it: `diagnosis.md` as the pack
+`bug` wrote it, and `request.md` with the release and its tag, the good tag for `--reproduction --good`, and what counts as reproduced. The
+diagnosis is never in Jira.
+
+**The assignment.** The step `assigning` requests `jira.update` with the ticket and the assignee `me`, the account of the token of
+`[pack.jira]`. It needs no second tap, because the pack `jira` lets a workflow ask for none (`may_skip_tap`) and you have just allowed the
+ticket. Autopilot is asked only after it went through. When it does not, the goal parks there, and a resume tries only the assignment
+again: it makes no second ticket.
+
+**The result.** `adapters/result.py` is the script of the worker `autopilot-result`. It reads the `result.json` that the status names and
+passes on `verdict`, `reproduction`, `control`, `control_reason`, `suspect`, `tried`, `evidence` and `notes`, as Autopilot wrote them.
+Whether they fit is for the pack `bug` to say.
+
+**"Try again".** The pack `bug` can resume a parked investigator that does not stand at `end.parked`. This one never does: it parks at
+`ticket`, `assigning`, `asking` or `following`, also when the result was not taken or its job was lost. So "Try again" goes on with the
+same goal and the same ticket. Only a goal whose ticket you declined is dropped, and then a new one is right.
+
+**How the fix finds its ticket.** The effect `autopilot.gate` takes the newest investigation under the same parent that Autopilot
+accepted. A hook cannot do that: it sees no goals beside its own.
+
+### Switching it on
+
+1. The pack `jira` has to be there and able to make tickets (`BUILD-WORKFLOWS.md`, section 6). Without it a goal parks and says so, and
+   `roci doctor` fails as soon as a table of step 3 is there. The rest of this pack needs no Jira.
+2. Name both kinds in the config of the pack `bug`:
+
+   ```toml
+   [pack.bug.investigator]
+   kind = "autopilot-investigate"
+
+   [pack.bug.investigator.inputs]
+   repo = "{repo}"
+   release = "{release}"
+   tag = "{tag}"
+   good_release = "{good_release}"
+   good_tag = "{good_tag}"
+   diagnosis = "{diagnosis}"
+   observation = "{observation}"
+   investigation = "{goal}"
+
+   [pack.bug.fixer]
+   kind = "autopilot-fix"
+
+   [pack.bug.fixer.inputs]
+   diagnosis = "{diagnosis}"
+   result = "{result}"
+   repo = "{repo}"
+   release = "{release}"
+   issue = "{issue}"
+   ```
+3. Add one table for each repo ("The tables for bugs").
+4. Add `autopilot.investigate`, `autopilot.gate`, `jira.create` and `jira.update` to `live` under `[effects]`, and restart Roci.
+
+### The tables for bugs
+
+```toml
+[pack.autopilot.investigate.my-app]     # the `name` of the repo under [[pack.bug.repos]]
+project = "APP"                         # the key of the Jira project
+type = "Bug"                            # optional, default `issue_type` of [pack.jira]
+labels = []                             # optional
+autopilot_repo = "my-app"               # optional: the repo's name in Autopilot's config, default the name above
+reality = { "The app's entry point" = "src/main.py:1" }
+```
+
+`reality` is the ticket's `## Repo reality` table. Each `<path>:<line>` must be there at the base branch, or Autopilot refuses the
+ticket. Name files that stay. `MISSING — prerequisite: APP-1` is allowed too. A repo without a table parks the goal, and the reason names
+the table to add.
+
+The tables are read under `[pack.harness.investigate.<repo>]` too. But `investigate` is one key: when both names have one, only the tables
+under `[pack.autopilot]` count.
+
+### What Autopilot asks of the ticket
+
+| Check | How the ticket meets it |
+|---|---|
+| assigned to you | `jira.create` sets no assignee, so the step `assigning` does it. The Jira account in `[pack.jira]` must be the `owner` of Autopilot's config, else the goal parks with "not-assigned-to-owner". |
+| not closed, and in a state it picks up | As the project's workflow makes a new issue. |
+| `- agent: ready` in the last "Owner's notes" | Always in the text. You see it before your tap. |
+| `- kind: investigate` in the same notes | Always in the text. With it Autopilot's loop starts no ordinary build on the ticket; it waits for our `start --investigate`. Needs Autopilot 0.7.100 or newer. |
+| the last edit is yours | Creating it is the first edit. The same account counts. |
+| `## Repo reality` | From `reality`. |
+| a repo it knows, with a folder | `- repo: <autopilot_repo>`. |
+| no open blocker | A new issue has none. |
+
+### Limits for bugs
+
+- An Autopilot before 0.7.100 does not know `- kind: investigate`: its loop may take the ready ticket as an ordinary build before
+  `start --investigate` comes. Then the goal parks, and that build goes on. So update Autopilot first. The same happens when you take the
+  line out of the ticket yourself.
+- `diagnosis.md` may cite documents of the pack `bug`. They are not in the evidence folder; `request.md` says so.
+- "Ask the investigator again" makes a second ticket. The first run stays at its gate, silent, until the bug investigation ends. With
+  "Fix it" only the newest gets the go, and the older one is never stopped: stop it yourself.
+- Once there is a goal `autopilot-fix`, no stop is sent, also when that goal is parked or dropped. The run then stays at its gate.
+- The go is for the gate as it stands when you tap "Fix it". When the Diagnosis changed since the card, it is for the new one.
+- When the go or the stop came to Autopilot but Roci died before it knew, it is given again and is "too late". A fix then parks, and a
+  resume only follows the ticket.
+- When you answer the gate yourself in a terminal before Roci has read it, the goal waits until the ticket is delivered.
+- A bug investigation that you drop while the ticket's tap waits leaves that tap open. If you allow it, the ticket is made and assigned to
+  you, and the goal parks before Autopilot is asked. The ticket then waits at Autopilot for a `start --investigate`. The same goes for
+  any goal that parks after the assignment, as when the diagnosis cannot be read.
+- Autopilot has no run to fix when "Fix it" comes with no investigation. That goal parks and says so.
+
 ## The stop at a gate
 
 At each poll the trigger looks at every Diagnosis gate that waits. It makes one event when a goal `autopilot-investigate` had Autopilot
@@ -99,8 +216,6 @@ investigate the ticket, the goal above it is done or dropped, and that one has n
 each gate has one event. The row `abandoned` makes a goal of it, and the effect looks once more right before the command whether a fix
 came after all. A parked parent waits. A run that you started yourself, or a ticket you also asked Roci to build, is never stopped. You
 hear of it only when Autopilot does not take the stop.
-
-Those two goal kinds are not in this pack yet, so without another pack that has them nothing is ever stopped.
 
 ## Started from an agent session
 
@@ -129,7 +244,8 @@ Then ask for the restart (`roci restart`).
 ## A store from the time when this was a home's own pack
 
 - Its goals, questions and effects are read as they are: the kinds have the same names. An open goal goes on, and the trigger goes on
-  where the old one was (it reads the cursor `trigger:harness:autopilot` when it has none of its own), so nothing is told again.
+  where the old one was (it reads the cursor `trigger:harness:autopilot` when it has none of its own), so nothing is told again. "Fix it"
+  finds an investigation that the old pack made.
 - The name `harness` stays on the old goals. So `roci pause harness` holds those goals, and the trigger looks at a pause of either
   name; `roci pause autopilot` does not hold the taps of an old goal.
 - An event that waited for a goal at the moment of the swap, as during a pause, is let go without a message. Swap when nothing is paused.
@@ -173,5 +289,7 @@ python3 bin/roci test packs/autopilot --with packs/core
 python3 -m unittest discover -s tests/autopilot -t .
 ```
 
+The scenarios in `tests/with_jira/` need the pack `jira`, so `tests/autopilot/test_investigate.py` runs them and the first command does not.
+
 The simulator runs no trigger, effect or `on_event` row, so those are in `tests/autopilot`, on the core's real parts with a stand-in for
-Autopilot (`standin.py`). `test_restarts.py` takes about four minutes: it lets the core die at every point where it can.
+Autopilot (`standin.py`) and one for Jira (`bugs.py`). `test_restarts.py` takes about four minutes: it lets the core die at every point where it can.
