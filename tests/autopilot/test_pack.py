@@ -1096,7 +1096,7 @@ class Outside(unittest.TestCase):
 class Simulated(unittest.TestCase):
     def test_every_scenario_of_the_pack(self):
         results = run_pack_tests(PACK, extra_packs=[CORE_PACK])
-        self.assertGreaterEqual(len(results), 28)
+        self.assertGreaterEqual(len(results), 30)
         for r in results:
             with self.subTest(r.name):
                 self.assertTrue(r.ok, "\n".join(r.failures))

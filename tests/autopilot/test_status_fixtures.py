@@ -18,6 +18,20 @@ UNREAD = {
     "tickets[].usage": "no card shows what a run has used",
     "tickets[].usage.seconds": "as `usage`",
     "tickets[].usage.tokens": "as `usage`",
+    "tickets[].questions[].verb": "as `question.verb`",
+    "tickets[].cap": "no card shows what a run has used, so none shows the most it may use. At the cap, `happened` and `means` say what matters",
+    "tickets[].cap.from": "as `cap`",
+    "tickets[].cap.hours": "as `cap`",
+    "tickets[].cap.tokens": "as `cap`",
+    "tickets[].warned": "the run was told in its window, and it asks nothing of the owner",
+    "day": "Autopilot tells the owner itself when the day reaches its ceiling, and its answer to `start` says so on such a day",
+    "day.ends_at": "as `day`",
+    "day.reached": "as `day`",
+    "day.token_ceiling": "as `day`",
+    "day.uncounted_runs": "as `day`",
+    "day.used": "as `day`",
+    "day.used_by_reviews": "as `day`",
+    "day.waiting": "as `day`. A ticket that somebody asked for never waits for the day to end",
 }
 
 # What becomes of the tickets of `full.json` that are over, whatever else the status says of them.
@@ -103,19 +117,22 @@ class Status(unittest.TestCase):
             "APP-14": ("pick a colour", ["Clear the wait"]),
             "APP-15": ("The tests failed 3 times in a row (TEST_FAIL), so the run stopped", ["Allow one more try"]),
             "APP-16": ("Which release branch does the fix go to?", ["release/1.4", "release/1.5"]),
-            "APP-17": ("forward-port conflict in greet.py: nothing to port, or bring it to main?", ["Nothing to port", "Bring it to main"])})
+            "APP-17": ("forward-port conflict in greet.py: nothing to port, or bring it to main?", ["Nothing to port", "Bring it to main"]),
+            "APP-27": ("The run reached its run cap for tokens, so it was told to stop", ["Clear the wait", "Give it half as much again"])})
         self.assertEqual(self.ends(goals), {**ENDS, "APP-30": "parked"})
         self.assertEqual(self.w.titles()[self.n:], [
             "APP-13 is being verified", *OVER, "APP-31 waits, and no Autopilot loop runs", "APP-32 waits, and no Autopilot loop runs"])
         self.w.tap(next(q for q in self.w.open() if q["goal"] == goals["APP-16"]), option="2")
         self.assertEqual(self.w.calls("answer"), [["answer", "APP-16", "--question", "4d48ead21257", "--via", "roci", "--choice", "2"]])
+        self.w.tap(next(q for q in self.w.open() if q["goal"] == goals["APP-27"]), option="2")
+        self.assertEqual(self.w.calls("answer")[1:], [["answer", "APP-27", "--question", "e8608441f6d6", "--via", "roci"]])
 
     # an Autopilot that has none of the optional keys
 
     def test_the_oldest_status_has_none_of_the_optional_keys(self):
         self.assertLess(paths(self.oldest), paths(self.full))
-        self.assertEqual(paths(self.oldest) & {"looping", "requests[].waits_for_loop", *(f"tickets[].{k}" for k in (
-            "happened", "command", "evidence", "verifying", "blocking_question", "gate", "gate_mark", "result", "question.means"))}, set())
+        self.assertEqual(paths(self.oldest) & {"looping", "day", "requests[].waits_for_loop", *(f"tickets[].{k}" for k in (
+            "happened", "command", "evidence", "verifying", "blocking_question", "gate", "gate_mark", "result", "question.means", "questions", "cap", "warned"))}, set())
 
     def test_the_oldest_status_brings_every_card(self):
         goals = self.follow(self.oldest)
@@ -139,7 +156,8 @@ class Status(unittest.TestCase):
         goals = self.follow(without(self.full, paths(self.full) - paths(self.oldest)))
         self.assertEqual(self.cards(goals), {
             "APP-14": ("pick a colour", ["Clear the wait"]),
-            "APP-15": ("TEST_FAIL 3 in a row. Last evidence: boom", ["Allow one more try"])})
+            "APP-15": ("TEST_FAIL 3 in a row. Last evidence: boom", ["Allow one more try"]),
+            "APP-27": ("run cap: tokens · 1,010,000 of 1,000,000 tokens", ["Clear the wait"])})
         self.assertEqual(self.ends(goals), {**ENDS, "APP-30": "parked"})
         self.assertEqual(self.w.titles()[self.n:], OVER)
         n = len(self.w.sent)

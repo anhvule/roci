@@ -171,8 +171,8 @@ def _ticket(view, ev):
     if state not in OVER:
         out += _verifying(view, ev)
     if state == "blocked" and (question or b.get("command")):
-        asked = [q for q in view.questions if (_mark(view, q) == question["mark"] and q["state"] != "withdrawn" if question else
-                                               _looks_for(q) == _wait_of(b) and q["state"] == "open")]
+        asked = _asked_already(view, b, question["mark"]) if question else \
+            [q for q in view.questions if _looks_for(q) == _wait_of(b) and q["state"] == "open"]
         out += [WithdrawQuestion(question=q["id"], reason="Autopilot asks something else now")
                 for q in view.questions if q["state"] == "open" and q not in asked]
         return out if asked else [*out, *_ask(view, ev, b)]
@@ -266,10 +266,25 @@ def _question(b):
     return b.get("question") or b.get("blocking_question") or {}
 
 
+def _taps(b):
+    """What one tap can do for a ticket, each with its own mark. At a token cap these may be two; the first is the `question`."""
+    return (b.get("questions") or [b["question"]])[:BUTTONS] if b.get("question") else []
+
+
+def _asked_already(view, b, mark):
+    """The cards of this very question, so that it gets no second one: the open one, else those that were answered. An open one counts
+    only with the buttons Autopilot takes now, because the raise of a token cap can come and go while the wait stays."""
+    def marks(ticket):
+        return [t["mark"] for t in _taps(ticket)]
+    cards = [q for q in view.questions if _mark(view, q) == mark and q["state"] != "withdrawn"]
+    still = [q for q in cards if q["state"] == "open"]
+    return [q for q in still if marks(_card(view, q)["about"]) == marks(b)] if still else cards
+
+
 def _ask(view, ev, b, note=""):
     """The card of a wait. With a question of Autopilot its buttons answer that. Without one only the command can, and the
     button has the status read again."""
-    ticket, q, asks, command = ticket_of(view.goal), b.get("question"), b.get("blocking_question"), b.get("command")
+    ticket, asks, command = ticket_of(view.goal), b.get("blocking_question"), b.get("command")
     detail = clean(asks.get("text"), 1500) if asks else ""
     detail = detail or clean(b.get("happened") or b.get("detail")) or f"{ticket} needs you, and Autopilot gives no reason."
     text = note + (detail if detail.startswith(ticket) else f"{ticket} needs you: {detail}")
@@ -279,7 +294,7 @@ def _ask(view, ev, b, note=""):
         where = f", in the repo {clean(b['repo'], 80)}" if b.get("repo") else ""
         text += f"\n\nThis takes a command in your terminal{where}:\n{_shown(command)}"
     about = {**{k: b.get(k) for k in ("detail", "pr", "question")},
-             **{k: b[k] for k in ("happened", "command", "repo", "blocking_question", "words") if b.get(k)}}
+             **{k: b[k] for k in ("happened", "command", "repo", "blocking_question", "questions", "words") if b.get(k)}}
     key, out = view.key(f"ask:{ev.seq}"), []
     # The mark and what the card is about are stored with this very question, and an answer finds them there and nowhere else.
     if asks:
@@ -290,8 +305,10 @@ def _ask(view, ev, b, note=""):
         else:                           # no option to hold them, so a fact does, under the key of this card. It comes before the card.
             out.append(SetFact(goal=view.id, name="card", value={"key": key, **card}))
     else:
-        button = {"label": clean(q["label"], 60), "mark": q["mark"], **({"effect": clean(q["means"])} if q.get("means") else {})} if q else LOOK
-        options = [{"id": "1", **button, "about": about}]
+        buttons = [{"label": clean(t["label"], 60), "mark": t["mark"], **({"effect": clean(t["means"])} if t.get("means") else {})}
+                   for t in _taps(b)] or [LOOK]
+        options = [{"id": str(n), **button} for n, button in enumerate(buttons, 1)]
+        options[0]["about"] = about
     return [*out, Ask(key=key, goal=view.id, question={
         "text": text, "tags": ["product"], "blocking": True, "allow_text": bool(asks), "options": options})]
 
@@ -348,11 +365,12 @@ def _answered(view, ev):
         return [RequestEffect(key=f"{q['id']}:look", goal=view.id, kind="autopilot.look", payload={"ticket": ticket_of(view.goal)})]
     if q is None or not _mark(view, q):
         return []
-    about, option = _card(view, q)["about"], ev.body.get("option")
+    about, option, mark = _card(view, q)["about"], ev.body.get("option"), _mark(view, q)
     asks, answer = about.get("blocking_question"), None
     if ev.type == "you.tapped":
         if ev.body.get("via") in OWNER_VIA and option in [o["id"] for o in q["options"]]:
             answer = {"choice": int(option), **({"words": about["words"]} if about.get("words") else {})} if asks else {}
+            mark = next(o for o in q["options"] if o["id"] == option).get("mark") or mark       # at a token cap each button has its own
     elif asks and ev.body.get("source") in OWNER_VIA and not option:       # an option beside words is a guess at them
         words = plain(ev.body.get("answer"))
         if words and asks["id"] == PORT:
@@ -360,9 +378,10 @@ def _answered(view, ev):
         answer = {"words": words} if words else None
     if answer is None:
         return _again(view, ev, q, "That does not count as your answer. Tap a button in Telegram or on the board, or reply to this "
-                      "card there. " if asks else "Only a tap on the button in Telegram or on the board answers this. ")
+                      "card there. " if asks else f"Only a tap on {'a' if about.get('questions') else 'the'} button in Telegram or on the "
+                      "board answers this. ")
     return [RequestEffect(key=f"{q['id']}:answer", goal=view.id, kind="autopilot.answer",
-                          payload={"ticket": ticket_of(view.goal), "mark": _mark(view, q), "question": q["id"], **answer})]
+                          payload={"ticket": ticket_of(view.goal), "mark": mark, "question": q["id"], **answer})]
 
 
 def _again(view, ev, q, note, **more):
@@ -440,6 +459,8 @@ def _effect(view, ev):
                       f"your answer had gone through before. Autopilot says: {said}", status="problem")]
     q = next((q for q in view.questions if q["id"] == e["payload"].get("question")), None)
     again = _again(view, ev, q, "") if q else []
+    if again and _card(view, q)["about"].get("questions"):      # the raise may be gone by now: the new round has the trigger tell what is left
+        again.append(SetFact(goal=view.id, name="round", value=int(view.facts.get("round") or 0) + 1))
     return [_tell(view, ev, f"Your answer to {ticket} was not taken", f"Autopilot says: {said}", status="problem"),
             *again]
 

@@ -35,6 +35,11 @@ def more(name):
     return None
 
 
+def marks(row):
+    """Every mark that answers the wait of this ticket: at a token cap `questions` has one for each of its buttons."""
+    return [q.get("mark") for q in (row.get("question") or row.get("blocking_question") or {}, *row.get("questions", []))]
+
+
 def problem(asked):
     """Why the real one does not take this answer to a `blocking_question`, or None."""
     choice, words, port = more("--choice"), more("--words"), asked["id"] == "forward-port"
@@ -50,8 +55,8 @@ def problem(asked):
 if sys.argv[1] == "answer" and say.get("code", 0) in (0, 3):
     data = json.loads(canned["status"]["out"])
     gate = "--gate" in sys.argv
-    row = next((t for t in data["tickets"] if (t.get("gate_mark") if gate else (t.get("question") or t.get(
-        "blocking_question", {})).get("mark")) == sys.argv[4] and (not gate or t["id"] == sys.argv[2])), None)
+    row = next((t for t in data["tickets"] if sys.argv[4] in ([t.get("gate_mark")] if gate else marks(t)) and
+                (not gate or t["id"] == sys.argv[2])), None)
     wrong = problem(row["blocking_question"]) if row and not gate and "blocking_question" in row else None
     if wrong:
         say = wrong
@@ -63,6 +68,7 @@ if sys.argv[1] == "answer" and say.get("code", 0) in (0, 3):
             row["gate"] = "answered"
         else:
             del row["question" if "question" in row else "blocking_question"]
+            row.pop("questions", None)          # one answer makes the other too late
         canned["status"]["out"] = json.dumps(data)
         with open(os.path.join(here, "canned.json"), "w", encoding="utf-8") as f:
             json.dump(canned, f)
