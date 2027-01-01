@@ -1,0 +1,154 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: run cap: tokens · 1,010,000 of 1,000,000 tokens",
+        "question": {
+          "mark": "aaa111",
+          "label": "Clear the wait"
+        }
+      }
+    },
+    {
+      "type": "you.tapped",
+      "goal": "G-1",
+      "body": {
+        "ref": "Q-1",
+        "option": "1",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: the wait is cleared"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "aaa111"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: run cap: tokens · 1,010,000 of 1,000,000 tokens",
+        "options": [
+          {
+            "id": "1",
+            "label": "Clear the wait",
+            "mark": "aaa111",
+            "about": {
+              "detail": "APP-7 needs you: run cap: tokens · 1,010,000 of 1,000,000 tokens",
+              "pr": null,
+              "question": {
+                "mark": "aaa111",
+                "label": "Clear the wait"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.answer",
+      "key": "Q-1:answer",
+      "payload": {
+        "ticket": "APP-7",
+        "question": "Q-1",
+        "mark": "aaa111"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Your answer to APP-7 went through",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

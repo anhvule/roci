@@ -1,6 +1,6 @@
 # 06 — The pack shows the second button at a Run cap, and says when the day is over its ceiling
 
-Status: ready-for-agent
+Status: claimed
 Type: task
 Blocked by: tickets 05 and 06 of the set `run-cap-and-day-ceiling` in the Autopilot repo
 

@@ -1,0 +1,291 @@
+{
+  "workflow": "autopilot-ticket",
+  "goal": {
+    "title": "Build APP-7",
+    "inputs": {
+      "ticket": "APP-7",
+      "repo": "my-app"
+    }
+  },
+  "events": [
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-1",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: asked for"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k1",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: run cap: tokens · 1,010,000 of 1,000,000 tokens",
+        "question": {
+          "mark": "aaa111",
+          "label": "Clear the wait",
+          "means": "The run goes on past this cap. Its other cap still holds."
+        },
+        "happened": "The run reached its run cap for tokens, so it was told to stop",
+        "questions": [
+          {
+            "mark": "aaa111",
+            "label": "Clear the wait",
+            "means": "The run goes on past this cap. Its other cap still holds."
+          },
+          {
+            "mark": "bbb222",
+            "label": "Give it half as much again",
+            "means": "The run goes on, and its token cap goes from 1,000,000 to 1,500,000. This works once for a run: at the new cap it is stopped again."
+          }
+        ]
+      }
+    },
+    {
+      "type": "you.tapped",
+      "goal": "G-1",
+      "body": {
+        "ref": "Q-1",
+        "option": "2",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-3",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: the wait is cleared"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k2",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k3",
+      "body": {
+        "ticket": "APP-7",
+        "state": "blocked",
+        "detail": "APP-7 needs you: run cap: tokens · 1,500,200 of 1,500,000 tokens",
+        "question": {
+          "mark": "ccc333",
+          "label": "Clear the wait",
+          "means": "The run goes on past this cap. Its other cap still holds."
+        },
+        "happened": "The run reached its run cap for tokens, so it was told to stop. Its token cap was raised by half already, which works once for a run: `autopilot extend APP-7 --tokens <n>` gives it a number of your own"
+      }
+    },
+    {
+      "type": "you.tapped",
+      "goal": "G-1",
+      "body": {
+        "ref": "Q-2",
+        "option": "1",
+        "via": "telegram"
+      }
+    },
+    {
+      "type": "effect.sent",
+      "goal": "G-1",
+      "body": {
+        "effect": "E-5",
+        "result": {
+          "outcome": "ok",
+          "said": "APP-7: the wait is cleared"
+        }
+      }
+    },
+    {
+      "type": "autopilot.ticket",
+      "goal": "G-1",
+      "key": "k4",
+      "body": {
+        "ticket": "APP-7",
+        "state": "running"
+      }
+    }
+  ],
+  "expect_commands": [
+    {
+      "type": "StartJob",
+      "worker": "autopilot"
+    },
+    {
+      "type": "Advance",
+      "to": "asking"
+    },
+    {
+      "type": "CancelJob",
+      "job": "J-1"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.start"
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Autopilot has APP-7",
+        "quiet": true
+      }
+    },
+    {
+      "type": "Advance",
+      "to": "following"
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "aaa111"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: The run reached its run cap for tokens, so it was told to stop",
+        "options": [
+          {
+            "id": "1",
+            "label": "Clear the wait",
+            "mark": "aaa111",
+            "effect": "The run goes on past this cap. Its other cap still holds.",
+            "about": {
+              "detail": "APP-7 needs you: run cap: tokens · 1,010,000 of 1,000,000 tokens",
+              "pr": null,
+              "question": {
+                "mark": "aaa111",
+                "label": "Clear the wait",
+                "means": "The run goes on past this cap. Its other cap still holds."
+              },
+              "happened": "The run reached its run cap for tokens, so it was told to stop",
+              "questions": [
+                {
+                  "mark": "aaa111",
+                  "label": "Clear the wait",
+                  "means": "The run goes on past this cap. Its other cap still holds."
+                },
+                {
+                  "mark": "bbb222",
+                  "label": "Give it half as much again",
+                  "means": "The run goes on, and its token cap goes from 1,000,000 to 1,500,000. This works once for a run: at the new cap it is stopped again."
+                }
+              ]
+            }
+          },
+          {
+            "id": "2",
+            "label": "Give it half as much again",
+            "mark": "bbb222",
+            "effect": "The run goes on, and its token cap goes from 1,000,000 to 1,500,000. This works once for a run: at the new cap it is stopped again."
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.answer",
+      "key": "Q-1:answer",
+      "payload": {
+        "ticket": "APP-7",
+        "question": "Q-1",
+        "mark": "bbb222"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Your answer to APP-7 went through",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": "ccc333"
+    },
+    {
+      "type": "Ask",
+      "question": {
+        "allow_text": false,
+        "blocking": true,
+        "tags": [
+          "product"
+        ],
+        "text": "APP-7 needs you: The run reached its run cap for tokens, so it was told to stop. Its token cap was raised by half already, which works once for a run: 'autopilot extend APP-7 --tokens <n>' gives it a number of your own",
+        "options": [
+          {
+            "id": "1",
+            "label": "Clear the wait",
+            "mark": "ccc333",
+            "effect": "The run goes on past this cap. Its other cap still holds.",
+            "about": {
+              "detail": "APP-7 needs you: run cap: tokens · 1,500,200 of 1,500,000 tokens",
+              "pr": null,
+              "question": {
+                "mark": "ccc333",
+                "label": "Clear the wait",
+                "means": "The run goes on past this cap. Its other cap still holds."
+              },
+              "happened": "The run reached its run cap for tokens, so it was told to stop. Its token cap was raised by half already, which works once for a run: `autopilot extend APP-7 --tokens <n>` gives it a number of your own"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "autopilot.answer",
+      "key": "Q-2:answer",
+      "payload": {
+        "ticket": "APP-7",
+        "question": "Q-2",
+        "mark": "ccc333"
+      }
+    },
+    {
+      "type": "RequestEffect",
+      "kind": "telegram.send",
+      "payload": {
+        "title": "Your answer to APP-7 went through",
+        "quiet": true
+      }
+    },
+    {
+      "type": "SetFact",
+      "name": "mark",
+      "value": null
+    }
+  ],
+  "expect_goal": {
+    "state": "open",
+    "step": "following"
+  }
+}

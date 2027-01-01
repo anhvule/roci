@@ -1,9 +1,11 @@
 # What Autopilot's `status --json` says
 
 Copies from the Autopilot repo, `tests/fixtures/status-json-full.json` (`full.json`) and `tests/fixtures/status-json-v1.json`
-(`oldest.json`), at 0.7.111. Copy them again when Autopilot adds a key; its `docs/status-for-programs.md` says which, and what for.
+(`oldest.json`), at 0.7.117. Copy them again when Autopilot adds a key; its `docs/status-for-programs.md` says which, and what for.
 
-- `full.json` has every key Autopilot can say. 0.7.111 added none, so it is also all that 0.7.110 says.
+- `full.json` has every key Autopilot can say. Since the last copy, which was of 0.7.111, these came: `day` (0.7.113, and its
+  `token_ceiling`, `reached` and `waiting` in 0.7.117), `tickets[].cap` (0.7.114), `tickets[].warned` (0.7.115) and `tickets[].questions`
+  (0.7.116), with the ticket APP-27, which waits at its token cap.
 - `oldest.json` is the oldest status the pack supports: version 1 with none of the optional keys.
 
 Only names differ from the originals: the ticket ids and the repo are example names, because this repo names no install
