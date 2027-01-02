@@ -214,6 +214,8 @@ def parse_config(text: str, base_dir: str | None = None, path: str | None = None
     for k in ("name", "description", "theme_color", "icons"):
         if k in bd and not (isinstance(bd[k], str) and bd[k].strip()):
             raise ConfigError(f"{where}: board.{k}: must be a non-empty string")
+    if "open_terminal" in bd and not isinstance(bd["open_terminal"], bool):
+        raise ConfigError(f"{where}: board.open_terminal: must be true or false")
     if "name" in bd and len(bd["name"]) > 24:
         raise ConfigError(f"{where}: board.name: 24 characters at most")
     if "theme_color" in bd and not re.match(r"^#[0-9a-fA-F]{6}$", bd["theme_color"]):

@@ -135,6 +135,9 @@ class EveryRoute(ServerCase):
         self.assertNotIn(g2, now["paused"])
         self.assertEqual([j for j in now["jobs"] if j["goal"] == g2], [])
         self.assertEqual(c.post("/v1/goals/G-1/open", {"via": "cli"})["plan"]["how"], "refuse")
+        with self.assertRaises(ClientError) as no_window:
+            c.post("/v1/goals/G-1/terminal", {"via": "board"})
+        self.assertEqual(no_window.exception.status, 409)
         self.assertEqual(c.get("/v1/goals/G-1/session")["plan"]["text"], "G-1 is dropped; nothing to prompt.")
 
         rid = c.post("/v1/rules", {"text": "Say it short", "via": "cli"})["rule"]["id"]

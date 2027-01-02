@@ -3231,7 +3231,29 @@
             h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, icon("send"), "Send"))));
   }
 
-  function sessionControls(g, said) {
+  // "Open session" as far as it can go (`terminal` of the goal detail, `roci/terminal.py`): a window on
+  // this Mac, the command to copy, the talk plan's answer (Herdr), or why there is nothing to open.
+  function sessionOpen(g, term) {
+    const button = (fn, what) => h("div", { class: "actions" },
+      h("button", { type: "button", dataset: { sessionOpen: g.id }, onclick: (e) => talkTo(e.currentTarget, fn, what) },
+        icon("out"), "Open session"));
+    if (!term || term.how === "place") return button(() => post("v1/goals/" + enc(g.id) + "/open"), "Opening the session");
+    if (term.opens) return button(() => post("v1/goals/" + enc(g.id) + "/terminal"), "Opening a Terminal window");
+    if (!term.command) return h("p", { class: "muted", dataset: { nothingToOpen: g.id } }, term.text);
+    return h("div", { class: "sess-cmd", dataset: { sessionCommand: g.id } },
+      h("p", { class: "muted" }, term.text + " " + (term.why_not || "")),
+      h("pre", { class: "doc-pre" }, term.command),
+      h("div", { class: "actions" }, h("button", { type: "button", dataset: { copyCommand: g.id }, onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(term.command);
+          toast("Copied the command");
+        } catch (_) {
+          toast("Could not copy to clipboard");
+        }
+      } }, "Copy command")));
+  }
+
+  function sessionControls(g, said, term) {
     const input = h("input", { type: "text", placeholder: "Message to the session", "aria-label": "Message to the session " + g.id,
                                enterkeyhint: "send", dataset: { keep: "steer-text-" + g.id, steerInput: g.id } });
     const form = h("form", { class: "inline steer-f", dataset: { steerForm: g.id }, onsubmit: (e) => {
@@ -3244,10 +3266,7 @@
       });
     } }, input, h("button", { type: "submit", class: "primary" }, icon("send"), "Send"));
     return h("div", { class: "sess-ctl" },
-      h("div", { class: "actions" },
-        h("button", { type: "button", dataset: { sessionOpen: g.id },
-                      onclick: (e) => talkTo(e.currentTarget, () => post("v1/goals/" + enc(g.id) + "/open"), "Opening the session") },
-          icon("out"), "Open session")),
+      sessionOpen(g, term),
       said ? null : h("details", { class: "steer", dataset: { keep: "steer-" + g.id, steer: g.id } },
         h("summary", {}, icon("chat"), "Send message…"), form));
   }
@@ -3265,15 +3284,17 @@
         icon("stop"), open.length === 1 ? "Close terminal" : "Close terminals")));
   }
 
-  // Where the goal's session is, so the owner can find it in the Herdr app, with a way to open
-  // it or send it one line.
-  function sessionBlock(g, jobs, sessions, said) {
+  // Where the goal's session is, so the owner can find it (the Herdr app, tmux, or no terminal at all),
+  // with a way to open it or send it one line.
+  function sessionBlock(g, jobs, sessions, said, term) {
     const rows = jobs.map((j) => ({ j, ss: lastSession(sessions, j) })).filter((x) => x.ss);
     if (!rows.length) {
       return h("p", { class: "muted", dataset: { noSession: g.id } },
         jobs.length ? "No session has started for this goal yet." : "This goal has no job yet, so it has no session.");
     }
-    const stateOf = (x) => (x.ss.closed ? "gone" : ACTIVE_JOB.includes(x.j.state) ? "live" : "open");
+    // a finished job's session is over too when its terminal is gone, and when it never had one (headless)
+    const stateOf = (x) => (x.ss.closed ? "gone" : ACTIVE_JOB.includes(x.j.state) ? "live"
+      : x.ss.status === "gone" || x.ss.backend === "headless" ? "gone" : "open");
     const rank = { live: 0, open: 1, gone: 2 };
     const order = rows.map((x, i) => [x, i]).sort((p, q) => rank[stateOf(p[0])] - rank[stateOf(q[0])] || q[1] - p[1]).map((p) => p[0]);
     const WORD = { live: ["run", "Live"], open: ["wait", "Open, job finished"], gone: ["off", "Gone"] };
@@ -3285,10 +3306,14 @@
     const locationName = (s) => h("b", { title: s.tab_title ? terminal(s) : null }, name(s));
     const space = ss.space || g.space;
     const machine = ss.machine || j.machine;
-    const lead = state === "gone"
-      ? "This session is closed. There is nothing to open in Herdr."
+    const headless = ss.backend === "headless", tmux = ss.backend === "tmux";
+    const finished = state === "open" ? " Its job is finished, but the terminal is still there." : "";
+    const lead = headless
+      ? (state === "gone" ? "This session has ended. It ran without a terminal (headless)." : "This session runs without a terminal (headless).")
+      : state === "gone" ? (tmux ? "This tmux session is closed." : "This session is closed. There is nothing to open in Herdr.")
+      : tmux ? ["In tmux" + (machine ? " on " + machine : "") + ", session ", h("b", {}, terminal(ss)), "." + finished]
       : ["In the Herdr app" + (machine ? " on " + machine : "") + ", open ", space ? ["space ", h("b", {}, space), ", "] : null,
-         label(ss) + " ", locationName(ss), ".", state === "open" ? " Its job is finished, but the terminal is still there." : ""];
+         label(ss) + " ", locationName(ss), "." + finished];
     const others = order.slice(1);
     return h("article", { class: "card session", dataset: { sessionBlock: g.id, sessionState: state } },
       h("header", { class: "card-h" }, badge(...WORD[state]),
@@ -3296,7 +3321,7 @@
       h("p", {}, lead),
       h("dl", { class: "facts" },
         // a live or open session names its place in the sentence above; a closed one only here
-        state === "gone" ? [fact("Herdr space", space), fact(cap(label(ss)), locationName(ss)), fact("Machine", machine)] : null,
+        state === "gone" && !headless ? [tmux ? null : fact("Herdr space", space), fact(cap(label(ss)), locationName(ss)), fact("Machine", machine)] : null,
         fact("Agent", agentOf(ss)), fact("Worker", j.worker),
         fact("Agent is", state === "gone" ? null : ss.status),
         fact("Last seen", state === "gone" || !ss.last_seen ? null : liveTime(ss.last_seen, "when-ago")),
@@ -3305,7 +3330,7 @@
         badge(...WORD[stateOf(x)]), " " + stepTitle(x.j.step) + (x.j.mode === "cleanup" ? " (cleanup)" : "") + ": " + label(x.ss) + " ",
         locationName(x.ss), agentOf(x.ss) ? ", " + agentOf(x.ss) : ""))) : null,
       closeStale(g, order.filter((x) => stateOf(x) === "open")),
-      sessionControls(g, said));
+      sessionControls(g, said, term));
   }
 
   // Where the goal is in its workflow: the main path with the current step marked.
@@ -3719,7 +3744,7 @@
       filesSection(g, d),
       section("Session", null, !d.jobs.length && kids.length
         ? h("p", { class: "muted", dataset: { noSession: g.id } }, "This goal runs no session itself. Its child goals do: open one to see where its session is.")
-        : sessionBlock(g, d.jobs, d.sessions, d.said),
+        : sessionBlock(g, d.jobs, d.sessions, d.said, d.terminal),
         d.pending_messages ? h("p", { class: "note", role: "status", dataset: { sessionQueue: g.id } },
           d.pending_messages + (d.pending_messages === 1 ? " message queued" : " messages queued")) : null),
       d.jobs.length || !kids.length ? section("Jobs", d.jobs.length,

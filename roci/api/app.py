@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 from urllib.parse import quote, unquote
 
-from .. import __version__, asks, ids, keypress
+from .. import __version__, asks, ids, instance, keypress, terminal
 from ..config import (AUTO_AGENT, AUTO_MACHINE, delegation_config, machine_accounts,
                       machine_priority, routing_config)
 from ..engine import ApplyError, goal_created_event
@@ -151,6 +151,7 @@ ROUTES = [
     ("POST", rf"/v1/goals/(?P<id>G-{_ID})/words", "goal_words"),
     ("POST", rf"/v1/goals/(?P<id>G-{_ID})/message", "goal_message"),
     ("POST", rf"/v1/goals/(?P<id>G-{_ID})/open", "goal_open"),
+    ("POST", rf"/v1/goals/(?P<id>G-{_ID})/terminal", "goal_terminal"),
     ("GET", rf"/v1/goals/(?P<id>G-{_ID})/session", "goal_session"),
     ("GET", rf"/v1/goals/(?P<id>G-{_ID})/screen", "goal_screen"),
     ("GET", r"/v1/jobs", "list_jobs"),
@@ -201,6 +202,18 @@ _TOKEN_REFUSAL = {
     "say": "a job token cannot speak for the owner",
     "effect_action": "a job token cannot approve or decline an effect",
 }
+
+
+def _from_this_machine(req) -> bool:
+    """True when the caller is on the machine the core runs on: it used a loopback address, no proxy
+    (`tailscale serve`) passed the request on, and no other web page sent it."""
+    host = (req.header("host") or "").lower()
+    if host.rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+        return False
+    if any(h.startswith(("x-forwarded-", "tailscale-")) or h in ("forwarded", "via") for h in req.headers):
+        return False
+    origin = req.header("origin")
+    return origin is None or origin.lower() == f"http://{host}"
 
 
 def _csv(v):
@@ -805,6 +818,7 @@ class Api:
             for job in jobs if job["state"] in JOB_ACTIVE or job["state"] == "done"
             for item in self.store.inbox(job=job["id"])
         ) if g["state"] not in GOAL_FINAL else 0
+        out["terminal"] = self._terminal_dict(self._terminal(id), req)
         worker = self.goal_worker(id)
         if worker:
             out["worker"] = worker
@@ -1110,6 +1124,61 @@ class Api:
         p = resp.data["plan"]
         resp.data.update(terminal=p.get("terminal"), space=p.get("space"))
         return resp
+
+    def _section(self, name: str) -> dict:
+        sec = self.config.section(name) if hasattr(self.config, "section") else None
+        return sec if isinstance(sec, dict) else {}
+
+    def _tmux_opts(self) -> dict:
+        t = self._section("runner").get("tmux")
+        t = t if isinstance(t, dict) else {}
+        return {"tmux_bin": str(t.get("bin") or "tmux"), "tmux_socket": str(t.get("socket") or instance.name())}
+
+    def _terminal(self, gid: str, missing=()) -> terminal.View:
+        """What a terminal window can show of the goal now (`roci.terminal`)."""
+        backends = self._section("runner").get("backends") or ("hc", "headless")
+        return terminal.find(*talk_apply.gather(self.store, gid), self.registry, herdr="hc" in backends,
+                             missing=missing, **self._tmux_opts())
+
+    def _no_window(self, view: terminal.View, req) -> str | None:
+        """Why a click of this caller opens no window here, or None when it does."""
+        if (view.machine or self.machine) != self.machine:
+            return f"The session is on {view.machine}: run this there."
+        if not _from_this_machine(req):
+            return "You are on another device: run this on the machine Roci runs on."
+        if not terminal.supported():
+            return "Roci opens a window only on macOS: run this in a terminal."
+        if self._section("board").get("open_terminal") is not True:
+            return "Run this in a terminal. To have a window open from here, set open_terminal = true under [board]."
+        return None
+
+    def _terminal_dict(self, view: terminal.View, req) -> dict:
+        why = self._no_window(view, req) if view.command else None
+        return {"how": view.how, "text": view.text, "command": view.command, "job": view.job,
+                "session": view.session, "machine": view.machine, "opens": bool(view.command) and why is None,
+                "why_not": why}
+
+    def r_goal_terminal(self, req, id):
+        """Open a terminal window on this machine with the goal's session. It changes nothing in the store.
+        409 with the reason when there is nothing to open or no window opens for this caller."""
+        self._goal(id)
+        self._via(self._json(req))
+        view = self._terminal(id)
+        why = self._no_window(view, req)
+        if why is None and view.how == "attach":
+            t = self._tmux_opts()
+            if not terminal.tmux_has(t["tmux_bin"], t["tmux_socket"], view.terminal):
+                view = self._terminal(id, missing=(view.session,))     # the row is older than the terminal's end
+        if not view.command:
+            raise conflict(view.text)
+        why = why or self._no_window(view, req)
+        if why:
+            raise conflict(why)
+        failed = terminal.open_window(view.command, os.path.join(self.state_dir, "run", f"open-{id}.command"))
+        if failed:
+            log.warning("no terminal window for %s: %s", id, failed)
+            raise conflict(f"Terminal did not open: {failed}")
+        return Response(200, {"terminal": self._terminal_dict(view, req)})
 
     def r_goal_session(self, req, id):
         """The talk plan a message would follow now (nothing changes), plus the goal's current
