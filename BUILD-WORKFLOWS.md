@@ -48,6 +48,8 @@ port = 7624
 [board]
 name        = "My Roci"
 theme_color = "#151832"
+# macOS: "Open session" on a goal opens a Terminal window. Default false: the board shows the command to copy.
+# open_terminal = true
 
 [packs]
 # Paths resolve relative to this config file's directory.

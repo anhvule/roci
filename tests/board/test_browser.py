@@ -8,6 +8,7 @@ import json
 import os
 import time
 import unittest
+from unittest import mock
 
 from roci.config import parse_config
 
@@ -1334,6 +1335,38 @@ class BoardInBrowser(_InBrowser):
         # Open asks the talk plan to show the session; the board says what it did
         self.page.eval(f"document.querySelector('[data-session-open=\"{s['g_run']}\"]').click(); 1")
         self.page.wait_for("!document.getElementById('toast').hidden", timeout=5)
+        self.no_errors()
+
+    def test_open_session_opens_a_window_shows_the_command_or_says_why_not(self):
+        gid, jid = self.s["g_done"], self.s["j_done"]
+        conf = '[board]\nopen_terminal = %s\n[runner]\nbackends = ["headless", "tmux"]\n'
+        self.srv.api.config = parse_config(conf % "true")
+        sid = self.store.session_for_job(jid)["id"]
+        self.append("session.closed", {"session": sid, "reason": "test"}, job=jid, source="runner:test")
+        self.open("goal-" + gid)
+        self.assertIn("Nothing to open", self.text(f'[data-nothing-to-open="{gid}"]'))
+        self.assertFalse(self.has(f'[data-session-open="{gid}"]'))
+        self.append("session.started", {
+            "job": jid, "attempt": 2, "machine": "test", "backend": "headless", "terminal_name": "g-again",
+            "agent_host": "claude", "agent_session": "889fde6a-0fc7-43ca-9e43-514fc0a42c98", "cwd": "/tmp",
+            "status": "done"}, job=jid, source="runner:test")
+        opened = []
+        with mock.patch("roci.terminal.supported", lambda: True), \
+                mock.patch("roci.terminal.open_window", lambda command, path: opened.append(command)):
+            self.page.wait_for(f"!!document.querySelector('[data-session-open=\"{gid}\"]')", timeout=8)
+            block = self.text(f'[data-session-block="{gid}"]')
+            self.assertIn("without a terminal (headless)", block)
+            self.assertNotIn("Herdr", block)
+            self.assertFalse(self.has("[data-stale-sessions]"))
+            self.page.eval(f"document.querySelector('[data-session-open=\"{gid}\"]').click(); 1")
+            self.page.wait_for("!document.getElementById('toast').hidden", timeout=5)
+            self.assertEqual(self.text("#toast"), "Opening a Terminal window")
+            self.assertEqual(opened, ["cd /tmp && claude --resume 889fde6a-0fc7-43ca-9e43-514fc0a42c98"])
+            self.srv.api.config = parse_config(conf % "false")
+            self.append("job.progress", {"text": "x"}, job=self.s["j_run"], source="runner:test")
+            self.page.wait_for(f"!!document.querySelector('[data-session-command=\"{gid}\"]')", timeout=8)
+        self.assertIn("claude --resume 889fde6a", self.text(f'[data-session-command="{gid}"] pre'))
+        self.assertTrue(self.has(f'[data-copy-command="{gid}"]'))
         self.no_errors()
 
     def test_decisions_view_adds_and_removes_standing_rules(self):

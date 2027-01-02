@@ -1110,8 +1110,17 @@ The export as the crash source, and daily reviews (`source = "bigquery"`, `sched
 - The goal page's Session block (H26: the owner types to a session in Herdr, not through Roci)
   says where the session is: Herdr space, terminal name, machine, agent, and `live` (active job,
   open session), `open` (job finished, terminal still there) or `gone` (`session.closed`), in
-  `data-session-state`. The board never posts `v1/jobs/<id>/message`. No "Reopen session" button
-  yet: the API has no route for it.
+  `data-session-state`. A finished job whose terminal is gone, or that ran headless, is `gone` too. A
+  tmux or headless session is described as such, not as a place in Herdr. The board never posts
+  `v1/jobs/<id>/message`.
+- "Open session" follows `terminal` of the goal detail (`roci/terminal.py`; `{how, text, command, job,
+  session, machine, opens, why_not}`): `attach` (a tmux session), `resume` (an ended conversation, by
+  its id, in its folder; also on a done goal), `place` (Herdr: `POST /v1/goals/{id}/open` as before)
+  or `none` (the reason stands in place of the button). `opens`: `POST /v1/goals/{id}/terminal` opens a
+  Terminal window. That needs `[board] open_terminal = true`, macOS, a session on the core's machine
+  and a caller on that machine (loopback address, no proxy, no other site's page). Else the board shows
+  the command to copy, with `why_not`. Opening stores no event. The runner does not know of a resumed
+  window: words sent to an unfinished goal meanwhile still start a session of Roci's own.
 - Live: the page reads `v1/stream` with `fetch` (SSE parsed by hand, resumes with `?after=<seq>`)
   and re-renders the current view, throttled to 500 ms after the last render finished, with a
   trailing render; a live re-render never cancels one in flight, it queues one more (an owner

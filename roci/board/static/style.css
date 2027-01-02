@@ -791,6 +791,7 @@ button.face:hover { border-color: var(--line-2); }
 .dg-w { font-size: var(--t-sm); font-weight: 650; }
 .dg-x { font-size: var(--t-sm); }
 .dg-meta { font-size: var(--t-xs); color: var(--ink-3); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.sess-cmd { display: flex; flex-direction: column; gap: 8px; }
 .sess-ctl { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .steer > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; font-size: var(--t-sm); color: var(--accent); min-height: 36px; }
 .steer > summary::-webkit-details-marker { display: none; }
